@@ -1,0 +1,128 @@
+
+<mujoco model="air_hockey">
+    <compiler angle="radian" autolimits="true"/>
+
+    <option timestep="0.0025"
+            gravity="0 0 0"
+            integrator="implicitfast"
+            iterations="50"/>
+
+    <visual>
+        <global offwidth="1280" offheight="900"/>
+        <headlight diffuse="0.8 0.8 0.8"
+                   ambient="0.3 0.3 0.3"/>
+    </visual>
+
+    <default>
+        <geom contype="1" conaffinity="1"
+              friction="0.02 0.005 0.0001"
+              solref="0.005 1"
+              solimp="0.95 0.99 0.001"/>
+
+        <joint damping="0.05" armature="0.0001"/>
+
+        <default class="wall">
+            <geom type="box"
+                  size="0.01 0.01 0.05"
+                  rgba="0.85 0.85 0.85 1"
+                  friction="0.02 0.005 0.0001"/>
+        </default>
+    </default>
+
+    <worldbody>
+        <light pos="0 0 3" dir="0 0 -1"/>
+
+        <!-- Table surface: 1.2 m wide, 2.0 m long. -->
+        <geom name="table"
+              type="box"
+              pos="0 0 -0.015"
+              size="0.6 1.0 0.015"
+              rgba="0.05 0.35 0.22 1"
+              contype="0" conaffinity="0"/>
+
+        <!-- Side walls. -->
+        <geom name="wall_left" class="wall"
+              pos="-0.6 0 0.04"
+              size="0.01 1.0 0.05"/>
+
+        <geom name="wall_right" class="wall"
+              pos="0.6 0 0.04"
+              size="0.01 1.0 0.05"/>
+
+        <!-- End walls, leaving 0.20 m goal openings. -->
+        <geom name="wall_top_left" class="wall"
+              pos="-0.25 -1.0 0.04"
+              size="0.35 0.01 0.05"/>
+
+        <geom name="wall_top_right" class="wall"
+              pos="0.25 -1.0 0.04"
+              size="0.35 0.01 0.05"/>
+
+        <geom name="wall_bottom_left" class="wall"
+              pos="-0.25 1.0 0.04"
+              size="0.35 0.01 0.05"/>
+
+        <geom name="wall_bottom_right" class="wall"
+              pos="0.25 1.0 0.04"
+              size="0.35 0.01 0.05"/>
+
+        <!-- Puck: fixed height and orientation, free in x and y. -->
+        <body name="puck" pos="0 0 0.02">
+            <joint name="puck_x" type="slide"
+                   axis="1 0 0"
+                   range="-0.65 0.65"
+                   limited="true"/>
+
+            <joint name="puck_y" type="slide"
+                   axis="0 1 0"
+                   range="-1.10 1.10"
+                   limited="true"/>
+
+            <geom name="puck_geom"
+                  type="cylinder"
+                  size="0.0325 0.008"
+                  mass="0.005"
+                  rgba="0.08 0.08 0.08 1"
+                  friction="0.005 0.001 0.0001"
+                  solref="0.003 1"
+                  solimp="0.98 0.995 0.001"/>
+        </body>
+
+        <!-- Robot mallet: also constrained to the table plane. -->
+        <body name="mallet" pos="0 0.65 0.02">
+            <joint name="mallet_x" type="slide"
+                   axis="1 0 0"
+                   range="-0.55 0.55"
+                   limited="true"/>
+
+            <joint name="mallet_y" type="slide"
+                   axis="0 1 0"
+                   range="0.05 0.90"
+                   limited="true"/>
+
+            <geom name="mallet_geom"
+                  type="cylinder"
+                  size="0.045 0.012"
+                  mass="0.15"
+                  rgba="0.9 0.15 0.12 1"
+                  friction="0.005 0.001 0.0001"
+                  solref="0.003 1"
+                  solimp="0.98 0.995 0.001"/>
+        </body>
+    </worldbody>
+
+    <!-- Position-controlled mallet. -->
+    <actuator>
+        <position name="mallet_x_target"
+                  joint="mallet_x"
+                  kp="500"
+                  ctrlrange="-0.55 0.55"
+                  forcerange="-30 30"/>
+
+        <position name="mallet_y_target"
+                  joint="mallet_y"
+                  kp="500"
+                  ctrlrange="0.05 0.90"
+                  forcerange="-30 30"/>
+    </actuator>
+</mujoco>
