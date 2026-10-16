@@ -9,7 +9,7 @@ import numpy as np
 from gymnasium import spaces
 
 
-MODEL_PATH = Path(__file__).with_name("air_hockey.xml")
+MODEL_PATH = Path(__file__).parent.parent/"physics"/"air_hockey.xml"
 
 
 class AirHockeyPhysics:

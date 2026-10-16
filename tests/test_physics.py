@@ -5,7 +5,7 @@ import gymnasium as gym
 import numpy as np
 import mujoco
 
-from air_hockey_env import AirHockeyPhysics, AirHockeyEnv
+from rl.air_hockey_env import AirHockeyPhysics, AirHockeyEnv
     # Run Gymnasium's API checker.
 from gymnasium.utils.env_checker import check_env
 
