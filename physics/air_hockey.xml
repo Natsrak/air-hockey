@@ -16,18 +16,21 @@
         <headlight diffuse="0.8 0.8 0.8" ambient="0.3 0.3 0.3"/>
     </visual>
 
-    <default>
+<default>
         <geom contype="1" conaffinity="1"
-              friction="0.02 0.005 0.0001"
-              solref="0.005 1"
+              friction="0 0 0"
+              solref="-10000 0"
               solimp="0.95 0.99 0.001"/>
-        <joint damping="0.02" armature="0.0001"/>
-
+        
         <default class="rail">
-            <!-- Capsule radius is half the rail thickness. -->
             <geom type="capsule" size="0.008"
                   rgba="0.82 0.82 0.82 1"
-                  friction="0.02 0.005 0.0001"/>
+                  friction="0 0 0"/>
+        </default>
+
+        <!-- Apply damping ONLY to the mallet joints for stability -->
+        <default class="mallet_joint">
+            <joint damping="0.02" armature="0.0001"/>
         </default>
     </default>
 
@@ -40,55 +43,56 @@
               rgba="0.78 0.80 0.79 1"
               contype="0" conaffinity="0"/>
 
-        <!-- Straight side rails (flat at z = 0.004) -->
+        <!-- Straight side rails (flat at z = 0.001) -->
         <geom name="rail_left_straight" class="rail"
-              fromto="-0.3362 -0.5807 0.004  -0.3362 0.5807 0.004"/>
+              fromto="-0.3362 -0.5807 0.001  -0.3362 0.5807 0.001"/>
         <geom name="rail_right_straight" class="rail"
-              fromto="0.3362 -0.5807 0.004   0.3362 0.5807 0.004"/>
+              fromto="0.3362 -0.5807 0.001   0.3362 0.5807 0.001"/>
 
         <!-- End rails split around the centered 160 mm goal openings -->
         <geom name="rail_end_neg_left" class="rail"
-              fromto="-0.2299 -0.687 0.004  -0.0800 -0.687 0.004"/>
+              fromto="-0.2299 -0.687 0.001  -0.0800 -0.687 0.001"/>
         <geom name="rail_end_neg_right" class="rail"
-              fromto="0.0800 -0.687 0.004   0.2299 -0.687 0.004"/>
+              fromto="0.0800 -0.687 0.001   0.2299 -0.687 0.001"/>
         <geom name="rail_end_pos_left" class="rail"
-              fromto="-0.2299 0.687 0.004  -0.0800 0.687 0.004"/>
+              fromto="-0.2299 0.687 0.001  -0.0800 0.687 0.001"/>
         <geom name="rail_end_pos_right" class="rail"
-              fromto="0.0800 0.687 0.004   0.2299 0.687 0.004"/>
+              fromto="0.0800 0.687 0.001   0.2299 0.687 0.001"/>
 
         <!-- Rounded corners (Upper-Left: -x, +y) -->
-        <geom name="corner_ul_0" class="rail" fromto="-0.3362 0.5807 0.004 -0.3326 0.6082 0.004"/>
-        <geom name="corner_ul_1" class="rail" fromto="-0.3326 0.6082 0.004 -0.3220 0.6339 0.004"/>
-        <geom name="corner_ul_2" class="rail" fromto="-0.3220 0.6339 0.004 -0.3051 0.6559 0.004"/>
-        <geom name="corner_ul_3" class="rail" fromto="-0.3051 0.6559 0.004 -0.2831 0.6728 0.004"/>
-        <geom name="corner_ul_4" class="rail" fromto="-0.2831 0.6728 0.004 -0.2574 0.6834 0.004"/>
-        <geom name="corner_ul_5" class="rail" fromto="-0.2574 0.6834 0.004 -0.2299 0.6870 0.004"/>
+        <geom name="corner_ul_0" class="rail" fromto="-0.3362 0.5807 0.001 -0.3326 0.6082 0.001"/>
+        <geom name="corner_ul_1" class="rail" fromto="-0.3326 0.6082 0.001 -0.3220 0.6339 0.001"/>
+        <geom name="corner_ul_2" class="rail" fromto="-0.3220 0.6339 0.001 -0.3051 0.6559 0.001"/>
+        <geom name="corner_ul_3" class="rail" fromto="-0.3051 0.6559 0.001 -0.2831 0.6728 0.001"/>
+        <geom name="corner_ul_4" class="rail" fromto="-0.2831 0.6728 0.001 -0.2574 0.6834 0.001"/>
+        <geom name="corner_ul_5" class="rail" fromto="-0.2574 0.6834 0.001 -0.2299 0.6870 0.001"/>
 
         <!-- Rounded corners (Upper-Right: +x, +y) -->
-        <geom name="corner_ur_0" class="rail" fromto="0.3362 0.5807 0.004 0.3326 0.6082 0.004"/>
-        <geom name="corner_ur_1" class="rail" fromto="0.3326 0.6082 0.004 0.3220 0.6339 0.004"/>
-        <geom name="corner_ur_2" class="rail" fromto="0.3220 0.6339 0.004 0.3051 0.6559 0.004"/>
-        <geom name="corner_ur_3" class="rail" fromto="0.3051 0.6559 0.004 0.2831 0.6728 0.004"/>
-        <geom name="corner_ur_4" class="rail" fromto="0.2831 0.6728 0.004 0.2574 0.6834 0.004"/>
-        <geom name="corner_ur_5" class="rail" fromto="0.2574 0.6834 0.004 0.2299 0.6870 0.004"/>
+        <geom name="corner_ur_0" class="rail" fromto="0.3362 0.5807 0.001 0.3326 0.6082 0.001"/>
+        <geom name="corner_ur_1" class="rail" fromto="0.3326 0.6082 0.001 0.3220 0.6339 0.001"/>
+        <geom name="corner_ur_2" class="rail" fromto="0.3220 0.6339 0.001 0.3051 0.6559 0.001"/>
+        <geom name="corner_ur_3" class="rail" fromto="0.3051 0.6559 0.001 0.2831 0.6728 0.001"/>
+        <geom name="corner_ur_4" class="rail" fromto="0.2831 0.6728 0.001 0.2574 0.6834 0.001"/>
+        <geom name="corner_ur_5" class="rail" fromto="0.2574 0.6834 0.001 0.2299 0.6870 0.001"/>
 
         <!-- Rounded corners (Lower-Left: -x, -y) -->
-        <geom name="corner_ll_0" class="rail" fromto="-0.3362 -0.5807 0.004 -0.3326 -0.6082 0.004"/>
-        <geom name="corner_ll_1" class="rail" fromto="-0.3326 -0.6082 0.004 -0.3220 -0.6339 0.004"/>
-        <geom name="corner_ll_2" class="rail" fromto="-0.3220 -0.6339 0.004 -0.3051 -0.6559 0.004"/>
-        <geom name="corner_ll_3" class="rail" fromto="-0.3051 -0.6559 0.004 -0.2831 -0.6728 0.004"/>
-        <geom name="corner_ll_4" class="rail" fromto="-0.2831 -0.6728 0.004 -0.2574 -0.6834 0.004"/>
-        <geom name="corner_ll_5" class="rail" fromto="-0.2574 -0.6834 0.004 -0.2299 -0.6870 0.004"/>
+        <geom name="corner_ll_0" class="rail" fromto="-0.3362 -0.5807 0.001 -0.3326 -0.6082 0.001"/>
+        <geom name="corner_ll_1" class="rail" fromto="-0.3326 -0.6082 0.001 -0.3220 -0.6339 0.001"/>
+        <geom name="corner_ll_2" class="rail" fromto="-0.3220 -0.6339 0.001 -0.3051 -0.6559 0.001"/>
+        <geom name="corner_ll_3" class="rail" fromto="-0.3051 -0.6559 0.001 -0.2831 -0.6728 0.001"/>
+        <geom name="corner_ll_4" class="rail" fromto="-0.2831 -0.6728 0.001 -0.2574 -0.6834 0.001"/>
+        <geom name="corner_ll_5" class="rail" fromto="-0.2574 -0.6834 0.001 -0.2299 -0.6870 0.001"/>
 
         <!-- Rounded corners (Lower-Right: +x, -y) -->
-        <geom name="corner_lr_0" class="rail" fromto="0.3362 -0.5807 0.004 0.3326 -0.6082 0.004"/>
-        <geom name="corner_lr_1" class="rail" fromto="0.3326 -0.6082 0.004 0.3220 -0.6339 0.004"/>
-        <geom name="corner_lr_2" class="rail" fromto="0.3220 -0.6339 0.004 0.3051 -0.6559 0.004"/>
-        <geom name="corner_lr_3" class="rail" fromto="0.3051 -0.6559 0.004 0.2831 -0.6728 0.004"/>
-        <geom name="corner_lr_4" class="rail" fromto="0.2831 -0.6728 0.004 0.2574 -0.6834 0.004"/>
-        <geom name="corner_lr_5" class="rail" fromto="0.2574 -0.6834 0.004 0.2299 -0.6870 0.004"/>
+        <geom name="corner_lr_0" class="rail" fromto="0.3362 -0.5807 0.001 0.3326 -0.6082 0.001"/>
+        <geom name="corner_lr_1" class="rail" fromto="0.3326 -0.6082 0.001 0.3220 -0.6339 0.001"/>
+        <geom name="corner_lr_2" class="rail" fromto="0.3220 -0.6339 0.001 0.3051 -0.6559 0.001"/>
+        <geom name="corner_lr_3" class="rail" fromto="0.3051 -0.6559 0.001 0.2831 -0.6728 0.001"/>
+        <geom name="corner_lr_4" class="rail" fromto="0.2831 -0.6728 0.001 0.2574 -0.6834 0.001"/>
+        <geom name="corner_lr_5" class="rail" fromto="0.2574 -0.6834 0.001 0.2299 -0.6870 0.001"/>
 
         <!-- Puck -->
+        <!--Old friction="0.005 0.001 0.0001" -->
         <body name="puck" pos="0 0 0.0008">
             <joint name="puck_x" type="slide" axis="1 0 0"
                    range="-0.34 0.34" limited="true"/>
@@ -97,8 +101,8 @@
             <geom name="puck_geom" type="cylinder"
                   size="0.0275 0.0008" mass="0.005"
                   rgba="0.08 0.08 0.08 1"
-                  friction="0.005 0.001 0.0001"
-                  solref="0.003 1" solimp="0.98 0.995 0.001"/>
+                  friction="0 0 0"
+                  solref="-10000 0" solimp="0.98 0.995 0.001"/>
         </body>
 
         <!-- Mallet -->
@@ -110,8 +114,8 @@
             <geom name="mallet_geom" type="cylinder"
                   size="0.0367 0.012" mass="0.15"
                   rgba="0.9 0.15 0.12 1"
-                  friction="0.005 0.001 0.0001"
-                  solref="0.003 1" solimp="0.98 0.995 0.001"/>
+                  friction="0 0 0"
+                  solref="-10000 0" solimp="0.98 0.995 0.001"/>
         </body>
     </worldbody>
 

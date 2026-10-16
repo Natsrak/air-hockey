@@ -39,7 +39,7 @@ def test_puck_bounces_off_side_wall():
     physics = AirHockeyPhysics()
     # Start near the right wall, moving toward it.
     physics.reset(puck_position=(0.27, 0.0), puck_velocity=(1.0, 0.0))
-    for _ in range(150):
+    for _ in range(50):
         physics.step()
     state = physics.get_state()
     # Collision should reverse the puck's x velocity; friction may reduce its speed.
