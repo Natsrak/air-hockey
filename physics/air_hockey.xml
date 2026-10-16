@@ -1,93 +1,113 @@
-<mujoco model="air_hockey">
-  <compiler angle="radian" autolimits="true"/>
-
-  <option timestep="0.002"
-          gravity="0 0 -9.81"
-          integrator="implicitfast"
-          iterations="50"/>
-
-  <visual>
-    <global offwidth="1280" offheight="900"/>
-    <headlight diffuse="0.8 0.8 0.8" ambient="0.3 0.3 0.3"/>
-  </visual>
-
-  <default>
-    <geom contype="1" conaffinity="1"
-          friction="0.02 0.005 0.0001"
-          solref="0.005 1"
-          solimp="0.95 0.99 0.001"/>
-    <joint damping="0.02" armature="0.0001"/>
-    <default class="wall">
-      <geom type="box" rgba="0.82 0.84 0.87 1"
-            friction="0.02 0.005 0.0001"
-            solref="0.004 1" solimp="0.95 0.99 0.001"/>
+            <!-- Capsule radius is half the rail thickness. -->
+            <geom type="capsule" size="0.008"
+                  rgba="0.82 0.82 0.82 1"
+                  friction="0.02 0.005 0.0001"/>
+        </default>
     </default>
-  </default>
 
-  <worldbody>
-    <light pos="0 0 2.5" dir="0 0 -1"/>
+    <worldbody>
+        <light pos="0 0 3" dir="0 0 -1"/>
 
-    <!-- Playing surface: 0.6564 m wide by 1.358 m long. Its top is z=0. -->
-    <geom name="table" type="box" pos="0 0 -0.015"
-          size="0.3282 0.679 0.015"
-          rgba="0.05 0.35 0.22 1"
-          contype="0" conaffinity="0"/>
+        <!--
+          Table slab: top face is z=0. It is visual-only because puck and
+          mallet are constrained to a horizontal plane in this 2D model.
+        -->
+        <geom name="table" type="box"
+              pos="0 0 -0.015" size="0.3282 0.679 0.015"
+              rgba="0.78 0.80 0.79 1"
+              contype="0" conaffinity="0"/>
 
-    <!-- Wall inner faces align with the measured playing-surface boundary. -->
-    <geom name="wall_left" class="wall"
-          pos="-0.3382 0 0.04" size="0.01 0.679 0.05"/>
-    <geom name="wall_right" class="wall"
-          pos="0.3382 0 0.04" size="0.01 0.679 0.05"/>
+        <!--
+          Straight side rails. Capsule centerline is 8 mm outside the playable
+          edge; the 8 mm radius places the inner collision surface at x=+/-0.3282.
+          They stop at the tangent points of the rounded corners.
+        -->
+        <geom name="rail_left_straight" class="rail"
+              fromto="-0.3362 -0.5807 0.004  -0.3362 0.5807 0.04"/>
+        <geom name="rail_right_straight" class="rail"
+              fromto="0.3362 -0.5807 0.004   0.3362 0.5807 0.04"/>
 
-    <!-- End walls leave a centered 0.160 m goal opening. -->
-    <geom name="wall_top_left" class="wall"
-          pos="-0.2041 -0.689 0.04" size="0.1241 0.01 0.05"/>
-    <geom name="wall_top_right" class="wall"
-          pos="0.2041 -0.689 0.04" size="0.1241 0.01 0.05"/>
-    <geom name="wall_bottom_left" class="wall"
-          pos="-0.2041 0.689 0.04" size="0.1241 0.01 0.05"/>
-    <geom name="wall_bottom_right" class="wall"
-          pos="0.2041 0.689 0.04" size="0.1241 0.01 0.05"/>
+        <!--
+          End rails are split around the centered 160 mm goal opening.
+          Their ends meet the corner arcs near y=+/-0.679.
+        -->
+        <geom name="rail_end_neg_left" class="rail"
+              fromto="-0.2299 -0.687 0.004  -0.0800 -0.687 0.04"/>
+        <geom name="rail_end_neg_right" class="rail"
+              fromto="0.0800 -0.687 0.004   0.2299 -0.687 0.04"/>
+        <geom name="rail_end_pos_left" class="rail"
+              fromto="-0.2299 0.687 0.004  -0.0800 0.687 0.04"/>
+        <geom name="rail_end_pos_right" class="rail"
+              fromto="0.0800 0.687 0.004   0.2299 0.687 0.04"/>
 
-    <!--
-      Puck: 55 mm diameter, 1.6 mm thick. Mass 5 g is provisional.
-      Its center is one half-thickness above the table surface.
-    -->
-    <body name="puck" pos="0 0 0.0008">
-      <joint name="puck_x" type="slide" axis="1 0 0"
-             range="-0.3007 0.3007" limited="true"/>
-      <joint name="puck_y" type="slide" axis="0 1 0"
-             range="-0.6515 0.6515" limited="true"/>
-      <geom name="puck_geom" type="cylinder"
-            size="0.0275 0.0008" mass="0.005"
-            rgba="0.08 0.08 0.08 1"
-            friction="0.01 0.001 0.0001"
-            solref="0.003 1" solimp="0.98 0.995 0.001"/>
-    </body>
+        <!--
+          Rounded corners. Each quarter-circle is approximated by short
+          capsule chords. The centerline radius is 106.3 mm (98.3 mm inner
+          radius plus the 8 mm capsule radius). The radius is provisional
+          pending a direct check of the inner playing edge in the STEP model.
+        -->
+        <geom name="corner_ul_0" class="rail" fromto="-0.3362 0.5807 0.004 -0.3326 0.6082 0.04"/>
+        <geom name="corner_ul_1" class="rail" fromto="-0.3326 0.6082 0.004 -0.3220 0.6339 0.04"/>
+        <geom name="corner_ul_2" class="rail" fromto="-0.3220 0.6339 0.004 -0.3051 0.6559 0.04"/>
+        <geom name="corner_ul_3" class="rail" fromto="-0.3051 0.6559 0.004 -0.2831 0.6728 0.04"/>
+        <geom name="corner_ul_4" class="rail" fromto="-0.2831 0.6728 0.004 -0.2574 0.6834 0.04"/>
+        <geom name="corner_ul_5" class="rail" fromto="-0.2574 0.6834 0.004 -0.2299 0.6870 0.04"/>
+        <geom name="corner_ur_0" class="rail" fromto="0.3362 0.5807 0.004 0.3326 0.6082 0.04"/>
+        <geom name="corner_ur_1" class="rail" fromto="0.3326 0.6082 0.004 0.3220 0.6339 0.04"/>
+        <geom name="corner_ur_2" class="rail" fromto="0.3220 0.6339 0.004 0.3051 0.6559 0.04"/>
+        <geom name="corner_ur_3" class="rail" fromto="0.3051 0.6559 0.004 0.2831 0.6728 0.04"/>
+        <geom name="corner_ur_4" class="rail" fromto="0.2831 0.6728 0.004 0.2574 0.6834 0.04"/>
+        <geom name="corner_ur_5" class="rail" fromto="0.2574 0.6834 0.004 0.2299 0.6870 0.04"/>
+        <geom name="corner_ll_0" class="rail" fromto="-0.3362 -0.5807 0.004 -0.3326 -0.6082 0.04"/>
+        <geom name="corner_ll_1" class="rail" fromto="-0.3326 -0.6082 0.004 -0.3220 -0.6339 0.04"/>
+        <geom name="corner_ll_2" class="rail" fromto="-0.3220 -0.6339 0.004 -0.3051 -0.6559 0.04"/>
+        <geom name="corner_ll_3" class="rail" fromto="-0.3051 -0.6559 0.004 -0.2831 -0.6728 0.04"/>
+        <geom name="corner_ll_4" class="rail" fromto="-0.2831 -0.6728 0.004 -0.2574 -0.6834 0.04"/>
+        <geom name="corner_ll_5" class="rail" fromto="-0.2574 -0.6834 0.004 -0.2299 -0.6870 0.04"/>
+        <geom name="corner_lr_0" class="rail" fromto="0.3362 -0.5807 0.004 0.3326 -0.6082 0.04"/>
+        <geom name="corner_lr_1" class="rail" fromto="0.3326 -0.6082 0.004 0.3220 -0.6339 0.04"/>
+        <geom name="corner_lr_2" class="rail" fromto="0.3220 -0.6339 0.004 0.3051 -0.6559 0.04"/>
+        <geom name="corner_lr_3" class="rail" fromto="0.3051 -0.6559 0.004 0.2831 -0.6728 0.04"/>
+        <geom name="corner_lr_4" class="rail" fromto="0.2831 -0.6728 0.004 0.2574 -0.6834 0.04"/>
+        <geom name="corner_lr_5" class="rail" fromto="0.2574 -0.6834 0.004 0.2299 -0.6870 0.04"/>
 
-    <!--
-      Mallet: 73.4 mm diameter. 150 g mass is provisional.
-      The center stays on the left half; the full mallet footprint remains
-      inside the table bounds. Workspace can be changed when the gantry exists.
-    -->
-    <body name="mallet" pos="-0.18 0.35 0.012">
-      <joint name="mallet_x" type="slide" axis="1 0 0"
-             range="-0.2915 -0.0367" limited="true"/>
-      <joint name="mallet_y" type="slide" axis="0 1 0"
-             range="-0.6423 0.6423" limited="true"/>
-      <geom name="mallet_geom" type="cylinder"
-            size="0.0367 0.012" mass="0.15"
-            rgba="0.9 0.15 0.12 1"
-            friction="0.01 0.001 0.0001"
-            solref="0.003 1" solimp="0.98 0.995 0.001"/>
-    </body>
-  </worldbody>
+        <!-- Puck: horizontal translation only; no vertical fall or tipping. -->
+        <body name="puck" pos="0 0 0.0008">
+            <joint name="puck_x" type="slide" axis="1 0 0"
+                   range="-0.34 0.34" limited="true"/>
+            <joint name="puck_y" type="slide" axis="0 1 0"
+                   range="-0.75 0.75" limited="true"/>
+            <geom name="puck_geom" type="cylinder"
+                  size="0.0275 0.0008" mass="0.005"
+                  rgba="0.08 0.08 0.08 1"
+                  friction="0.005 0.001 0.0001"
+                  solref="0.003 1" solimp="0.98 0.995 0.001"/>
+        </body>
 
-  <!-- Position actuators make the mallet controllable in x and y. -->
-  <actuator>
-    <position name="mallet_x_target" joint="mallet_x"
-              kp="500" ctrlrange="-0.2915 -0.0367" forcerange="-30 30"/>
-    <position name="mallet_y_target" joint="mallet_y"
-              kp="500" ctrlrange="-0.6423 0.6423" forcerange="-30 30"/>
-  </actuator>
+        <!--
+          Mallet reference pose is at the origin in x/y, so slide-joint qpos
+          correspond directly to world x/y coordinates. It stays on the left
+          half and within the table footprint. Bounds are provisional until
+          the gantry's real workspace is measured.
+        -->
+        <body name="mallet" pos="0 0 0.012">
+            <joint name="mallet_x" type="slide" axis="1 0 0"
+                   range="-0.2915 -0.0367" limited="true"/>
+            <joint name="mallet_y" type="slide" axis="0 1 0"
+                   range="-0.6423 0.6423" limited="true"/>
+            <geom name="mallet_geom" type="cylinder"
+                  size="0.0367 0.012" mass="0.15"
+                  rgba="0.9 0.15 0.12 1"
+                  friction="0.005 0.001 0.0001"
+                  solref="0.003 1" solimp="0.98 0.995 0.001"/>
+        </body>
+    </worldbody>
+
+    <!-- Position-controlled mallet. Controls are target x/y positions. -->
+    <actuator>
+        <position name="mallet_x_target" joint="mallet_x" kp="500"
+                  ctrlrange="-0.2915 -0.0367" forcerange="-30 30"/>
+        <position name="mallet_y_target" joint="mallet_y" kp="500"
+                  ctrlrange="-0.6423 0.6423" forcerange="-30 30"/>
+    </actuator>
 </mujoco>
