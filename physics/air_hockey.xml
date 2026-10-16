@@ -3,12 +3,6 @@
       Simplified 2D air-hockey model.
       Coordinate convention: x = table width, y = table length, z = vertical.
       Dimensions are in meters. The playable rectangle is 0.6564 x 1.358 m.
-
-      The rounded-corner collision rail is an approximation made from short
-      capsule segments. The STEP assembly indicates rounded corners; the
-      approximately 98.3 mm radius from the CAD screenshot is used as a
-      provisional horizontal corner radius. Verify the *inner playing edge*
-      against the STEP geometry before treating this as final.
     -->
     <compiler angle="radian" autolimits="true"/>
 
@@ -40,70 +34,61 @@
     <worldbody>
         <light pos="0 0 3" dir="0 0 -1"/>
 
-        <!--
-          Table slab: top face is z=0. It is visual-only because puck and
-          mallet are constrained to a horizontal plane in this 2D model.
-        -->
+        <!-- Table slab: top face is z=0. Visual-only for this 2D model. -->
         <geom name="table" type="box"
               pos="0 0 -0.015" size="0.3282 0.679 0.015"
               rgba="0.78 0.80 0.79 1"
               contype="0" conaffinity="0"/>
 
-        <!--
-          Straight side rails. Capsule centerline is 8 mm outside the playable
-          edge; the 8 mm radius places the inner collision surface at x=+/-0.3282.
-          They stop at the tangent points of the rounded corners.
-        -->
+        <!-- Straight side rails (flat at z = 0.004) -->
         <geom name="rail_left_straight" class="rail"
-              fromto="-0.3362 -0.5807 0.004  -0.3362 0.5807 0.04"/>
+              fromto="-0.3362 -0.5807 0.004  -0.3362 0.5807 0.004"/>
         <geom name="rail_right_straight" class="rail"
-              fromto="0.3362 -0.5807 0.004   0.3362 0.5807 0.04"/>
+              fromto="0.3362 -0.5807 0.004   0.3362 0.5807 0.004"/>
 
-        <!--
-          End rails are split around the centered 160 mm goal opening.
-          Their ends meet the corner arcs near y=+/-0.679.
-        -->
+        <!-- End rails split around the centered 160 mm goal openings -->
         <geom name="rail_end_neg_left" class="rail"
-              fromto="-0.2299 -0.687 0.004  -0.0800 -0.687 0.04"/>
+              fromto="-0.2299 -0.687 0.004  -0.0800 -0.687 0.004"/>
         <geom name="rail_end_neg_right" class="rail"
-              fromto="0.0800 -0.687 0.004   0.2299 -0.687 0.04"/>
+              fromto="0.0800 -0.687 0.004   0.2299 -0.687 0.004"/>
         <geom name="rail_end_pos_left" class="rail"
-              fromto="-0.2299 0.687 0.004  -0.0800 0.687 0.04"/>
+              fromto="-0.2299 0.687 0.004  -0.0800 0.687 0.004"/>
         <geom name="rail_end_pos_right" class="rail"
-              fromto="0.0800 0.687 0.004   0.2299 0.687 0.04"/>
+              fromto="0.0800 0.687 0.004   0.2299 0.687 0.004"/>
 
-        <!--
-          Rounded corners. Each quarter-circle is approximated by short
-          capsule chords. The centerline radius is 106.3 mm (98.3 mm inner
-          radius plus the 8 mm capsule radius). The radius is provisional
-          pending a direct check of the inner playing edge in the STEP model.
-        -->
-        <geom name="corner_ul_0" class="rail" fromto="-0.3362 0.5807 0.004 -0.3326 0.6082 0.04"/>
-        <geom name="corner_ul_1" class="rail" fromto="-0.3326 0.6082 0.004 -0.3220 0.6339 0.04"/>
-        <geom name="corner_ul_2" class="rail" fromto="-0.3220 0.6339 0.004 -0.3051 0.6559 0.04"/>
-        <geom name="corner_ul_3" class="rail" fromto="-0.3051 0.6559 0.004 -0.2831 0.6728 0.04"/>
-        <geom name="corner_ul_4" class="rail" fromto="-0.2831 0.6728 0.004 -0.2574 0.6834 0.04"/>
-        <geom name="corner_ul_5" class="rail" fromto="-0.2574 0.6834 0.004 -0.2299 0.6870 0.04"/>
-        <geom name="corner_ur_0" class="rail" fromto="0.3362 0.5807 0.004 0.3326 0.6082 0.04"/>
-        <geom name="corner_ur_1" class="rail" fromto="0.3326 0.6082 0.004 0.3220 0.6339 0.04"/>
-        <geom name="corner_ur_2" class="rail" fromto="0.3220 0.6339 0.004 0.3051 0.6559 0.04"/>
-        <geom name="corner_ur_3" class="rail" fromto="0.3051 0.6559 0.004 0.2831 0.6728 0.04"/>
-        <geom name="corner_ur_4" class="rail" fromto="0.2831 0.6728 0.004 0.2574 0.6834 0.04"/>
-        <geom name="corner_ur_5" class="rail" fromto="0.2574 0.6834 0.004 0.2299 0.6870 0.04"/>
-        <geom name="corner_ll_0" class="rail" fromto="-0.3362 -0.5807 0.004 -0.3326 -0.6082 0.04"/>
-        <geom name="corner_ll_1" class="rail" fromto="-0.3326 -0.6082 0.004 -0.3220 -0.6339 0.04"/>
-        <geom name="corner_ll_2" class="rail" fromto="-0.3220 -0.6339 0.004 -0.3051 -0.6559 0.04"/>
-        <geom name="corner_ll_3" class="rail" fromto="-0.3051 -0.6559 0.004 -0.2831 -0.6728 0.04"/>
-        <geom name="corner_ll_4" class="rail" fromto="-0.2831 -0.6728 0.004 -0.2574 -0.6834 0.04"/>
-        <geom name="corner_ll_5" class="rail" fromto="-0.2574 -0.6834 0.004 -0.2299 -0.6870 0.04"/>
-        <geom name="corner_lr_0" class="rail" fromto="0.3362 -0.5807 0.004 0.3326 -0.6082 0.04"/>
-        <geom name="corner_lr_1" class="rail" fromto="0.3326 -0.6082 0.004 0.3220 -0.6339 0.04"/>
-        <geom name="corner_lr_2" class="rail" fromto="0.3220 -0.6339 0.004 0.3051 -0.6559 0.04"/>
-        <geom name="corner_lr_3" class="rail" fromto="0.3051 -0.6559 0.004 0.2831 -0.6728 0.04"/>
-        <geom name="corner_lr_4" class="rail" fromto="0.2831 -0.6728 0.004 0.2574 -0.6834 0.04"/>
-        <geom name="corner_lr_5" class="rail" fromto="0.2574 -0.6834 0.004 0.2299 -0.6870 0.04"/>
+        <!-- Rounded corners (Upper-Left: -x, +y) -->
+        <geom name="corner_ul_0" class="rail" fromto="-0.3362 0.5807 0.004 -0.3326 0.6082 0.004"/>
+        <geom name="corner_ul_1" class="rail" fromto="-0.3326 0.6082 0.004 -0.3220 0.6339 0.004"/>
+        <geom name="corner_ul_2" class="rail" fromto="-0.3220 0.6339 0.004 -0.3051 0.6559 0.004"/>
+        <geom name="corner_ul_3" class="rail" fromto="-0.3051 0.6559 0.004 -0.2831 0.6728 0.004"/>
+        <geom name="corner_ul_4" class="rail" fromto="-0.2831 0.6728 0.004 -0.2574 0.6834 0.004"/>
+        <geom name="corner_ul_5" class="rail" fromto="-0.2574 0.6834 0.004 -0.2299 0.6870 0.004"/>
 
-        <!-- Puck: horizontal translation only; no vertical fall or tipping. -->
+        <!-- Rounded corners (Upper-Right: +x, +y) -->
+        <geom name="corner_ur_0" class="rail" fromto="0.3362 0.5807 0.004 0.3326 0.6082 0.004"/>
+        <geom name="corner_ur_1" class="rail" fromto="0.3326 0.6082 0.004 0.3220 0.6339 0.004"/>
+        <geom name="corner_ur_2" class="rail" fromto="0.3220 0.6339 0.004 0.3051 0.6559 0.004"/>
+        <geom name="corner_ur_3" class="rail" fromto="0.3051 0.6559 0.004 0.2831 0.6728 0.004"/>
+        <geom name="corner_ur_4" class="rail" fromto="0.2831 0.6728 0.004 0.2574 0.6834 0.004"/>
+        <geom name="corner_ur_5" class="rail" fromto="0.2574 0.6834 0.004 0.2299 0.6870 0.004"/>
+
+        <!-- Rounded corners (Lower-Left: -x, -y) -->
+        <geom name="corner_ll_0" class="rail" fromto="-0.3362 -0.5807 0.004 -0.3326 -0.6082 0.004"/>
+        <geom name="corner_ll_1" class="rail" fromto="-0.3326 -0.6082 0.004 -0.3220 -0.6339 0.004"/>
+        <geom name="corner_ll_2" class="rail" fromto="-0.3220 -0.6339 0.004 -0.3051 -0.6559 0.004"/>
+        <geom name="corner_ll_3" class="rail" fromto="-0.3051 -0.6559 0.004 -0.2831 -0.6728 0.004"/>
+        <geom name="corner_ll_4" class="rail" fromto="-0.2831 -0.6728 0.004 -0.2574 -0.6834 0.004"/>
+        <geom name="corner_ll_5" class="rail" fromto="-0.2574 -0.6834 0.004 -0.2299 -0.6870 0.004"/>
+
+        <!-- Rounded corners (Lower-Right: +x, -y) -->
+        <geom name="corner_lr_0" class="rail" fromto="0.3362 -0.5807 0.004 0.3326 -0.6082 0.004"/>
+        <geom name="corner_lr_1" class="rail" fromto="0.3326 -0.6082 0.004 0.3220 -0.6339 0.004"/>
+        <geom name="corner_lr_2" class="rail" fromto="0.3220 -0.6339 0.004 0.3051 -0.6559 0.004"/>
+        <geom name="corner_lr_3" class="rail" fromto="0.3051 -0.6559 0.004 0.2831 -0.6728 0.004"/>
+        <geom name="corner_lr_4" class="rail" fromto="0.2831 -0.6728 0.004 0.2574 -0.6834 0.004"/>
+        <geom name="corner_lr_5" class="rail" fromto="0.2574 -0.6834 0.004 0.2299 -0.6870 0.004"/>
+
+        <!-- Puck -->
         <body name="puck" pos="0 0 0.0008">
             <joint name="puck_x" type="slide" axis="1 0 0"
                    range="-0.34 0.34" limited="true"/>
@@ -116,12 +101,7 @@
                   solref="0.003 1" solimp="0.98 0.995 0.001"/>
         </body>
 
-        <!--
-          Mallet reference pose is at the origin in x/y, so slide-joint qpos
-          correspond directly to world x/y coordinates. It stays on the left
-          half and within the table footprint. Bounds are provisional until
-          the gantry's real workspace is measured.
-        -->
+        <!-- Mallet -->
         <body name="mallet" pos="0 0 0.012">
             <joint name="mallet_x" type="slide" axis="1 0 0"
                    range="-0.2915 -0.0367" limited="true"/>
@@ -135,7 +115,7 @@
         </body>
     </worldbody>
 
-    <!-- Position-controlled mallet. Controls are target x/y positions. -->
+    <!-- Position-controlled mallet -->
     <actuator>
         <position name="mallet_x_target" joint="mallet_x" kp="500"
                   ctrlrange="-0.2915 -0.0367" forcerange="-30 30"/>
