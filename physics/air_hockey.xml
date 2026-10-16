@@ -1,3 +1,35 @@
+<mujoco model="air_hockey">
+    <!--
+      Simplified 2D air-hockey model.
+      Coordinate convention: x = table width, y = table length, z = vertical.
+      Dimensions are in meters. The playable rectangle is 0.6564 x 1.358 m.
+
+      The rounded-corner collision rail is an approximation made from short
+      capsule segments. The STEP assembly indicates rounded corners; the
+      approximately 98.3 mm radius from the CAD screenshot is used as a
+      provisional horizontal corner radius. Verify the *inner playing edge*
+      against the STEP geometry before treating this as final.
+    -->
+    <compiler angle="radian" autolimits="true"/>
+
+    <option timestep="0.002"
+            gravity="0 0 0"
+            integrator="implicitfast"
+            iterations="50"/>
+
+    <visual>
+        <global offwidth="1280" offheight="900"/>
+        <headlight diffuse="0.8 0.8 0.8" ambient="0.3 0.3 0.3"/>
+    </visual>
+
+    <default>
+        <geom contype="1" conaffinity="1"
+              friction="0.02 0.005 0.0001"
+              solref="0.005 1"
+              solimp="0.95 0.99 0.001"/>
+        <joint damping="0.02" armature="0.0001"/>
+
+        <default class="rail">
             <!-- Capsule radius is half the rail thickness. -->
             <geom type="capsule" size="0.008"
                   rgba="0.82 0.82 0.82 1"
@@ -62,52 +94,3 @@
         <geom name="corner_ll_1" class="rail" fromto="-0.3326 -0.6082 0.004 -0.3220 -0.6339 0.04"/>
         <geom name="corner_ll_2" class="rail" fromto="-0.3220 -0.6339 0.004 -0.3051 -0.6559 0.04"/>
         <geom name="corner_ll_3" class="rail" fromto="-0.3051 -0.6559 0.004 -0.2831 -0.6728 0.04"/>
-        <geom name="corner_ll_4" class="rail" fromto="-0.2831 -0.6728 0.004 -0.2574 -0.6834 0.04"/>
-        <geom name="corner_ll_5" class="rail" fromto="-0.2574 -0.6834 0.004 -0.2299 -0.6870 0.04"/>
-        <geom name="corner_lr_0" class="rail" fromto="0.3362 -0.5807 0.004 0.3326 -0.6082 0.04"/>
-        <geom name="corner_lr_1" class="rail" fromto="0.3326 -0.6082 0.004 0.3220 -0.6339 0.04"/>
-        <geom name="corner_lr_2" class="rail" fromto="0.3220 -0.6339 0.004 0.3051 -0.6559 0.04"/>
-        <geom name="corner_lr_3" class="rail" fromto="0.3051 -0.6559 0.004 0.2831 -0.6728 0.04"/>
-        <geom name="corner_lr_4" class="rail" fromto="0.2831 -0.6728 0.004 0.2574 -0.6834 0.04"/>
-        <geom name="corner_lr_5" class="rail" fromto="0.2574 -0.6834 0.004 0.2299 -0.6870 0.04"/>
-
-        <!-- Puck: horizontal translation only; no vertical fall or tipping. -->
-        <body name="puck" pos="0 0 0.0008">
-            <joint name="puck_x" type="slide" axis="1 0 0"
-                   range="-0.34 0.34" limited="true"/>
-            <joint name="puck_y" type="slide" axis="0 1 0"
-                   range="-0.75 0.75" limited="true"/>
-            <geom name="puck_geom" type="cylinder"
-                  size="0.0275 0.0008" mass="0.005"
-                  rgba="0.08 0.08 0.08 1"
-                  friction="0.005 0.001 0.0001"
-                  solref="0.003 1" solimp="0.98 0.995 0.001"/>
-        </body>
-
-        <!--
-          Mallet reference pose is at the origin in x/y, so slide-joint qpos
-          correspond directly to world x/y coordinates. It stays on the left
-          half and within the table footprint. Bounds are provisional until
-          the gantry's real workspace is measured.
-        -->
-        <body name="mallet" pos="0 0 0.012">
-            <joint name="mallet_x" type="slide" axis="1 0 0"
-                   range="-0.2915 -0.0367" limited="true"/>
-            <joint name="mallet_y" type="slide" axis="0 1 0"
-                   range="-0.6423 0.6423" limited="true"/>
-            <geom name="mallet_geom" type="cylinder"
-                  size="0.0367 0.012" mass="0.15"
-                  rgba="0.9 0.15 0.12 1"
-                  friction="0.005 0.001 0.0001"
-                  solref="0.003 1" solimp="0.98 0.995 0.001"/>
-        </body>
-    </worldbody>
-
-    <!-- Position-controlled mallet. Controls are target x/y positions. -->
-    <actuator>
-        <position name="mallet_x_target" joint="mallet_x" kp="500"
-                  ctrlrange="-0.2915 -0.0367" forcerange="-30 30"/>
-        <position name="mallet_y_target" joint="mallet_y" kp="500"
-                  ctrlrange="-0.6423 0.6423" forcerange="-30 30"/>
-    </actuator>
-</mujoco>
