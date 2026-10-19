@@ -18,15 +18,15 @@
 
     <default>
         <geom contype="1" conaffinity="1"
-              friction="0 0 0"
-              solref="-10000 0"
+              friction="0.005 0.001 0.0001"
+              solref="0.005 1"
               solimp="0.95 0.99 0.001"/>
 
         <default class="rail">
             <!-- Capsule radius is half the rail thickness. -->
             <geom type="capsule" size="0.008"
                   rgba="0.82 0.82 0.82 1"
-                  friction="0 0 0"/>
+                  friction="0.005 0.001 0.0001"/>
         </default>
 
         <!-- Damping applied strictly to mallet joints for position control stability -->
@@ -101,8 +101,8 @@
             <geom name="puck_geom" type="cylinder"
                   size="0.0275 0.0008" mass="0.005"
                   rgba="0.08 0.08 0.08 1"
-                  friction="0 0 0"
-                  solref="-10000 0" solimp="0.98 0.995 0.001"/>
+                  friction="0.005 0.001 0.0001"
+                  solref="0.003 1" solimp="0.98 0.995 0.001"/>
         </body>
 
         <!-- Mallet (Damped joints using the mallet_joint class) -->
@@ -114,8 +114,8 @@
             <geom name="mallet_geom" type="cylinder"
                   size="0.0367 0.012" mass="0.15"
                   rgba="0.9 0.15 0.12 1"
-                  friction="0 0 0"
-                  solref="-10000 0" solimp="0.98 0.995 0.001"/>
+                  friction="0.005 0.001 0.0001"
+                  solref="0.003 1" solimp="0.98 0.995 0.001"/>
         </body>
     </worldbody>
 

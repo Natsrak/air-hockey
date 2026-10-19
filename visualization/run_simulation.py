@@ -21,7 +21,7 @@ def main():
     physics = AirHockeyPhysics()
     
     # Set an initial position and a high velocity toward the right wall
-    physics.reset(puck_position=(0.0, 0.0), puck_velocity=(0.001, -0.1))
+    physics.reset(puck_position=(0.0, 0.0), puck_velocity=(1, 0.4))
     # physics.reset(puck_position=(0.0, 0.0), puck_velocity=(10, 0.5))
 
     # Launch the passive interactive viewer
