@@ -1,18 +1,17 @@
-# Vibe coded with Chat
+# Vibe coded via chat
 import json
 import time
 
 import serial
 
-# Convert M -> mm for serial communication
-METERS_TO_MM = 1000.0
+from trajectory_planning.units import m_to_mm
 
 
 class SerialGantry:
     def __init__(
         self,
-        port="/dev/ttyACM0",
-        baudrate=115200,
+        port: str = "/dev/ttyACM0",
+        baudrate: int = 115200,
     ):
         self.ser = serial.Serial(
             port=port,
@@ -20,24 +19,31 @@ class SerialGantry:
             timeout=0.1,
             write_timeout=1.0,
         )
+
+        # Some Arduino boards reset when serial opens.
         time.sleep(2)
         self.ser.reset_input_buffer()
         self.next_id = 1
 
-    def send_move(self, x, y, angle_rad):
+    def send_move(
+        self,
+        x_m: float,
+        y_m: float,
+        angle_rad: float,
+    ) -> int:
         command_id = self.next_id
         self.next_id += 1
 
-        # Planner uses meters; MCU expects millimeters.
-        x_mm = float(x) * METERS_TO_MM
-        y_mm = float(y) * METERS_TO_MM
+        # Convert planner coordinates from meters to millimeters.
+        x_mm = m_to_mm(x_m)
+        y_mm = m_to_mm(y_m)
 
         message = {
             "id": command_id,
             "cmd": "MOVE",
-            "x": x_mm,
-            "y": y_mm,
-            "angle": float(angle_rad),
+            "x_mm": x_mm,
+            "y_mm": y_mm,
+            "angle_rad": float(angle_rad),
         }
 
         payload = json.dumps(message) + "\n"
@@ -61,7 +67,9 @@ class SerialGantry:
                 continue
 
             try:
-                response = json.loads(line.decode("utf-8").strip())
+                response = json.loads(
+                    line.decode("utf-8").strip()
+                )
             except (UnicodeDecodeError, json.JSONDecodeError):
                 continue
 
@@ -72,7 +80,8 @@ class SerialGantry:
 
             if status == "ERROR":
                 raise RuntimeError(
-                    f"MCU error: {response.get('reason', 'unknown')}"
+                    f"MCU error: "
+                    f"{response.get('reason', 'unknown')}"
                 )
 
             if status == expected_status:
@@ -85,12 +94,16 @@ class SerialGantry:
 
     def move_and_wait(
         self,
-        x: float,
-        y: float,
+        x_m: float,
+        y_m: float,
         angle_rad: float,
         timeout: float = 5.0,
     ) -> None:
-        command_id = self.send_move(x, y, angle_rad)
+        command_id = self.send_move(
+            x_m=x_m,
+            y_m=y_m,
+            angle_rad=angle_rad,
+        )
 
         self.wait_for_status(
             command_id, "ACCEPTED", timeout=timeout
@@ -101,8 +114,9 @@ class SerialGantry:
 
     def stop(self) -> None:
         message = {"cmd": "STOP"}
-        payload = json.dumps(message) + "\n"
-        self.ser.write(payload.encode("utf-8"))
+        self.ser.write(
+            (json.dumps(message) + "\n").encode("utf-8")
+        )
         self.ser.flush()
 
     def close(self) -> None:
