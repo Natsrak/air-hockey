@@ -1,0 +1,24 @@
+// Step generation on core 1, plus the handoff of trajectories from core 0.
+//
+// Core 1 does nothing but this: every SEG_US it samples the active trajectory
+// at the end of the segment, converts to motor steps, and spreads the steps
+// needed to get there evenly across the segment, busy-waiting on the
+// microsecond timer. Nothing else runs on core 1, so serial traffic and JSON
+// parsing on core 0 can't cause step jitter.
+#pragma once
+#include <stdint.h>
+#include "trajectory.h"
+
+// Table-frame position <-> motor steps (applies SWAP_XY / X_SIGN / Y_SIGN)
+void xyToSteps(Vec2 p, float *a, float *b);
+Vec2 stepsToXY(int32_t a, int32_t b);
+
+// Core 0 side
+bool motionReady();                          // true once core 1 has started
+void motionSubmit(const Trajectory &t);      // core 1 adopts it at t.startUs
+void motionReadSteps(int32_t *a, int32_t *b);
+uint32_t motionFaults();                     // count of clamped or late segments
+
+// Core 1 side
+void motionCore1Setup();
+void motionCore1Loop();                      // runs one segment
