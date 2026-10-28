@@ -12,7 +12,7 @@ The contract between the strategy/vision side (J1010) and the gantry controller
 ## Frame and units
 
 - **Table frame**, same as `trajectory_planning/`: origin at the corner of the playing surface on the robot's end, x across the table, y toward the opponent.
-- Positions in **mm** and speeds in **mm/s**. Times in **ms**. Angles in **rad**, measured from +x toward +y (`atan2(vy, vx)`, as in `trajectory_planning/geometry.py`).
+- Positions in **mm**, times in **ms**, speeds in **mm/ms** (numerically equal to m/s), accelerations in **mm/ms²** (1 mm/ms² = 1000 m/s², so 20 m/s² is 0.02). These match `trajectory_planning/units.py`. Every key carries its unit (`_mm`, `_ms`, `_mm_ms`, `_mm_ms2`). Angles in **rad**, measured from +x toward +y (`atan2(vy, vx)`, as in `trajectory_planning/geometry.py`).
 - All positions are the **mallet center**.
 - Soft walls (from `gantry/config.h`, placeholders until measured): x 54.5–600.5, y 54.5–600. Ask with `CONFIG`.
 
@@ -22,10 +22,10 @@ The contract between the strategy/vision side (J1010) and the gantry controller
 
 | cmd | Fields | Does |
 |---|---|---|
-| `MOVE` | `x_mm`, `y_mm` (required); `angle_rad`, `v_mm_s`, `t_ms` (optional) | Go to (x, y) and arrive moving at `v_mm_s` along heading `angle_rad`, `t_ms` after the Pico receives the line. Without `v_mm_s` it arrives at rest. With `t_ms` absent or 0 it goes as fast as the limits allow. |
+| `MOVE` | `x_mm`, `y_mm` (required); `angle_rad`, `v_mm_ms`, `t_ms` (optional) | Go to (x, y) and arrive moving at `v_mm_ms` along heading `angle_rad`, `t_ms` after the Pico receives the line. Without `v_mm_ms` it arrives at rest. With `t_ms` absent or 0 it goes as fast as the limits allow. |
 | `STOP` | none | Brake to a stop in a straight line at full deceleration. |
 | `SET_POS` | `x_mm`, `y_mm` | Declare where the mallet is now. Only allowed while stopped. **Required once after boot** before any MOVE (no homing switches yet). |
-| `LIMITS` | `v_mm_s`, `a_mm_s2` (either) | Set the per-motor speed and acceleration limits. Only allowed while stopped. Capped at 2500 mm/s and 40000 mm/s². |
+| `LIMITS` | `v_mm_ms`, `a_mm_ms2` (either) | Set the per-motor speed and acceleration limits. Only allowed while stopped. Capped at 2.5 mm/ms and 0.04 mm/ms². |
 | `CONFIG` | none | Reply with the limits, the walls and `homed`. |
 | `STATE` | none | Send one state line now. |
 | `STREAM` | `hz` | State lines per second. 0 turns them off. Default 100. |
@@ -33,7 +33,7 @@ The contract between the strategy/vision side (J1010) and the gantry controller
 Example:
 
 ```json
-{"id": 7, "cmd": "MOVE", "x_mm": 330, "y_mm": 420, "angle_rad": 1.5708, "v_mm_s": 1200, "t_ms": 180}
+{"id": 7, "cmd": "MOVE", "x_mm": 330, "y_mm": 420, "angle_rad": 1.5708, "v_mm_ms": 1.2, "t_ms": 180}
 ```
 
 ## Replies (Pico → J1010)
@@ -67,12 +67,12 @@ Error reasons:
 Sent at the STREAM rate (default 100 Hz):
 
 ```json
-{"type":"state","t_ms":123456,"a":4000,"b":-2000,"x_mm":50.0,"y_mm":150.0,"vx_mm_s":0,"vy_mm_s":812.5,"moving":true,"homed":true,"move_id":7}
+{"type":"state","t_ms":123456,"a":4000,"b":-2000,"x_mm":50.0,"y_mm":150.0,"vx_mm_ms":0,"vy_mm_ms":0.8125,"moving":true,"homed":true,"move_id":7}
 ```
 
 - `t_ms`: the Pico's clock (ms since boot), for latency measurement and time sync.
 - `a`, `b`: motor step counts, which are what was actually stepped. x/y come from these (20 steps/mm).
-- `vx_mm_s`, `vy_mm_s`: the planned velocity at this instant. There are no encoders yet, so lost steps are invisible.
+- `vx_mm_ms`, `vy_mm_ms`: the planned velocity at this instant. There are no encoders yet, so lost steps are invisible.
 - `move_id`: the MOVE in progress. It's absent once that MOVE is DONE.
 - `faults` (only when nonzero): count of segments where step generation fell behind or was clamped. A nonzero value is a firmware bug.
 
@@ -99,13 +99,26 @@ So the fastest rest-to-rest time is `T = max(sqrt(6·D / a_max), 1.5·D / v_max)
 1. Power: Pico (USB) first, 36 V last. Off in reverse.
 2. Put the mallet at a known spot by hand, e.g. the goal-mouth center.
 3. `{"cmd":"SET_POS","x_mm":327.5,"y_mm":100}`
-4. Optionally `{"cmd":"LIMITS","v_mm_s":1500,"a_mm_s2":15000}`. Defaults are 300 and 3000 (gentle).
+4. Optionally `{"cmd":"LIMITS","v_mm_ms":1.5,"a_mm_ms2":0.015}`. Defaults are 0.3 and 0.003 (gentle).
 5. Send MOVEs.
+
+## Uno bench controller (`gantry_uno_test/`)
+
+Until the 74AHCT125 is wired, the Uno runs the gantry with the same JSON lines, so `SerialGantry` works against either board. The differences:
+
+- **MOVE only goes to the point.** It takes `x_mm`/`y_mm` and ignores `angle_rad`, `v_mm_ms` and `t_ms`. The move is a straight line at the Uno's speed (default 0.125 mm/ms per motor, which is AccelStepper's ceiling).
+- **Replies:** `ACCEPTED` (with an estimated `t_ms`), then, when the move finishes, `DONE` with the final position: `{"id":1,"status":"DONE","a":..,"b":..,"x_mm":..,"y_mm":..,"homed":true}`.
+- **Moves block.** Any line sent during a move stops it (`ABORTED`), and that line is dropped. So a STOP works, but a second MOVE mid-move only stops the first.
+- **No state stream.** Send `STATE` to get one state line. `STREAM` and `CONFIG` aren't implemented.
+- **Opening the port resets the Uno**, which forgets `SET_POS`. The client must send `SET_POS` after it connects, every time.
+- Text commands (`x 20`, `g 300 200`, `h 327.5 100`, `?`) still work for debugging by hand.
 
 ## Notes for `trajectory_planning/serial_controller.py`
 
 `SerialGantry` already speaks this protocol: `MOVE` with `x_mm`/`y_mm`/`angle_rad`, waiting on `ACCEPTED` then `DONE`, and `STOP`. To use the rest of it:
 
-- Add `v_mm_s` (mm/s, i.e. m/s × 1000) and `t_ms` to the MOVE message.
-- Send `SET_POS` once after connecting, or every MOVE fails with `not_homed`.
+- **Send `SET_POS` after connecting** (required on the Uno, since opening the port resets it). Without it, every MOVE fails with `not_homed`.
+- Later, for the Pico: add `v_mm_ms` (= m/s, already what `mps_to_mm_per_ms` gives) and `t_ms` to the MOVE message.
+- `move_and_wait`'s 5 s default timeout covers about 600 mm of motor travel on the Uno. Pass a bigger `timeout` for long moves.
 - `move_and_wait` raises on `ERROR`, which is correct. `PREEMPTED` and `ABORTED` will time it out, since it only looks for `DONE`.
+- `demo.py` calls `move_and_wait(x=..., y=...)`, but the parameters are named `x_m`/`y_m`, so it raises `TypeError` as written.

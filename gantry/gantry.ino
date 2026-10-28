@@ -6,6 +6,8 @@
 // Core 0 (this file): serial protocol, planning, state reports.
 // Core 1 (motion.cpp): step generation only.
 // Protocol: JSON lines over USB serial, see docs/serial-protocol.md.
+// Wire units are mm, ms, mm/ms, mm/ms^2. Inside (planner, config.h) speeds are
+// mm/s and times s; the conversion happens only in this file.
 
 // Floats print as 123.45, not 123.450001. (ArduinoJson token-pastes this
 // macro, so no comment on the #define line.)
@@ -47,6 +49,7 @@ static void reply(long id, const char *status, const char *reason = nullptr) {
 }
 
 static float round2(float v) { return roundf(v * 100) / 100; }
+static float round4(float v) { return roundf(v * 10000) / 10000; }
 
 // ---------- trajectory bookkeeping
 
@@ -93,7 +96,7 @@ static void cmdMove(JsonDocument &d, long id, uint64_t rxUs) {
   if (!homed) return reply(id, "ERROR", "not_homed");
   if (!d["x_mm"].is<float>() || !d["y_mm"].is<float>()) return reply(id, "ERROR", "missing_xy");
   Vec2 goal = {d["x_mm"].as<float>(), d["y_mm"].as<float>()};
-  float speed = d["v_mm_s"] | 0.0f;
+  float speed = (d["v_mm_ms"] | 0.0f) * 1e3f;  // mm/s
   float heading = d["angle_rad"] | 0.0f;
   Vec2 vGoal = {speed * cosf(heading), speed * sinf(heading)};
   float tMs = d["t_ms"] | 0.0f;  // after receipt; 0 or absent = as fast as possible
@@ -150,13 +153,15 @@ static void cmdSetPos(JsonDocument &d, long id) {
 
 static void cmdLimits(JsonDocument &d, long id) {
   if (moving(time_us_64())) return reply(id, "ERROR", "moving");
-  lim.vMax = constrain(d["v_mm_s"] | lim.vMax, 1.0f, HARD_V_MAX);
-  lim.aMax = constrain(d["a_mm_s2"] | lim.aMax, 1.0f, HARD_A_MAX);
+  if (d["v_mm_ms"].is<float>())
+    lim.vMax = constrain(d["v_mm_ms"].as<float>() * 1e3f, 1.0f, HARD_V_MAX);
+  if (d["a_mm_ms2"].is<float>())
+    lim.aMax = constrain(d["a_mm_ms2"].as<float>() * 1e6f, 1.0f, HARD_A_MAX);
   JsonDocument out;
   if (id >= 0) out["id"] = id;
   out["status"] = "ACCEPTED";
-  out["v_mm_s"] = lim.vMax;
-  out["a_mm_s2"] = lim.aMax;
+  out["v_mm_ms"] = lim.vMax * 1e-3f;
+  out["a_mm_ms2"] = lim.aMax * 1e-6f;
   send(out);
 }
 
@@ -164,8 +169,8 @@ static void cmdConfig(long id) {
   JsonDocument d;
   if (id >= 0) d["id"] = id;
   d["status"] = "CONFIG";
-  d["v_mm_s"] = lim.vMax;
-  d["a_mm_s2"] = lim.aMax;
+  d["v_mm_ms"] = lim.vMax * 1e-3f;
+  d["a_mm_ms2"] = lim.aMax * 1e-6f;
   d["x_min"] = lim.xMin;
   d["x_max"] = lim.xMax;
   d["y_min"] = lim.yMin;
@@ -189,8 +194,8 @@ static void sendState(uint64_t now) {
   d["b"] = b;
   d["x_mm"] = round2(p.x);
   d["y_mm"] = round2(p.y);
-  d["vx_mm_s"] = round2(v.x);
-  d["vy_mm_s"] = round2(v.y);
+  d["vx_mm_ms"] = round4(v.x * 1e-3f);
+  d["vy_mm_ms"] = round4(v.y * 1e-3f);
   d["moving"] = moving(now);
   d["homed"] = homed;
   if (moveId >= 0) d["move_id"] = moveId;

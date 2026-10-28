@@ -26,7 +26,7 @@ Patrick is an experienced software engineer. Keep explanations of hardware and e
   - `trajectory.cpp/.h`: the planner. Plain C++ with no Arduino calls.
   - `config.h`: pins (placeholders), mechanics, soft walls, limits, timing.
   - `test/test_trajectory.cpp`: PC test of the planner. arduino-cli ignores this folder. Build commands are in the file header.
-- `gantry_uno_test/`: Uno + AccelStepper serial-command bench test (`x 20`, `g x y`, `sq`, ...). Working. Use it until the 74AHCT125 is wired.
+- `gantry_uno_test/`: Uno + AccelStepper controller for bench tests and the go-to-point demo, used until the 74AHCT125 is wired. It speaks the same JSON as the Pico, limited to go-to-point: MOVE ignores heading, speed and time, moves block, and there's no state stream. It also takes text commands for debugging (`x 20`, `g x y`, `h x y`, `?`). The JSON parser is hand-rolled for flat `json.dumps` output, because ArduinoJson is too heavy for 2 KB of RAM.
 - `upload.py`: compiles and uploads with arduino-cli, plus a line-based serial monitor (`pip install pyserial`). Works on Windows and macOS.
 - `docs/serial-protocol.md`: **the J1010 ↔ Pico contract**. Update it whenever the firmware protocol changes.
 - `docs/gantry-current-state.md`: **source of truth for the hardware**: dimensions, BOM, wiring, driver settings.
@@ -96,11 +96,11 @@ A blank Pico shows up only in BOOTSEL mode (hold the button while plugging in). 
 
 ## Expected limits
 
-The real top speed and acceleration will be set by the motors' torque dropping at high RPM: 2 m/s is about 1500 RPM. They won't be set by step generation on the Pico. Measure the stall limits on the Pico (raise them with the `LIMITS` command) before tuning strategy. Firmware defaults are a gentle 300 mm/s and 3000 mm/s².
+The real top speed and acceleration will be set by the motors' torque dropping at high RPM: 2 m/s is about 1500 RPM. They won't be set by step generation on the Pico. Measure the stall limits on the Pico (raise them with the `LIMITS` command) before tuning strategy. Firmware defaults are a gentle 0.3 mm/ms and 0.003 mm/ms² (300 mm/s, 3 m/s²).
 
 ## Conventions
 
-- Units on the wire and in firmware: mm, mm/s, mm/s², ms. `trajectory_planning/` works in meters and converts.
+- Units on the wire and in user-facing commands: mm, ms, mm/ms (= m/s), mm/ms². This matches Karstan's `units.py`, and every JSON key carries its unit suffix. Inside the Pico firmware (planner, `config.h`), speeds are mm/s and times s; `gantry.ino` converts at the protocol boundary. `trajectory_planning/` works in meters and converts.
 - Table frame: origin at a corner of the playing surface on the robot's end, x across, y toward the opponent. Angles are from +x toward +y.
 - Gate all motion behind the software walls. Without homing, a direction bug drives the carriage into the frame. Check `SWAP_XY` / `X_SIGN` / `Y_SIGN` in `config.h` with small moves at low limits first.
 - Keep the motion layer (step generation, kinematics, limits) separate from strategy and vision input.
