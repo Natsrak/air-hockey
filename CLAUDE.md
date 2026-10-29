@@ -8,7 +8,7 @@ This is Patrick's senior design project (Duke ECE 459 Embedded Systems) and also
 
 | Who | Owns | Code |
 |---|---|---|
-| **Patrick** | Gantry, CAD, all electrical and firmware | `gantry/`, `gantry_uno_test/`, `upload.py`, `docs/` |
+| **Patrick** | Gantry, CAD, all electrical and firmware | `gantry/`, `corexy_pico/`, `pin_test/`, `gantry_uno_test/`, `upload.py`, `docs/` |
 | **Jack** | CV pipeline and puck state | not in the repo yet |
 | **Karstan** | MuJoCo sim, strategy, motion planning, later RL | `decision_making/`, `trajectory_planning/`, `tests/` |
 
@@ -20,12 +20,14 @@ Patrick is an experienced software engineer. Keep explanations of hardware and e
 
 ## Repo layout
 
-- `gantry/`: **Pico firmware**, the real controller (Arduino sketch, rp2040 core).
+- `gantry/`: **Pico W firmware**, the real game controller (Arduino sketch, rp2040 core, no FreeRTOS). Not yet run on hardware.
   - `gantry.ino`: core 0. JSON serial protocol, planning calls, state stream.
-  - `motion.cpp/.h`: core 1. Step generation, plus the trajectory handoff from core 0.
+  - `motion.cpp/.h`: core 1. Custom step generation, plus the trajectory handoff from core 0.
   - `trajectory.cpp/.h`: the planner. Plain C++ with no Arduino calls.
-  - `config.h`: pins (placeholders), mechanics, soft walls, limits, timing.
+  - `config.h`: pins, mechanics, soft walls (estimates), limits, timing.
   - `test/test_trajectory.cpp`: PC test of the planner. arduino-cli ignores this folder. Build commands are in the file header.
+- `pin_test/`: Pico W 74AHCT125 check, run before the drivers are connected. It drives GP2–GP5 high one at a time (2 s high, 2 s low) and prints which one, for a multimeter on 1Y–4Y.
+- `corexy_pico/`: Pico W bench test. A port of the Uno sketch's text commands (`x`, `y`, `g`, `sq`, `d`, `v`, `a`, `z`, `p`; any input stops a move) with ±100 mm limits relative to the start position. It uses FastAccelStepper (PIO step generation) as a known-good library while ramping speed by hand. Defaults are 0.05 mm/ms and 0.0003 mm/ms² (50 mm/s, 300 mm/s²).
 - `gantry_uno_test/`: Uno + AccelStepper controller for bench tests and the go-to-point demo, used until the 74AHCT125 is wired. It speaks the same JSON as the Pico, limited to go-to-point: MOVE ignores heading, speed and time, moves block, and there's no state stream. It also takes text commands for debugging (`x 20`, `g x y`, `h x y`, `?`). The JSON parser is hand-rolled for flat `json.dumps` output, because ArduinoJson is too heavy for 2 KB of RAM.
 - `upload.py`: compiles and uploads with arduino-cli, plus a line-based serial monitor (`pip install pyserial`). Works on Windows and macOS.
 - `docs/serial-protocol.md`: **the J1010 ↔ Pico contract**. Update it whenever the firmware protocol changes.
@@ -38,12 +40,14 @@ Patrick is an experienced software engineer. Keep explanations of hardware and e
 Build and upload, from the repo root:
 
 ```
-python upload.py gantry [-m] [-p PORT]                        # Pico (default fqbn rp2040:rp2040:rpipico)
-python upload.py gantry_uno_test --fqbn arduino:avr:uno [-m]  # Uno bench test
-python upload.py gantry --setup                               # first time: core + libraries
+python upload.py corexy_pico --setup     # first time: board URL, rp2040 core, ArduinoJson, FastAccelStepper
+python upload.py pin_test -m             # Pico W
+python upload.py corexy_pico -m          # Pico W, built with FreeRTOS automatically
+python upload.py gantry [-m] [-p PORT]   # Pico W
+python upload.py gantry_uno_test -m      # Uno (fqbn picked automatically; --setup installs AVR + AccelStepper)
 ```
 
-A blank Pico shows up only in BOOTSEL mode (hold the button while plugging in). `upload.py` finds it as a UF2 port.
+`upload.py` picks the FQBN per sketch (`SKETCH_FQBN`), defaulting to `rp2040:rp2040:rpipicow`. `corexy_pico` needs `rp2040:rp2040:rpipicow:os=freertos`. `--fqbn` overrides. A blank Pico shows up only in BOOTSEL mode (hold the button while plugging in), and `upload.py` finds it as a UF2 port.
 
 ## Control architecture
 
@@ -79,15 +83,34 @@ A blank Pico shows up only in BOOTSEL mode (hold the button while plugging in). 
 
 ### Controllers
 
-- **Raspberry Pi Pico (RP2040):** the target controller, running `gantry/`.
-  - Board package: Earle Philhower arduino-pico, `--fqbn rp2040:rp2040:rpipico`. Not the Arduino Mbed core.
+- **Raspberry Pi Pico W (RP2040):** the target controller. It's the W, not the plain Pico.
+  - Board package: Earle Philhower arduino-pico, `--fqbn rp2040:rp2040:rpipicow`. Not the Arduino Mbed core.
+  - The W's radio (CYW43) is initialized at boot and uses one PIO block. GP23–25 and GP29 belong to the radio, and the onboard LED is on the radio chip, not a GPIO.
+  - **Pin map** (GPIO → 74AHCT125 input):
+
+    | GPIO | Signal | Buffer |
+    |---|---|---|
+    | GP2 | motor A STEP | 1A → 1Y |
+    | GP3 | motor A DIR | 2A → 2Y |
+    | GP4 | motor B STEP | 3A → 3Y |
+    | GP5 | motor B DIR | 4A → 4Y |
+
+  - **Reserved, don't use:** GP0/GP1 (UART), GP6–GP9 (two I2C buses for the encoders), GP10–GP12 (limit switches), GP26–GP28 (analog).
+  - Nothing else is wired yet: no limit switches, no encoders. Don't add code for them until asked.
+- **`gantry/` on the Pico:**
   - Library: ArduinoJson v7. In `gantry.ino`, `ARDUINOJSON_USE_DOUBLE` must be defined on a line with no trailing comment, because ArduinoJson token-pastes it.
   - Step generation is custom (core 1 busy-loop), not AccelStepper or FastAccelStepper. AccelStepper can't reach game speeds.
   - Targets are about 2 m/s and 15–25 m/s², which is about 40k steps/s per motor. A hard cap of 50 steps/ms per motor is enforced in `motion.cpp`.
-  - Pins in `config.h` are placeholders. Patrick sets the real ones.
+- **FastAccelStepper on the Pico (`corexy_pico/`)**, from its source (v2.0.1, `src/pd_pico/`):
+  - It **needs FreeRTOS**: build with `rp2040:rp2040:rpipicow:os=freertos`, or `FreeRTOS.h` errors out. Its ramp generator is a FreeRTOS task, so wait loops must `delay(1)` or they starve it.
+  - Each stepper is a PIO state machine. STEP and DIR can be any GPIO below 32, and they don't need to be consecutive. FastAccelStepper claims a whole PIO block (its program fills all 32 instruction words). On the W, the radio has part of one block, which leaves the other for the steppers. If `stepperConnectToPin` returns null, that's the cause.
+  - Up to 200k steps/s total.
+  - STEP is a 50% square wave, so pulse width isn't settable: high time is half the step period (10 µs at 50k steps/s, well over the DM542's 2.5 µs).
+  - **Direction delay must be set:** `setDirectionPin(pin, true, delay_us)`. With no delay, DIR changes about 50 ns before the step edge, which violates the DM542's 5 µs setup time. The minimum delay on the Pico is 200 µs (smaller values round up), so every reversal pauses about 0.2 ms.
 - **Pico → driver signal level:**
-  - Use a **74AHCT125** buffer (ordered), powered from VBUS 5 V.
-  - OE pins tied to GND. Non-inverted logic.
+  - Use a **74AHCT125** buffer, powered from VBUS 5 V.
+  - OE pins tied to GND. Non-inverted logic: Pico HIGH = opto on.
+  - Pico GPIOs float during reset, upload and boot, and so do the buffer inputs. A 10 kΩ pull-down on each of 1A–4A keeps the drivers from seeing stray steps. Until those are fitted, keep the 36 V off while flashing.
   - Do **not** use the TXS0108E (CJMCU-0108) boards or the BSS138 boards. They're too weak, and the BSS138 sinking wiring routes the opto current through the Pico.
 - **Arduino Uno:** bench testing with `gantry_uno_test/`.
   - AccelStepper tops out around 100–125 mm/s with 2 motors.

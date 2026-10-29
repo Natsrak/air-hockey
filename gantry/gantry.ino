@@ -1,6 +1,6 @@
-// Air hockey gantry controller: Raspberry Pi Pico (RP2040) + 2x DM542T/TE
+// Air hockey gantry controller: Raspberry Pi Pico W (RP2040) + 2x DM542T/TE
 // through a 74AHCT125.
-// Board: Earle Philhower arduino-pico, --fqbn rp2040:rp2040:rpipico
+// Board: Earle Philhower arduino-pico, --fqbn rp2040:rp2040:rpipicow (no FreeRTOS)
 // Library: ArduinoJson (v7)
 //
 // Core 0 (this file): serial protocol, planning, state reports.

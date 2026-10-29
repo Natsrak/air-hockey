@@ -3,10 +3,10 @@
 #pragma once
 #include <stdint.h>
 
-// ===== Pins (Pico GPIO numbers, each through a 74AHCT125 channel) =====
-// Placeholders: set these to match the wiring.
-const uint8_t PIN_A_PUL = 2, PIN_A_DIR = 3;  // motor A
-const uint8_t PIN_B_PUL = 4, PIN_B_DIR = 5;  // motor B
+// ===== Pins (Pico W GPIO numbers, each through a 74AHCT125 channel) =====
+// Reserved, don't use: GP0/1 UART, GP6-9 encoder I2C, GP10-12 limit switches, GP26-28 analog
+const uint8_t PIN_A_PUL = 2, PIN_A_DIR = 3;  // motor A: 1A, 2A
+const uint8_t PIN_B_PUL = 4, PIN_B_DIR = 5;  // motor B: 3A, 4A
 
 // ===== Mechanics =====
 const float STEPS_PER_MM = 20.0f;  // 1600 pulses/rev / (40 teeth x 2 mm)
