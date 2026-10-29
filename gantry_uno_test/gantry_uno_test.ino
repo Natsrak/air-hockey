@@ -22,14 +22,14 @@ const float STEPS_PER_MM = 20.0;  // 1600 pulses/rev / (40 teeth x 2 mm)
 
 // ===== Direction fixes (see first-run steps) =====
 const bool SWAP_XY = false;  // set true if "x" moves the carriage along Y
-const int  X_SIGN  = 1;      // set -1 if X goes the wrong way
-const int  Y_SIGN  = 1;      // set -1 if Y goes the wrong way
+const int  X_SIGN  = -1;      // set -1 if X goes the wrong way
+const int  Y_SIGN  = -1;      // set -1 if Y goes the wrong way
 
 // ===== Walls =====
 // Until SET_POS (or "h"), positions are relative to where the carriage was at
 // power-up and moves stay within BENCH_LIMIT of it. After SET_POS, positions are
 // table-frame mm and the table walls apply (same values as gantry/config.h).
-const float BENCH_LIMIT = 100;
+const float BENCH_LIMIT = 200;
 const float X_MIN = 54.5, X_MAX = 600.5;
 const float Y_MIN = 54.5, Y_MAX = 600;
 

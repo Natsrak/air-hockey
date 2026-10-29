@@ -117,11 +117,25 @@ Measured (after subtracting 0.7 Ω probe): ~1.8 Ω half-coil, ~3.3 Ω full coil.
 
 Motor A: pin 9 → PUL+, pin 8 → DIR+. Motor B: pin 7 → PUL+, pin 6 → DIR+. PUL− and DIR− jumpered to Uno GND (not driver power GND). ENA unconnected.
 
-### Pico (`gantry/`)
+### Pico W (`pin_test/`, `corexy_pico/`, `gantry/`)
 
-Each PUL/DIR goes Pico GPIO → 74AHCT125 input, and buffer output → driver PUL+/DIR+. Driver PUL−/DIR− go to Pico/buffer GND, not the 36 V ground. The 74AHCT125 is powered from VBUS (5 V) with OE tied to GND. ENA is unconnected.
+Each PUL/DIR goes Pico W GPIO → 74AHCT125 input, and buffer output → driver PUL+/DIR+. Driver PUL−/DIR− go to Pico/buffer GND, not the 36 V ground. The 74AHCT125 is powered from VBUS (5 V) with all OE pins tied to GND. The logic is non-inverted: Pico HIGH = opto on. ENA is unconnected.
 
-GPIO numbers are placeholders in `gantry/config.h` (A: PUL 2, DIR 3; B: PUL 4, DIR 5) until wired. The serial interface to the J1010 is in `docs/serial-protocol.md`.
+| GPIO | Signal | Buffer |
+|---|---|---|
+| GP2 | motor A STEP | 1A → 1Y |
+| GP3 | motor A DIR | 2A → 2Y |
+| GP4 | motor B STEP | 3A → 3Y |
+| GP5 | motor B DIR | 4A → 4Y |
+
+Reserved for later: GP0/GP1 (UART), GP6–GP9 (two I2C buses, encoders), GP10–GP12 (limit switches), GP26–GP28 (analog). GP23–25 and GP29 belong to the W's radio.
+
+**Floating inputs:** the Pico's GPIOs are inputs during reset, upload and boot, so the buffer inputs float and the outputs can toggle. Fit a 10 kΩ pull-down from each of 1A–4A to GND. Until those are on, keep the 36 V off while flashing.
+
+Bring-up order:
+1. `pin_test` with the drivers disconnected: each of 1Y–4Y should read ~5 V in turn, ~0 V otherwise.
+2. `corexy_pico` with the defaults (50 mm/s, 300 mm/s²). Check directions with small moves, then ramp `v` and `a` by hand.
+3. `gantry/` (the game firmware). The serial interface to the J1010 is in `docs/serial-protocol.md`.
 
 ---
 
@@ -129,7 +143,7 @@ GPIO numbers are placeholders in `gantry/config.h` (A: PUL 2, DIR 3; B: PUL 4, D
 
 - Design and print: sliding motor mounts, idler stacks, carriage, nut strip for 1515.
 - Finalize idler axle lengths in CAD.
-- Wire the 74AHCT125 and bring up the Pico firmware. Check the step timing on a scope or logic analyzer, then check directions with small moves at low limits (`SWAP_XY`, `X_SIGN`, `Y_SIGN`).
+- Wire the 74AHCT125 (+ pull-downs) and bring up the Pico W (see the bring-up order above). Check the step timing on a scope or logic analyzer, then check directions with small moves at low limits (`SWAP_XY`, `X_SIGN`, `Y_SIGN`).
 - Speed/stall test on the Pico with `LIMITS`, which sets the real v/a limits for strategy.
 - Measure the soft walls on the built frame (`X_MIN`/`X_MAX`/`Y_MIN`/`Y_MAX` in `config.h` are estimates).
 - Camera purchase and vision go/no-go test.
