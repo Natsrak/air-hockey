@@ -1,0 +1,20 @@
+[Unit]
+Description=Air hockey puck tracking
+After=local-fs.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+User=NANO_USER
+SupplementaryGroups=video
+WorkingDirectory=/home/NANO_USER/airHockey/nano
+ExecStart=/usr/bin/python3 -u /home/NANO_USER/airHockey/nano/track_puck.py --config /home/NANO_USER/airHockey/nano/runtime.json --output /run/airhockey/latest_puck.json
+RuntimeDirectory=airhockey
+RuntimeDirectoryMode=0750
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=10
+Environment=PYTHONUNBUFFERED=1
+
+[Install]
+WantedBy=multi-user.target
