@@ -38,8 +38,8 @@ const float LIMIT_X = 200;  // mm each way from the start position
 const float LIMIT_Y = 200;
 
 // ===== Motion (start gentle, ramp up by hand) =====
-float speedMM = 0.05;    // mm/ms   (50 mm/s)
-float accelMM = 0.0003;  // mm/ms^2 (300 mm/s^2)
+float speedMM = 1.5;    // mm/ms   (1500 mm/s)
+float accelMM = 0.005;  // mm/ms^2 (5000 mm/s^2)
 const float MAX_SPEED = 2.5, MAX_ACCEL = 0.04;  // 2500 mm/s = 50k steps/s
 
 FastAccelStepperEngine engine;
