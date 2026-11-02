@@ -37,6 +37,20 @@ const int  Y_SIGN  = 1;      // set -1 if Y goes the wrong way
 const float LIMIT_X = 200;  // mm each way from the start position
 const float LIMIT_Y = 200;
 
+// ===== Limit switches =====
+// NC lever switches: GPIO -> switch (C and NC terminals) -> GND, Pico pull-up.
+// Normal (closed) reads LOW. Pressed OR a broken wire reads HIGH: both trip.
+// `on`: set true once that switch is wired (an unwired pin reads HIGH).
+// axis/dir: the carriage travel it guards, in the same x/y as the commands
+// ('x', -1 = the switch at the -X end).
+struct LimitSwitch { uint8_t pin; char axis; int8_t dir; bool on; const char *name; };
+LimitSwitch SWITCHES[] = {
+  {10, 'x', -1, false, "X-"},
+  {11, 'x', +1, false, "X+"},
+  {12, 'y', -1, false, "Y-"},
+};
+const int NUM_SWITCHES = sizeof(SWITCHES) / sizeof(SWITCHES[0]);
+
 // ===== Motion (start gentle, ramp up by hand) =====
 float speedMM = 1.5;    // mm/ms   (1500 mm/s)
 float accelMM = 0.005;  // mm/ms^2 (5000 mm/s^2)
@@ -47,6 +61,7 @@ FastAccelStepper *motA = nullptr;
 FastAccelStepper *motB = nullptr;
 
 float curX = 0, curY = 0;
+bool limitHalt = false;  // set by a switch trip, ends a sq/d sequence
 
 char line[64];
 byte lineLen = 0;
@@ -62,10 +77,28 @@ void updatePos() {
   curY = py * Y_SIGN;
 }
 
+// A tripped switch that guards travel in direction (dx, dy), or -1
+int blockingSwitch(float dx, float dy) {
+  for (int i = 0; i < NUM_SWITCHES; i++) {
+    const LimitSwitch &s = SWITCHES[i];
+    float d = s.axis == 'x' ? dx : dy;
+    if (s.on && d * s.dir > 0 && digitalRead(s.pin) == HIGH) return i;
+  }
+  return -1;
+}
+
 // Straight-line move to absolute (x, y) in mm
 void moveTo(float x, float y) {
+  if (limitHalt) return;
   if (fabs(x) > LIMIT_X || fabs(y) > LIMIT_Y) {
     Serial.println("Outside test limits, ignored");
+    return;
+  }
+  float dx = x - curX, dy = y - curY;
+  int sw = blockingSwitch(dx, dy);
+  if (sw >= 0) {
+    Serial.print("Limit switch "); Serial.print(SWITCHES[sw].name);
+    Serial.println(" is pressed, won't move toward it");
     return;
   }
   float px = x * X_SIGN, py = y * Y_SIGN;
@@ -96,6 +129,18 @@ void moveTo(float x, float y) {
 
   bool stopped = false;
   while (motA->isRunning() || motB->isRunning()) {
+    sw = blockingSwitch(dx, dy);
+    if (sw >= 0) {
+      // Stop dead: forceStop() would finish ~20 ms of queued steps first.
+      // The position may now be off by a few steps (or more, if the motors
+      // skipped), so re-zero before trusting it.
+      motA->forceStopAndNewPosition(motA->getCurrentPosition());
+      motB->forceStopAndNewPosition(motB->getCurrentPosition());
+      limitHalt = true;
+      Serial.print("Limit switch "); Serial.print(SWITCHES[sw].name);
+      Serial.println(" hit, stopped. Position may be off: re-zero.");
+      break;
+    }
     if (!stopped && Serial.available()) {  // send anything = controlled stop
       while (Serial.available()) Serial.read();
       motA->stopMove();
@@ -138,6 +183,7 @@ void printHelp() {
   Serial.println("a <mm/ms^2>  set accel (0.0003 = 300 mm/s^2)");
   Serial.println("z            make current position 0,0");
   Serial.println("p            print position");
+  Serial.println("l            print limit switch states");
   Serial.println("send anything during a move = stop");
 }
 
@@ -148,7 +194,17 @@ void handleLine(char *s) {
   char *t2 = strtok(NULL, " ");
   float n1 = t1 ? atof(t1) : 0;
   float n2 = t2 ? atof(t2) : 0;
+  limitHalt = false;
 
+  if (!strcmp(cmd, "l")) {
+    for (int i = 0; i < NUM_SWITCHES; i++) {
+      const LimitSwitch &s = SWITCHES[i];
+      Serial.print(s.name); Serial.print(" GP"); Serial.print(s.pin);
+      Serial.print(digitalRead(s.pin) == HIGH ? "  OPEN (pressed or unwired)" : "  closed");
+      Serial.println(s.on ? "" : "  [off in config]");
+    }
+    return;
+  }
   if      (!strcmp(cmd, "x"))  moveTo(curX + n1, curY);
   else if (!strcmp(cmd, "y"))  moveTo(curX, curY + n1);
   else if (!strcmp(cmd, "g"))  moveTo(n1, n2);
@@ -177,6 +233,7 @@ void setup() {
   }
   motA->setDirectionPin(A_DIR, true, DIR_DELAY_US);
   motB->setDirectionPin(B_DIR, true, DIR_DELAY_US);
+  for (int i = 0; i < NUM_SWITCHES; i++) pinMode(SWITCHES[i].pin, INPUT_PULLUP);
   Serial.println("CoreXY Pico. Center the carriage by hand BEFORE powering the drivers.");
   printHelp();
 }

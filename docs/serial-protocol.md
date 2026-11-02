@@ -60,6 +60,7 @@ Error reasons:
 | `no_solution` | No arrival time up to 5 s works. This usually means arriving fast near a wall. |
 | `too_late` | `t_ms` is shorter than the ~3 ms the Pico needs to start the move. |
 | `bad_time`, `missing_xy`, `bad_json`, `unknown_cmd`, `line_too_long`, `moving` | Malformed or ill-timed command. |
+| `limit_switch` | Sent unprompted (with the MOVE's `id` if one was running, and `switch`: `x_min`/`x_max`/`y_min`) when the mallet ran into a limit switch. Steps stopped dead, so the position is no longer trusted: `homed` goes false, and every MOVE fails with `not_homed` until a new `SET_POS`. |
 | `stop_leaves_bounds` | STOP would brake into a wall. The current path already ends stopped inside the walls, so it continues. |
 
 ### State stream
@@ -74,6 +75,7 @@ Sent at the STREAM rate (default 100 Hz):
 - `a`, `b`: motor step counts, which are what was actually stepped. x/y come from these (20 steps/mm).
 - `vx_mm_ms`, `vy_mm_ms`: the planned velocity at this instant. There are no encoders yet, so lost steps are invisible.
 - `move_id`: the MOVE in progress. It's absent once that MOVE is DONE.
+- `limits` (only when nonzero): bit i set means limit switch i in `gantry/config.h` (0 `x_min`, 1 `x_max`, 2 `y_min`) is enabled and open (pressed or its wire is broken).
 - `faults` (only when nonzero): count of segments where step generation fell behind or was clamped. A nonzero value is a firmware bug.
 
 State lines have `type` and no `status`, so code that waits for replies can skip them.

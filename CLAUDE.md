@@ -69,7 +69,7 @@ python upload.py gantry_uno_test -m      # Uno (fqbn picked automatically; --set
   - Y: 2 × HGR20 900 mm, about 670 mm of travel, limited in software to the robot's half.
   - X: MGN12 700 mm with 2 blocks at about 80 mm center-to-center.
   - The mallet needs 556 mm of X travel. Only about 9 mm is spare.
-- No limit switches or homing yet. 3 lever microswitches are planned. AS5600/MT6701 encoders will come later to detect lost steps.
+- No homing yet. 3 NC lever microswitches (x min, x max, y min) are being added. Firmware support exists, but each switch is off in the config until wired. AS5600/MT6701 encoders will come later to detect lost steps.
 
 ## Electronics
 
@@ -95,8 +95,14 @@ python upload.py gantry_uno_test -m      # Uno (fqbn picked automatically; --set
     | GP4 | motor B STEP | 3A → 3Y |
     | GP5 | motor B DIR | 4A → 4Y |
 
-  - **Reserved, don't use:** GP0/GP1 (UART), GP6–GP9 (two I2C buses for the encoders), GP10–GP12 (limit switches), GP26–GP28 (analog).
-  - Nothing else is wired yet: no limit switches, no encoders. Don't add code for them until asked.
+  - **Reserved, don't use:** GP0/GP1 (UART), GP6–GP9 (two I2C buses for the encoders), GP26–GP28 (analog).
+  - **Limit switches, GP10–GP12:** NC lever switches wired GPIO → switch (C and NC terminals) → GND, with a pull-up. Closed reads LOW. Pressed or a broken wire reads HIGH, and both count as a trip, so the wiring fails safe.
+    - Configured in a table at the top of `corexy_pico.ino` and in `gantry/config.h`. Each entry has the pin, the axis and direction it guards, and an `on` flag. All three default to off until wired, because an unwired pin reads as tripped.
+    - A switch only blocks travel *toward* it: moves away are allowed, so the carriage can back off.
+    - `corexy_pico`: a trip stops dead with `forceStopAndNewPosition()`. Plain `forceStop()` would run ~20 ms of queued steps first. The `l` command prints the switch states.
+    - `gantry/`: core 1 checks the switches between steps and stops dead. Core 0 sends `ERROR limit_switch`, clears `homed` and refuses MOVEs until `SET_POS`.
+    - They're not homing yet, just protection.
+  - No encoders yet. Don't add encoder code until asked.
 - **`gantry/` on the Pico:**
   - Library: ArduinoJson v7. In `gantry.ino`, `ARDUINOJSON_USE_DOUBLE` must be defined on a line with no trailing comment, because ArduinoJson token-pastes it.
   - Step generation is custom (core 1 busy-loop), not AccelStepper or FastAccelStepper. AccelStepper can't reach game speeds.

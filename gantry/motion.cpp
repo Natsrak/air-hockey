@@ -26,6 +26,7 @@ static Trajectory active;           // core 1 only
 static uint64_t segStart;           // core 1 only
 static volatile bool ready = false;
 static volatile uint32_t faults = 0;
+static volatile uint32_t limitTrip = 0;  // written only by core 1
 
 // ---------- kinematics
 
@@ -63,6 +64,8 @@ void motionReadSteps(int32_t *a, int32_t *b) {
 
 uint32_t motionFaults() { return faults; }
 
+uint32_t motionLimitTrip() { return limitTrip; }
+
 // ---------- core 1 side
 
 static void initAxis(Axis &ax, uint8_t pul, uint8_t dir) {
@@ -79,6 +82,11 @@ static void initAxis(Axis &ax, uint8_t pul, uint8_t dir) {
 void motionCore1Setup() {
   initAxis(axA, PIN_A_PUL, PIN_A_DIR);
   initAxis(axB, PIN_B_PUL, PIN_B_DIR);
+  for (int i = 0; i < NUM_LIMIT_SWITCHES; i++) {
+    gpio_init(LIMIT_SWITCHES[i].pin);
+    gpio_set_dir(LIMIT_SWITCHES[i].pin, GPIO_IN);
+    gpio_pull_up(LIMIT_SWITCHES[i].pin);
+  }
   critical_section_init(&lock);
   planHold({0, 0}, &active);
   active.startUs = 0;
@@ -142,9 +150,12 @@ void __not_in_flash_func(motionCore1Loop)() {
     bool adopted = false;
     critical_section_enter_blocking(&lock);
     if (hasPending && pending.startUs <= segStart) {
-      active = pending;
+      // After a limit trip, only SET_POS (resetSteps) is accepted
+      if (!limitTrip || pending.resetSteps) {
+        active = pending;
+        adopted = true;
+      }
       hasPending = false;
-      adopted = true;
     }
     critical_section_exit(&lock);
     if (adopted && active.resetSteps) {
@@ -156,6 +167,7 @@ void __not_in_flash_func(motionCore1Loop)() {
       axA.count = lroundf(a);
       axB.count = lroundf(b);
       active.resetSteps = false;
+      limitTrip = 0;
     }
   }
 
@@ -168,11 +180,28 @@ void __not_in_flash_func(motionCore1Loop)() {
   startAxis(axA, lroundf(a) - axA.count);
   startAxis(axB, lroundf(b) - axB.count);
 
+  // Limit switches guarding the direction we're moving this segment
+  uint32_t blockMask = 0;
+  for (int i = 0; i < NUM_LIMIT_SWITCHES; i++) {
+    const LimitSwitch &s = LIMIT_SWITCHES[i];
+    float d = s.axis == 'x' ? v.x : v.y;
+    if (s.on && d * s.dir > 0) blockMask |= 1u << s.pin;
+  }
+
   // Steps left over at the end are picked up next segment, since the next
   // delta is measured from the actual count
   for (;;) {
     uint64_t now = time_us_64();
     if (now >= segEnd) break;
+    if (blockMask && (gpio_get_all() & blockMask)) {
+      // Moving into a pressed (or disconnected) switch: no more steps, hold here
+      limitTrip = gpio_get_all() & blockMask;
+      axA.remaining = axB.remaining = 0;
+      planHold(stepsToXY(axA.count, axB.count), &active);
+      active.startUs = segStart;
+      active.resetSteps = false;
+      blockMask = 0;
+    }
     service(axA, now);
     service(axB, now);
   }

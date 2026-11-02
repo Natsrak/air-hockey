@@ -180,6 +180,45 @@ static void cmdConfig(long id) {
   send(d);
 }
 
+// A limit switch stopped core 1 dead. Report it once, match core 0's view to
+// a hold where the steps stopped, and refuse moves until SET_POS.
+static bool tripReported = false;
+
+static void checkLimitTrip() {
+  uint32_t trip = motionLimitTrip();
+  if (!trip) {
+    tripReported = false;
+    return;
+  }
+  if (tripReported) return;
+  tripReported = true;
+
+  JsonDocument d;
+  if (moveId >= 0) d["id"] = moveId;
+  d["status"] = "ERROR";
+  d["reason"] = "limit_switch";
+  for (int i = 0; i < NUM_LIMIT_SWITCHES; i++)
+    if (trip & (1u << LIMIT_SWITCHES[i].pin)) d["switch"] = LIMIT_SWITCHES[i].name;
+  send(d);
+
+  int32_t a, b;
+  motionReadSteps(&a, &b);
+  planHold(stepsToXY(a, b), &running);
+  running.startUs = 0;
+  running.resetSteps = false;
+  submitted = running;
+  moveId = -1;
+  homed = false;
+}
+
+// Bit i set = LIMIT_SWITCHES[i] is enabled and open (pressed or unwired)
+static uint32_t limitInputs() {
+  uint32_t m = 0;
+  for (int i = 0; i < NUM_LIMIT_SWITCHES; i++)
+    if (LIMIT_SWITCHES[i].on && digitalRead(LIMIT_SWITCHES[i].pin) == HIGH) m |= 1u << i;
+  return m;
+}
+
 static void sendState(uint64_t now) {
   int32_t a, b;
   motionReadSteps(&a, &b);
@@ -199,6 +238,8 @@ static void sendState(uint64_t now) {
   d["moving"] = moving(now);
   d["homed"] = homed;
   if (moveId >= 0) d["move_id"] = moveId;
+  uint32_t sw = limitInputs();
+  if (sw) d["limits"] = sw;
   uint32_t f = motionFaults();
   if (f) d["faults"] = f;
   send(d);
@@ -258,6 +299,7 @@ void setup() {
 }
 
 void loop() {
+  checkLimitTrip();
   pollSerial();
   uint64_t now = time_us_64();
   if (moveId >= 0 && now >= submitted.startUs + (uint64_t)(submitted.arriveS * 1e6f)) {

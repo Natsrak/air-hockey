@@ -128,7 +128,21 @@ Each PUL/DIR goes Pico W GPIO → 74AHCT125 input, and buffer output → driver 
 | GP4 | motor B STEP | 3A → 3Y |
 | GP5 | motor B DIR | 4A → 4Y |
 
-Reserved for later: GP0/GP1 (UART), GP6–GP9 (two I2C buses, encoders), GP10–GP12 (limit switches), GP26–GP28 (analog). GP23–25 and GP29 belong to the W's radio.
+Reserved for later: GP0/GP1 (UART), GP6–GP9 (two I2C buses, encoders), GP26–GP28 (analog). GP23–25 and GP29 belong to the W's radio.
+
+**Limit switches (NC lever microswitches, fail-safe wiring):**
+
+| GPIO | Switch | Guards travel toward |
+|---|---|---|
+| GP10 | x_min | −X |
+| GP11 | x_max | +X |
+| GP12 | y_min | −Y (goal end) |
+
+Wire each as GPIO → switch **C** terminal, switch **NC** terminal → GND. Closed (normal) reads LOW, and pressed or a broken wire reads HIGH (tripped).
+
+The firmware enables the Pico's internal pull-up (~50 kΩ), which is weak for long leads run beside motor cables. Add an external 4.7–10 kΩ pull-up from each pin to **3V3 (OUT, pin 36)**. **Never pull up to VBUS/5 V**: the RP2040's pins aren't 5 V tolerant. Twisting each switch's two wires together helps too.
+
+Turn each switch on (`on = true`) in `corexy_pico.ino` and `gantry/config.h` once it's wired. Check them with `corexy_pico`'s `l` command.
 
 **Floating inputs:** the Pico's GPIOs are inputs during reset, upload and boot, so the buffer inputs float and the outputs can toggle. Fit a 10 kΩ pull-down from each of 1A–4A to GND. Until those are on, keep the 36 V off while flashing.
 
@@ -147,4 +161,4 @@ Bring-up order:
 - Speed/stall test on the Pico with `LIMITS`, which sets the real v/a limits for strategy.
 - Measure the soft walls on the built frame (`X_MIN`/`X_MAX`/`Y_MIN`/`Y_MAX` in `config.h` are estimates).
 - Camera purchase and vision go/no-go test.
-- Limit switches (homing would replace the manual `SET_POS`) and encoders later.
+- Wire the limit switches (firmware support is in, each switch off until wired). Homing from them would replace the manual `SET_POS`. Encoders later.
