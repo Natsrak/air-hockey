@@ -27,7 +27,7 @@ const float STEPS_PER_MM = 20.0f;  // 1600 pulses/rev / (40 teeth x 2 mm)
 
 // Direction fixes, same meaning as in the Uno test sketch
 const bool SWAP_XY = false;  // true if table x moves the carriage along y
-const int  X_SIGN  = 1;      // -1 if +x goes the wrong way
+const int  X_SIGN  = -1;      // -1 if +x goes the wrong way
 const int  Y_SIGN  = 1;      // -1 if +y goes the wrong way
 
 // ===== Table frame =====
