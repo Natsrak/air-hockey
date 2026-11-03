@@ -1,74 +1,85 @@
-# Part 2A — vision to shot planning, with a fake controller only
+# Contact-goal packet preview — trajectory planning belongs to gantry/
 
-The current puck/paddle HSV settings are unchanged. This step connects one calibrated puck observation to the existing `trajectory_planning.shot_planner.plan_shot()` and shows its result on the live image. It imports the team's planner, but does not import `serial_controller.py`, open a serial port, upload firmware, or move the mechanism. Simulation replies are immediate and do not represent controller or physical motion timing.
+> Current first-test mode is **arrive at rest**. `contact_speed_mm_ms` defaults to 0; the MOVE omits `v_mm_ms` and `t_ms`, matching the unchanged shared SerialGantry client. The contact angle still offsets the paddle-center target geometrically, but does not constrain arrival direction when speed is zero. This tests positioning/touching, not a reliable strike. Explicit nonzero-speed packet generation remains available for later, but is not used by the current shared-client wrapper.
+>
+> `rest_gantry.py` adds scoped SET_POS initialization around an existing SerialGantry instance. Give it a hardcoded **physical paddle-center position in meters**, declare that stopped position once after boot, and wait for the matching controller STATE before sending MOVE. Do not use the visible-sector proxy centroid as the physical center. The user-specified hardcoded paddle start is X=0.34805 m, Y=0.3429 m (348.05, 342.9 mm); physically place the stopped paddle there before initialization. No physical port is opened by the dry-run command.
 
-## Run
+The architecture is now:
 
-From the ECE459 root with the Mac Python environment activated:
+**HSV puck center → calibrated table millimeters → paddle-center contact geometry → gantry MOVE packet → `gantry/trajectory.cpp` plans motion.**
+
+`puckTracking` does not import the Python `trajectory_planning` package, create staging/follow-through points, calculate motor paths, choose trajectory durations, generate speed ramps, or generate steps. The maintained bridge prepares the requested end position and velocity only. `gantry/trajectory.cpp` is the authoritative motion planner; the controller's step-generation layer executes that trajectory.
+
+## Preview the packet without connecting motors
+
+From the ECE459 root:
 
 ```sh
 python puckTracking/tracking.py --dry-run
 ```
 
-The saved version-2 millimeter calibration is required. Keep the camera in its calibrated position. This entry point needs the full repository so it can import `trajectory_planning`; use Python 3.9+ with compatible NumPy for that external module (the current Mac environment is 3.11). The earlier standalone capture/calibration tools retain their separate compatibility.
+1. Click the exposed paddle surface for its cyan identity proxy. That centroid is not used as the physical motor origin.
+2. Place the puck stationary inside the left purple workspace, **beyond the simulated purple start cross along the rightward strike direction**. With the configured start Y=342.9 mm, the puck must be more than 77.5 mm ahead (Y>420.4 mm) so its contact point is ahead of the start.
+3. Press **p**. One fresh, unambiguous puck observation prepares one contact request. It does not replan continuously or command motors.
+4. The magenta point is the **paddle center at contact**. Its arrow is the desired arrival heading, 100 mm long, not a path. The actual path is not calculated or drawn in this host-only preview.
+5. **r** resets for a new explicit request; **q** quits. The prepared goal stays frozen to its source frame until reset.
 
-1. Click the exposed paddle surface to select its cyan proxy. This is for visual exclusion/identity, not a physical paddle position measurement.
-2. Put the puck stationary on the LEFT, inside the displayed provisional purple robot workspace, with room behind it for staging and ahead for follow-through.
-3. Press **p** once. The following fresh frame supplies the puck observation. Multiple qualifying red objects, a missing paddle proxy, or an invalid/stale position reject the attempt.
-4. A successful plan is drawn in magenta: staging point, contact point, and strike target. The thin gray puck-to-goal line indicates the intended shot direction. The guides connect waypoints only: they are not the firmware's full cubic path or an obstacle collision check.
-5. The plan is frozen with its source frame number, even if the puck moves afterward. Further presses of p do nothing until **r** explicitly resets. Press p again after reset to test another placement.
-6. **q** closes the preview. Existing x/m controls clear the paddle selection and show its mask.
+The purple rectangle and start cross are provisional simulation inputs, not measured hardware limits or current physical paddle position. No serial library or serial device is opened in this mode. There is no live-mode option.
 
-No automatic repeated shots, velocity estimation, interception, or live motor backend is included.
+## Contact geometry and packet
 
-## Coordinates and provisional geometry
+For the selected angle in table coordinates:
 
-Vision is millimeters with upper-left origin, X down across width, and Y right along length. The robot defends left and shoots right. This matches the documented gantry axis directions for an upper-left robot-end corner, so the default `table_to_planner_mm` is explicitly identity. No stale right-defending assumption or length reflection is applied. The bridge then divides by 1000 for the meter-based shot planner. Fake wire commands multiply planner meters by 1000. Heading is computed by the planner in its own coordinate frame.
+```text
+direction = [cos(angle), sin(angle)]
+contact_center_mm = puck_center_mm - (puck_radius_mm + paddle_radius_mm) * direction
+```
 
-`configs/dry_run.json` supports a signed axis swap/reflection plus translation for a later explicitly verified motor frame. The inverse mapping places the planner's points back on the camera image. It disallows hidden scale changes. Calibration and shot-configuration rink orientation must agree.
+The adapter maps this contact position and direction into the gantry frame. Positions include the origin offset; directions do not. A heading is recomputed with atan2 in the gantry frame after any swap/reflection. All positions stay in **millimeters** throughout; there is no conversion to/from meters.
 
-The initial configuration is **provisional and simulation-only**:
+The default frame is identity because the robot defends left, scores right, and uses upper-left origin, +X down across width, +Y right along length. Verify actual firmware signs and origin before physical operation.
 
-- Table bounds 655 mm wide by 1340 mm long, from `docs/gantry-current-state.md`.
-- Puck radius 28 mm and paddle radius 49.5 mm, from the documented measured diameters.
-- Staging 120 mm behind contact; follow-through endpoint 40 mm beyond the puck. These are geometric starting values, not strike-speed settings.
-- Mallet-center workspace X=54.5–600.5, Y=54.5–600 mm, copied as estimates from `gantry/config.h`.
-- Simulated start `(327.5, 300)` mm near the center of that workspace. The purple start cross is NOT the measured paddle position.
-- Goal `(327.5, 1340)` mm at the far/right end. Verify actual goal geometry before any physical integration.
-- Freshness limit 250 ms after host frame receipt. It does not bound unknown sensor/USB buffering age.
+A puck at `(327.5, 450)` mm, with radii 28 and 49.5 mm and heading +Y, produces contact center `(327.5, 372.5)` mm. The packet is:
 
-Both `geometry_verified` and `workspace_verified` remain false. The table-frame coordinates, dimensions, physical home, software walls, firmware signs and reachable region still require hardware verification. These flags do not unlock a live mode: no live implementation exists here.
+```json
+{"id":2,"cmd":"MOVE","x_mm":327.5,"y_mm":372.5,"angle_rad":1.5707963267948966}
+```
 
-The team planner checks full-table paddle margins; the bridge separately checks staging/contact/follow-through against the provisional mallet-center workspace without applying the paddle radius twice. This is an endpoint check, not proof that a firmware trajectory is feasible or safe. The fake controller also checks commanded endpoints. Actual timing, acceleration, CoreXY motor-space limits, braking and full-path validation remain the real gantry firmware's responsibility.
+`contact_speed_mm_ms=0` means arrive at rest; speed is omitted from the default wire packet. A positive value would request a moving arrival and would require extending the shared client or using another explicit packet sender. The gantry receives one newline-terminated JSON object and determines whether the trajectory is feasible under its current limits. Heading matters only with a nonzero arrival speed.
 
-## Simulated JSON sequence and reports
+`arrival_time_ms` defaults to null, so `t_ms` is omitted: the firmware chooses a feasible duration. A positive configured value is sent as `t_ms`; the host still does not generate a trajectory. Encoding disallows NaN and caps each line at the existing 255-byte contract.
 
-For a successful attempt, the fake controller records:
+The firmware owns the current commanded state, trajectory duration, cubic generation, per-motor speed/acceleration checks, whole-path/workspace checks, braking after contact, and motor stepping. Validating a contact endpoint here does not prove the path or braking is safe. The controller can reject the request; a production host must handle that result. The first test assumes the real paddle is already behind the stationary puck; this bridge does not route it around the puck.
 
-1. `SET_POS` for the simulated initial mallet position, and `ACCEPTED`.
-2. `MOVE` to staging, `ACCEPTED`, `DONE`.
-3. `MOVE` to follow-through, `ACCEPTED`, `DONE`.
+## Settings and one-time initialization
 
-Each command has an ID and uses the existing JSON field/unit conventions. Moves arrive at rest (`v_mm_ms: 0`); the real intended strike would contact the stationary puck before arrival. This dry run does not predict contact speed. No message is transmitted. See `configs/gantry_commands.example.json` for an illustrative sequence.
+`configs/dry_run.json` is now **version 2**. Old version-1 host-planner configuration is deliberately rejected; old reports are retained as historical artifacts.
 
-If a fake movement is rejected, the sequence stops and records a fake STOP; it does not issue the remaining strike. If observation/geometry validation fails, no movement messages are generated. Rejected attempts also require r before retrying.
+- `table_to_gantry_mm`: explicit signed axis mapping and translation, default identity.
+- `contact_angle_table_rad`: default pi/2, toward the right goal.
+- `contact_speed_mm_ms`: default 0, arrive at rest for the first test.
+- `arrival_time_ms`: null by default; let the Pico planner choose duration.
+- `start_position_gantry_m`: `[0.34805, 0.3429]`, the user-specified hardcoded paddle-center start in meters. The loader derives `[348.05, 342.9]` mm for the preview; no duplicate start is stored in the JSON.
+- Physical geometry remains provisional: table 655×1340 mm, puck radius 28 mm, paddle radius 49.5 mm, mallet-center workspace X=54.5–600.5 and Y=54.5–600 mm.
+- Freshness limit: 250 ms from host frame receipt, excluding unknown sensor/buffer age.
 
-An attempt writes one timestamped JSON report under `puckTracking/logs/dry_run/` with the source frame/observation, configuration, planner/table millimeter waypoints, simulated messages/replies, status, and host planning/total processing times. `physical_motion_ms` and `controller_planning_ms` are null: no physical movement or Pico planning was measured. Logs are ignored by Git. The preview saves no video or camera frames.
+No `staging_distance_mm`, `follow_through_mm`, or planner-meter settings are used. Both verification flags remain false; they do not unlock live motion.
 
-## External blockers — no files outside puckTracking edited
+The fake controller records a simulated SET_POS acknowledgment, then **one MOVE acknowledgment**. It does not calculate a path, report DONE, update its position to the target, or claim physical arrival. Reports explicitly state `trajectory_planned: false`, `host_generated_path: false`, and `trajectory_owner: gantry/trajectory.cpp`.
 
-Before Part 2B (real motion), coordinate these with the team:
+For real hardware, SET_POS is separate initialization after boot: declare a known, stopped physical paddle position once. Do not resend SET_POS for each shot or use the partial visible paddle centroid as that position. Subsequent MOVE requests start from the gantry's own current commanded state.
 
-- `trajectory_planning/demo.py` uses `x`/`y` where `move_and_wait` requires `x_m`/`y_m`. The bridge calls the planner directly and does not run that broken demo.
-- `trajectory_planning/serial_controller.py` lacks startup SET_POS/CONFIG handling, state-stream dispatch, speed/time parameters, and complete PREEMPTED/ABORTED handling. Its blocking response reader discards unrelated messages. The fake bridge does not use it.
-- `gantry/` JSON firmware requires actual hardware bring-up; the repository says it has not yet run on hardware. `corexy_pico/` is a different text-command bench controller and is not a JSON fallback.
-- Firmware signs differ across bench/game sketches; physical direction checks and measured walls are mandatory before interpreting a vision target as a motor target.
-- Firmware state is derived from commanded step counts; there are no encoders, so it does not prove physical arrival or identify lost steps. The current visual paddle proxy is also not a true paddle-center measurement.
-- Existing planner defaults use illustrative dimensions/radii. The bridge supplies explicit dry-run configuration without modifying the external defaults.
-- The external planner uses dataclasses, NumPy typing, and built-in generic annotations that do not run unchanged on Ubuntu 18.04's Python 3.6. Nano integration needs a separate agreed dependency/compatibility approach.
-- Root requirements include both `serial` and `pyserial`; reconcile dependencies with the team before a real serial environment. Do not install the unrelated `serial` package for this bridge; it needs no serial library.
+The fake dry run includes SET_POS in each independently reset simulation only. This is not the intended per-shot command sequence on an already initialized physical gantry. See `configs/gantry_commands.example.json` for the initialization-plus-contact example.
 
-Read the current hardware docs before touching physical firmware. No motor tests are authorized by this dry-run command.
+## Reports and boundaries
+
+A trigger writes `logs/dry_run/contact_<UTC timestamp>.json` inside `puckTracking`. It contains the source observation, requested contact geometry, canonical fake packet/replies, and host contact-calculation timing. No images/video are saved. `controller_planning_ms` and `physical_motion_ms` are null because no firmware or physical movement was run.
+
+Missing/ambiguous/stale puck observations, a missing paddle identity proxy, out-of-workspace contact targets, and a simulated start on the wrong side of contact are rejected. Reset with r before retrying. The visible paddle proxy is required here only to avoid mistaking the red paddle for the puck; manual selection remains temporary and is not a requirement of the MOVE packet.
+
+The integration target is exclusively **`gantry/`**. `corexy_pico/` is a separate demonstration/bench program and is not used as a fallback. No files outside `puckTracking` have been edited. No firmware has been uploaded.
+
+Before a physical test, verify gantry initialization, physical origin/directions, measured walls, and conservative speed/acceleration limits. The existing shared serial client can send this rest-arrival goal unchanged. The scoped RestGantry wrapper adds SET_POS/state confirmation without changing the shared client; broader production state/rejection handling remains future work. The existing Python demo/shot planner is no longer a dependency or blocker for this contact-goal bridge.
 
 ## Offline checks
 
@@ -78,4 +89,14 @@ From `puckTracking`:
 python -m unittest test_shot_bridge test_calibration_paddle test_diagnostics test_nano test_puck_tracker test_rink_tracker test_pico_link -v
 ```
 
-Tests use the team's real planner and a fake controller. They cover mm/meters and axis conversion, known waypoint geometry, one-trigger/one-frame behavior, missing/ambiguous/stale observations, workspace rejection, a rejected staging command preventing follow-through, serialized command lengths and IDs, simulation-only reports, and absence of a serial import. Hardware state and physical motion are not tested.
+The contact tests check millimeter units, coordinate/heading mapping, radius-offset contact geometry, zero-speed omission and optional positive speed, optional arrival time, newline/size/finite-number packet validation, next-frame one-shot behavior, rejected inputs, a single MOVE only, absence of fake completion/path claims, and blocked imports of both `trajectory_planning` and serial. The gantry C++ planner has its own tests in `gantry/test`; this Python preview neither replaces nor duplicates that planner.
+
+Use the same settings for initialization rather than repeating the numeric start elsewhere:
+
+```python
+settings, adapter = load_shot_settings(DEFAULT_SHOT_CONFIG)
+link = RestGantry.from_settings(existing_serial_gantry, settings)
+link.initialize_start()  # Declare known physical start, then verify controller state.
+```
+
+Constructing the wrapper itself does not connect a port or move hardware. These coordinates are a software declaration, not homing or an instruction to move there.

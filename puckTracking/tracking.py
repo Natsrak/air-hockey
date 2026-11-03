@@ -18,7 +18,7 @@ def make_paddle_tracker(settings):
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--dry-run',action='store_true',help='Overlay one-shot planning and use a fake gantry only')
+    parser.add_argument('--dry-run',action='store_true',help='Prepare one contact goal for gantry/trajectory.cpp; fake transport only')
     parser.add_argument('--shot-config',type=Path,default=Path(__file__).parent/'configs/dry_run.json')
     parser.add_argument('--show-rejected',action='store_true',help='Show orange outlines for rejected puck contours')
     parser.add_argument('--config',type=Path,default=DEFAULT_CONFIG)
@@ -61,7 +61,7 @@ def main():
         print('Click exposed red paddle once; x clears selection; m toggles its sampled-color mask; q quits.')
         print('Mount tracking is a visual proxy, not calibrated physical paddle position. No motor output.')
         if shot is not None:
-            print('DRY RUN ONLY: p triggers next-frame planning; r resets. No serial port is opened.')
+            print('DRY RUN ONLY: p prepares a next-frame contact goal; r resets. No serial port is opened.')
             print('Purple rectangle/start cross are PROVISIONAL SIMULATED workspace/start, not measured paddle position.')
         started=time.monotonic()
         while args.seconds is None or time.monotonic()-started<args.seconds:
@@ -87,9 +87,9 @@ def main():
                 report=shot.consume(observation,contour is not None,time.monotonic())
                 if report is not None:
                     try:
-                        print('Saved simulated shot:',shot.save(),flush=True)
+                        print('Saved contact-goal dry run:',shot.save(),flush=True)
                     except OSError as error:
-                        print('Simulation completed but report save failed:',error,flush=True)
+                        print('Contact goal processed but report save failed:',error,flush=True)
                     print(shot.status,flush=True)
             shown=frame.copy()
             if matrix is not None:
@@ -122,7 +122,7 @@ def main():
             shown=cv2.resize(shown,None,fx=scale,fy=scale)
             lines=[label,mount.state]
             if shot is not None:
-                lines.extend([shot.status,'PROVISIONAL SIMULATION: waypoint guides only; no motors or physical motion measurement'])
+                lines.extend([shot.status,'CONTACT GOAL ONLY: arrow is heading, not path; gantry/trajectory.cpp plans motion. NO MOTORS'])
             panel=np.zeros((max(70,30*len(lines)+10),shown.shape[1],3),np.uint8)
             for i,line in enumerate(lines):
                 cv2.putText(panel,line,(8,25+30*i),cv2.FONT_HERSHEY_SIMPLEX,.52,(255,255,255),1)

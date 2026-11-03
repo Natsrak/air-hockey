@@ -1,29 +1,20 @@
 {
-  "mode": "illustrative_fake_only",
-  "units": "mm, radians",
-  "note": "Example for puck [327.5,350] mm. Never automatically transmitted.",
+  "mode": "illustrative_contact_goal_only",
+  "units": "mm, radians, mm/ms",
+  "note": "Rest-arrival example: puck [327.5,450], paddle contact [327.5,372.5] mm. SET_POS is initialization only; omission of speed means arrive at rest. Not transmitted.",
   "commands": [
     {
       "id": 1,
       "cmd": "SET_POS",
-      "x_mm": 327.5,
-      "y_mm": 300
+      "x_mm": 348.05,
+      "y_mm": 342.9
     },
     {
       "id": 2,
       "cmd": "MOVE",
       "x_mm": 327.5,
-      "y_mm": 152.5,
-      "angle_rad": 1.5707963267948966,
-      "v_mm_ms": 0
-    },
-    {
-      "id": 3,
-      "cmd": "MOVE",
-      "x_mm": 327.5,
-      "y_mm": 390,
-      "angle_rad": 1.5707963267948966,
-      "v_mm_ms": 0
+      "y_mm": 372.5,
+      "angle_rad": 1.5707963267948966
     }
   ]
 }

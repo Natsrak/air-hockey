@@ -1,22 +1,10 @@
 {
-  "version": 1,
+  "version": 2,
   "mode": "dry_run",
   "rink_orientation": {
     "robot_defends": "left",
     "robot_scores": "right"
   },
-  "table_to_planner_mm": [
-    [
-      1,
-      0,
-      0
-    ],
-    [
-      0,
-      1,
-      0
-    ]
-  ],
   "table_bounds_mm": {
     "xmin": 0,
     "xmax": 655,
@@ -29,21 +17,31 @@
     "ymin": 54.5,
     "ymax": 600
   },
-  "simulated_start_planner_mm": [
-    327.5,
-    300
-  ],
-  "goal_table_mm": [
-    327.5,
-    1340
-  ],
   "puck_radius_mm": 28,
   "paddle_radius_mm": 49.5,
-  "staging_distance_mm": 120,
-  "follow_through_mm": 40,
   "max_age_ms": 250,
   "geometry_verified": false,
   "workspace_verified": false,
-  "source_note": "Provisional dry-run values from docs/gantry-current-state.md and gantry/config.h; not authorization for physical motion.",
-  "output_directory": "logs/dry_run"
+  "source_note": "Contact geometry only; gantry/trajectory.cpp owns all motion planning. Dimensions/workspace remain provisional; no real transport exists.",
+  "output_directory": "logs/dry_run",
+  "table_to_gantry_mm": [
+    [
+      1,
+      0,
+      0
+    ],
+    [
+      0,
+      1,
+      0
+    ]
+  ],
+  "contact_angle_table_rad": 1.5707963267948966,
+  "contact_speed_mm_ms": 0,
+  "arrival_time_ms": null,
+  "start_position_gantry_m": [
+    0.34805,
+    0.3429
+  ],
+  "start_position_source": "User-approved +75 mm X correction: initial paddle center X=348.05 mm, Y=342.9 mm. Physically place paddle here before SET_POS; not homing or a target offset."
 }

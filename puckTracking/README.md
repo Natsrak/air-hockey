@@ -1,8 +1,12 @@
-# Current checkpoint: one-shot dry-run integration
+# Current checkpoint: contact-goal packet for gantry/
 
-Run `python puckTracking/tracking.py --dry-run` from the ECE459 root. Click the paddle, then press **p** to plan one stationary-puck shot from the next fresh frame. **r** resets for another attempt. The live image shows provisional workspace and planned waypoints. All commands go to a **fake controller only**; no serial port or motor driver is opened. See [DRY_RUN.md](DRY_RUN.md) for configuration, reports, and external blockers.
+**Before motors:** run `python puckTracking/test_serial_controller.py` to exercise the team's actual serial client through a fake USB connection. No physical port or pySerial package is needed. See [SERIAL_TESTS.md](SERIAL_TESTS.md): the first test now arrives at rest, which matches the shared client. A scoped RestGantry wrapper adds hardcoded SET_POS initialization and state confirmation; the configured paddle center is X=0.34805 m, Y=0.3429 m; physically place the paddle there before initialization.
 
-The normal preview remains `python puckTracking/tracking.py`. Its cleaner puck mask and restored stable paddle selector are unchanged.
+**All trajectory planning belongs to `gantry/trajectory.cpp`.** `puckTracking` only detects the puck, converts to millimeters, offsets to the paddle-center contact position, transforms the heading, and prepares the JSON goal packet. It no longer imports the separate Python `trajectory_planning` package or generates staging/follow-through paths.
+
+Run `python puckTracking/tracking.py --dry-run` from the ECE459 root. Select the paddle, then press **p** to prepare one contact request from a fresh frame; **r** resets. The fake controller records a single MOVE arriving at rest. A scoped initialization wrapper reuses the shared serial client in meters; it has only been tested with fake USB. No serial connection, real trajectory calculation, or motor movement occurs. See [DRY_RUN.md](DRY_RUN.md).
+
+Normal HSV preview: `python puckTracking/tracking.py`. Puck/paddle filters, camera settings, and calibration are unchanged.
 
 ---
 
