@@ -1,0 +1,29 @@
+{
+  "mode": "illustrative_fake_only",
+  "units": "mm, radians",
+  "note": "Example for puck [327.5,350] mm. Never automatically transmitted.",
+  "commands": [
+    {
+      "id": 1,
+      "cmd": "SET_POS",
+      "x_mm": 327.5,
+      "y_mm": 300
+    },
+    {
+      "id": 2,
+      "cmd": "MOVE",
+      "x_mm": 327.5,
+      "y_mm": 152.5,
+      "angle_rad": 1.5707963267948966,
+      "v_mm_ms": 0
+    },
+    {
+      "id": 3,
+      "cmd": "MOVE",
+      "x_mm": 327.5,
+      "y_mm": 390,
+      "angle_rad": 1.5707963267948966,
+      "v_mm_ms": 0
+    }
+  ]
+}

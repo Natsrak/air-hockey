@@ -14,6 +14,10 @@ class Camera:
         self.args = args
         self.cap = None
         self.pending = None
+        self.read_failures_total = 0
+        self.startup_read_failures = 0
+        self.open_attempts = 0
+        self.reconnects = 0
 
     def close(self):
         if self.cap is not None:
@@ -31,6 +35,7 @@ class Camera:
         try:
             for attempt in range(1, self.args.attempts + 1):
                 print(f'Opening {self.args.source!r} via {backend}, attempt {attempt}/{self.args.attempts}', flush=True)
+                self.open_attempts += 1
                 self.cap = cv2.VideoCapture(source_value(self.args.source), api)
                 if self.cap.isOpened():
                     # Leave the default mode alone unless a mode was explicitly requested.
@@ -47,6 +52,7 @@ class Camera:
                             h, w = frame.shape[:2]
                             print(f'Connected: {self.cap.getBackendName()}, {w}x{h}, reported FPS {self.cap.get(cv2.CAP_PROP_FPS):.1f}', flush=True)
                             return
+                        self.startup_read_failures += 1
                         time.sleep(.05)
                 self.close()
                 if attempt < self.args.attempts:
@@ -64,16 +70,29 @@ class Camera:
             ok, frame = self.cap.read()
             if ok and frame is not None and frame.size:
                 return frame
+            self.read_failures_total += 1
             time.sleep(.02)
+        self.reconnects += 1
         print('Frame delivery stopped; reopening camera.', flush=True)
         self.open()
         return self.read()
 
-def detect(frame, polygon=None):
+DEFAULT_HSV = {
+    'ranges': [dict(lower=[0, 130, 30], upper=[4, 255, 255]),
+               dict(lower=[175, 130, 30], upper=[179, 255, 255])],
+    'kernel_size': 5, 'min_area_px2': 300, 'min_circularity': .65,
+}
+
+
+def analyze_red(frame, settings=None, polygon=None):
+    """Measure every red contour; passing these baseline checks is not identity."""
+    settings = DEFAULT_HSV if settings is None else settings
     hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
-    mask = cv2.inRange(hsv, np.array([0, 130, 30]), np.array([8, 255, 255]))
-    mask |= cv2.inRange(hsv, np.array([172, 130, 30]), np.array([179, 255, 255]))
-    kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
+    mask = np.zeros(frame.shape[:2], np.uint8)
+    for band in settings['ranges']:
+        mask |= cv2.inRange(hsv, np.array(band['lower'], np.uint8), np.array(band['upper'], np.uint8))
+    size = int(settings['kernel_size'])
+    kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (size, size))
     mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, kernel)
     mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, kernel)
     if polygon is not None:
@@ -82,14 +101,30 @@ def detect(frame, polygon=None):
         mask &= roi
     contours = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)[-2]
     candidates = []
-    for contour in contours:
-        area = cv2.contourArea(contour)
-        perimeter = cv2.arcLength(contour, True)
-        circularity = 4 * np.pi * area / perimeter ** 2 if perimeter else 0
-        if area >= 300 and circularity >= .65:
-            (x, y), radius = cv2.minEnclosingCircle(contour)
-            candidates.append((circularity, x, y, radius))
-    return (max(candidates) if candidates else None), mask
+    for contour in sorted(contours, key=cv2.contourArea, reverse=True):
+        area = float(cv2.contourArea(contour))
+        perimeter = float(cv2.arcLength(contour, True))
+        circularity = float(4*np.pi*area/perimeter**2) if perimeter else 0.0
+        (x, y), radius = cv2.minEnclosingCircle(contour)
+        reasons = []
+        if area < settings['min_area_px2']:
+            reasons.append('area too small')
+        if perimeter <= 0:
+            reasons.append('zero perimeter')
+        if circularity < settings['min_circularity']:
+            reasons.append('not circular enough')
+        candidates.append(dict(id=len(candidates)+1, x_px=float(x), y_px=float(y),
+                               radius_px=float(radius), area_px2=area, circularity=circularity,
+                               accepted=not reasons, reasons=reasons, contour=contour))
+    return candidates, mask
+
+
+def detect(frame, polygon=None):
+    """Legacy best-circle API retained for existing trackers."""
+    candidates, mask = analyze_red(frame, polygon=polygon)
+    eligible = [(c['circularity'], c['x_px'], c['y_px'], c['radius_px'])
+                for c in candidates if c['accepted']]
+    return (max(eligible) if eligible else None), mask
 
 
 def camera_arguments(parser):

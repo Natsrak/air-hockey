@@ -1,0 +1,94 @@
+{
+  "schema_version": 2,
+  "units": "mm",
+  "frame_name": "table_top_left_x_width_y_length",
+  "image_size": [
+    1920,
+    1080
+  ],
+  "points": [
+    [
+      1598.6141357421875,
+      225.47569274902344
+    ],
+    [
+      1591.384765625,
+      764.3267211914062
+    ],
+    [
+      302.92047119140625,
+      203.24757385253906
+    ],
+    [
+      295.55609130859375,
+      755.8765869140625
+    ],
+    [
+      955.6292724609375,
+      490.0491027832031
+    ],
+    [
+      25.600000381469727,
+      27.200000762939453
+    ]
+  ],
+  "names": [
+    "O-top (right upper)",
+    "O-bottom (right lower)",
+    "D-top (left upper)",
+    "D-bottom (left lower)",
+    "Center blue dot",
+    "Upper-left table origin"
+  ],
+  "matrix": [
+    [
+      -0.014233982733554867,
+      0.6965910933478267,
+      -18.582888307108874
+    ],
+    [
+      0.6850045727174714,
+      0.009115096020591285,
+      -17.78404794159013
+    ],
+    [
+      -1.9123246228647738e-05,
+      -3.24020857933396e-07,
+      1.0
+    ]
+  ],
+  "dot_width_mm": 387.35,
+  "dot_length_mm": 920.75,
+  "center_consistency_mm": 1.9423411575314784,
+  "axes": {
+    "origin": "selected upper-left playing-surface corner",
+    "x": "down across width",
+    "y": "right along length"
+  },
+  "method": "four zone dots for scale/perspective; clicked corner for origin",
+  "point_methods": [
+    "local blue refinement",
+    "local blue refinement",
+    "local blue refinement",
+    "local blue refinement",
+    "local blue refinement",
+    "manual click"
+  ],
+  "created_utc": "2026-11-01T01:25:10.018159+00:00",
+  "camera": {
+    "source": "0",
+    "backend": "auto",
+    "width": null,
+    "height": null,
+    "fps": null,
+    "attempts": 3,
+    "warmup": 5,
+    "retry_delay": 1,
+    "read_failures": 10
+  },
+  "rink_orientation": {
+    "robot_defends": "left",
+    "robot_scores": "right"
+  },
+  "label_correction": "Right pair offensive, left pair defensive; matrix and point order unchanged."
+}

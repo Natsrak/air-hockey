@@ -1,3 +1,35 @@
+# Current checkpoint: one-shot dry-run integration
+
+Run `python puckTracking/tracking.py --dry-run` from the ECE459 root. Click the paddle, then press **p** to plan one stationary-puck shot from the next fresh frame. **r** resets for another attempt. The live image shows provisional workspace and planned waypoints. All commands go to a **fake controller only**; no serial port or motor driver is opened. See [DRY_RUN.md](DRY_RUN.md) for configuration, reports, and external blockers.
+
+The normal preview remains `python puckTracking/tracking.py`. Its cleaner puck mask and restored stable paddle selector are unchanged.
+
+---
+
+# Current work: HSV paddle mount and millimeter calibration
+
+**Latest preview:** clean, narrow puck HSV mask plus the restored click-sampled paddle tracker. Click the exposed paddle surface. Cyan identifies the paddle proxy; rejected orange contour outlines are hidden unless `--show-rejected` is passed.
+
+**Current rink orientation: robot defends LEFT and scores RIGHT.** O-zone dots are on the right; D-zone dots are on the left. Origin remains upper-left, X down the width, Y right along length. Earlier experiment notes below may use the old reversed zone labels.
+
+Run `python puckTracking/tracking.py` from the ECE459 root. Click the exposed paddle surface once to identify the paddle assembly. Run `python puckTracking/calibrate.py` separately to select zone dots and the upper-left table origin, preview axes, and export one-time millimeter calibration. See [TRACKING_CALIBRATION.md](TRACKING_CALIBRATION.md) for the six-click order and limitations. No motor commands are sent. The mount is a visual proxy, not a physical paddle-center measurement.
+
+---
+
+# Current milestone: Part 1A diagnostic preview
+
+For the Mac camera baseline (no calibration or motors), run:
+
+```sh
+python puckTracking/diagnostics.py
+```
+
+Run from the ECE459 root with the project's Python environment activated. The preview shows **every red contour**, baseline accept/reject reasons, dimensions, observed FPS, timing, and read failures. `s` saves a snapshot, `r` records up to 10 seconds, and `q` quits. A baseline pass is not confirmed puck identity; paddle separation is the next part.
+
+See [DIAGNOSTICS.md](DIAGNOSTICS.md) for JSON settings, recordings, tests, and the first live observation checklist. This is the maintained entry point for the current staged work; the deployment and earlier experiment notes below are retained for reference.
+
+---
+
 # Current calibration and Jetson workflow
 
 Start the Nano tracker manually. USB output to a Raspberry Pi Pico is described in [pico/README.md](pico/README.md); automatic boot startup is deferred.
