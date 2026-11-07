@@ -26,6 +26,9 @@ static Limits lim = {DEFAULT_V_MAX, DEFAULT_A_MAX, X_MIN, X_MAX, Y_MIN, Y_MAX};
 static Trajectory running, submitted;
 static long moveId = -1;  // MOVE that `submitted` is carrying out, -1 once DONE
 static bool homed = false;
+static const char *positionSource="unknown";
+static long homeCommandId=-1;
+static bool homeCommandPending=false;
 static uint32_t streamPeriodUs = 1000000 / DEFAULT_STREAM_HZ;
 static uint64_t nextStreamUs = 0;
 
@@ -62,7 +65,13 @@ static void stateAt(const Trajectory &tr, uint64_t us, Vec2 *p, Vec2 *v) {
   tr.eval(t, p, v);
 }
 
+static bool homeBusy() {
+  auto h=motionHomeSnapshot();
+  return homeCommandPending || h.status==HomeStatus::Queued || h.status==HomeStatus::Running;
+}
+
 static bool moving(uint64_t now) {
+  if (homeBusy()) return true;
   if (now < submitted.startUs) return true;  // something is about to start
   return now < submitted.startUs + (uint64_t)(submitted.endS * 1e6f);
 }
@@ -121,6 +130,7 @@ static void cmdMove(JsonDocument &d, long id, uint64_t rxUs) {
 }
 
 static void cmdStop(long id) {
+  if (homeBusy()) { motionHomeStop(); reply(id,"ACCEPTED"); return; }
   Vec2 p, v;
   uint64_t start = handoff(&p, &v);
   Trajectory tr = {};
@@ -148,6 +158,7 @@ static void cmdSetPos(JsonDocument &d, long id) {
   tr.resetSteps = true;
   commit(tr, start, -1);
   homed = true;
+  positionSource="manual_set_pos";
   reply(id, "ACCEPTED");
 }
 
@@ -177,6 +188,9 @@ static void cmdConfig(long id) {
   d["y_max"] = lim.yMax;
   d["steps_per_mm"] = STEPS_PER_MM;
   d["homed"] = homed;
+  d["position_source"] = positionSource;
+  d["homing_enabled"] = home_settings::ENABLED;
+  d["homing_config"] = home_settings::DIGEST;
   send(d);
 }
 
@@ -185,6 +199,7 @@ static void cmdConfig(long id) {
 static bool tripReported = false;
 
 static void checkLimitTrip() {
+  if (homeBusy()) return;
   uint32_t trip = motionLimitTrip();
   if (!trip) {
     tripReported = false;
@@ -209,14 +224,68 @@ static void checkLimitTrip() {
   submitted = running;
   moveId = -1;
   homed = false;
+  positionSource="unknown";
 }
 
 // Bit i set = LIMIT_SWITCHES[i] is enabled and open (pressed or unwired)
-static uint32_t limitInputs() {
-  uint32_t m = 0;
-  for (int i = 0; i < NUM_LIMIT_SWITCHES; i++)
-    if (LIMIT_SWITCHES[i].on && digitalRead(LIMIT_SWITCHES[i].pin) == HIGH) m |= 1u << i;
-  return m;
+static uint32_t limitInputs() { return motionSwitchInputs(); }
+
+static const char *homePhaseName(homing::Phase phase) {
+  switch (phase) {
+    case homing::Phase::Seek:return "seek";
+    case homing::Phase::Release:return "release";
+    case homing::Phase::Latch:return "latch";
+    case homing::Phase::PullOff:return "pull_off";
+    case homing::Phase::Clear:return "clear";
+    case homing::Phase::Done:return "done";
+    case homing::Phase::Error:return "error";
+    default:return "idle";
+  }
+}
+static void cmdSwitches(long id) {
+  JsonDocument d; d["id"]=id; d["status"]="SWITCHES";
+  d["homing_enabled"]=home_settings::ENABLED;
+  uint32_t inputs=motionSwitchInputs();
+  JsonArray switches=d["switches"].to<JsonArray>();
+  for (int i=0;i<NUM_LIMIT_SWITCHES;i++) {
+    const auto &s=LIMIT_SWITCHES[i];
+    JsonObject entry=switches.add<JsonObject>();
+    entry["name"]=s.name; entry["gpio"]=s.pin; entry["enabled"]=s.on;
+    if (s.on) entry["pressed"]=bool(inputs&(1u<<s.pin));
+    else entry["pressed"]=nullptr;
+  }
+  send(d);
+}
+static void cmdHome(long id) {
+  if (!home_settings::ENABLED) return reply(id,"ERROR","homing_not_configured");
+  if (moving(time_us_64())) return reply(id,"ERROR","moving");
+  if (motionFaults()) return reply(id,"ERROR","step_timing_fault");
+  if (!motionHomeStart()) return reply(id,"ERROR","homing_busy");
+  homed=false; positionSource="unknown"; moveId=-1; homeCommandId=id; homeCommandPending=true;
+  reply(id,"ACCEPTED");
+}
+static void checkHoming() {
+  if (!homeCommandPending) return;
+  auto h=motionHomeSnapshot();
+  static int lastAxis=-1,lastPhase=-1;
+  if (h.status==HomeStatus::Queued) { lastAxis=lastPhase=-1; return; }
+  if (h.status==HomeStatus::Running) {
+    if (int(h.axisIndex)!=lastAxis || int(h.phase)!=lastPhase) {
+      JsonDocument d; d["type"]="homing"; d["id"]=homeCommandId;
+      char axis[2]={home_settings::AXES[h.axisIndex].axis,0};
+      d["axis"]=axis; d["phase"]=homePhaseName(h.phase); send(d);
+      lastAxis=h.axisIndex; lastPhase=int(h.phase);
+    }
+    return;
+  }
+  if (h.status!=HomeStatus::Done && h.status!=HomeStatus::Error) return;
+  int32_t a,b; motionReadSteps(&a,&b); Vec2 p=stepsToXY(a,b);
+  planHold(p,&running); running.startUs=0; running.resetSteps=false; submitted=running;
+  homeCommandPending=false;
+  homed=h.status==HomeStatus::Done;
+  positionSource=homed?"switch_homing":"unknown";
+  if (homed) reply(homeCommandId,"DONE");
+  else reply(homeCommandId,"ERROR",h.error?h.error:"homing_failed");
 }
 
 static void sendState(uint64_t now) {
@@ -225,6 +294,8 @@ static void sendState(uint64_t now) {
   Vec2 p = stepsToXY(a, b);  // what was actually stepped
   Vec2 pCmd, v;
   stateAt(effective(now), now, &pCmd, &v);  // velocity from the plan
+  auto home=motionHomeSnapshot();
+  if (homeBusy()) v=home.velocity;
 
   JsonDocument d;
   d["type"] = "state";
@@ -237,6 +308,9 @@ static void sendState(uint64_t now) {
   d["vy_mm_ms"] = round4(v.y * 1e-3f);
   d["moving"] = moving(now);
   d["homed"] = homed;
+  d["position_source"] = positionSource;
+  d["homing"] = homeBusy();
+  if (homeBusy()) d["home_phase"]=homePhaseName(home.phase);
   if (moveId >= 0) d["move_id"] = moveId;
   uint32_t sw = limitInputs();
   if (sw) d["limits"] = sw;
@@ -258,7 +332,12 @@ static void handleLine(const char *s, uint64_t rxUs) {
   long id = d["id"] | -1L;
   const char *cmd = d["cmd"] | "";
 
+  if (homeBusy() && strcmp(cmd,"STOP") && strcmp(cmd,"STATE") && strcmp(cmd,"SWITCHES") && strcmp(cmd,"CONFIG") && strcmp(cmd,"STREAM"))
+    return reply(id,"ERROR","homing_busy");
+
   if      (!strcmp(cmd, "MOVE"))    cmdMove(d, id, rxUs);
+  else if (!strcmp(cmd, "HOME"))    cmdHome(id);
+  else if (!strcmp(cmd, "SWITCHES")) cmdSwitches(id);
   else if (!strcmp(cmd, "STOP"))    cmdStop(id);
   else if (!strcmp(cmd, "SET_POS")) cmdSetPos(d, id);
   else if (!strcmp(cmd, "LIMITS"))  cmdLimits(d, id);
@@ -292,6 +371,10 @@ static void pollSerial() {
 void setup() {
   Serial.begin(BAUD);
   while (!motionReady()) {}
+  if (home_settings::ENABLED) {
+    lim.xMin=home_settings::XMIN; lim.xMax=home_settings::XMAX;
+    lim.yMin=home_settings::YMIN; lim.yMax=home_settings::YMAX;
+  }
   planHold({0, 0}, &running);  // same as core 1's initial trajectory
   running.startUs = 0;
   running.resetSteps = false;
@@ -299,6 +382,7 @@ void setup() {
 }
 
 void loop() {
+  checkHoming();
   checkLimitTrip();
   pollSerial();
   uint64_t now = time_us_64();

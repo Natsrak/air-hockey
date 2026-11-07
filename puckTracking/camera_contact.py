@@ -12,7 +12,9 @@ from nano.vision import Camera, analyze_red
 from shot_bridge import load_shot_settings, DEFAULT_SHOT_CONFIG, create_contact_goal, encode_packet, inside, point
 
 
-def validate_state(state, workspace):
+def validate_state(state, workspace, require_switch_homing=False):
+    if require_switch_homing and state.get("position_source")!="switch_homing":
+        raise ValueError("Successful switch homing required; manual SET_POS is not sufficient")
     if state.get('homed') is not True or state.get('moving') is not False:
         raise ValueError('Controller must be initialized and stopped; no automatic SET_POS')
     if state.get('faults', 0) or state.get('limits', 0):
@@ -49,13 +51,31 @@ def query(client, cmd, kind):
     raise TimeoutError('No '+kind+' response')
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+def homed_session(client, settings):
+    """Read the controller's physical reference/bounds; never send SET_POS or LIMITS."""
+    config=query(client,'CONFIG','CONFIG')
+    if config.get('homing_enabled') is not True:
+        raise ValueError('Upload configured homing firmware and complete HOME first')
+    workspace={k:float(config[field]) for k,field in [('xmin','x_min'),('xmax','x_max'),('ymin','y_min'),('ymax','y_max')]}
+    from shot_bridge import bounds
+    workspace=bounds(workspace,'Pico measured workspace')
+    for field in ['v_mm_ms','a_mm_ms2']:
+        value=config.get(field)
+        if type(value) not in (int,float) or not np.isfinite(value) or value<=0:
+            raise ValueError('Invalid controller '+field)
+    state=query(client,'STATE','state')
+    initial=validate_state(state,workspace,require_switch_homing=True)
+    return initial,dict(settings,workspace_mm=workspace),config
+
+
+def main(use_homed_position=False):
+    parser = argparse.ArgumentParser(description=("Stationary puck test using switch-homed Pico position; no SET_POS" if use_homed_position else __doc__))
     parser.add_argument('--port', required=True)
+    parser.add_argument('--calibration',type=Path,default=DEFAULT_OUTPUT)
     args = parser.parse_args()
     settings, adapter = load_shot_settings(DEFAULT_SHOT_CONFIG)
     vision, _ = load_settings(DEFAULT_CONFIG)
-    profile, matrix = load_profile(DEFAULT_OUTPUT)
+    profile, matrix = load_profile(args.calibration)
     if profile.get('rink_orientation') != settings['rink_orientation']:
         raise ValueError('Calibration orientation mismatch')
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -68,22 +88,32 @@ def main():
     preview = None
     initial = None
     status = 'Keep puck stationary. p previews, Enter sends ONCE.'
+    def verified_state(state):
+        return validate_state(state,settings['workspace_mm'],require_switch_homing=use_homed_position)
     try:
         client = SerialGantry(port=args.port)
-        from rest_gantry import RestGantry
-        stopped = query(client, 'STATE', 'state')
-        if stopped.get('moving') is not False or stopped.get('faults', 0) or stopped.get('limits', 0):
-            raise ValueError('Controller must be stopped without faults before known-start initialization')
-        initial = validate_state(RestGantry.from_settings(client, settings).initialize_start(timeout=3), settings['workspace_mm'])
-        ident = client.next_id
-        client.next_id += 1
-        client.ser.write(encode_packet(dict(id=ident, cmd='LIMITS', v_mm_ms=1.5, a_mm_ms2=.005)))
-        client.ser.flush()
-        client.wait_for_status(ident, 'ACCEPTED', timeout=2)
-        config = query(client, 'CONFIG', 'CONFIG')
-        if not np.isclose(config['v_mm_ms'], 1.5) or not np.isclose(config['a_mm_ms2'], .005):
-            raise ValueError('Test limits not verified')
-        print('Stopped start:', initial, 'mm. Limits: 1500 mm/s, 5000 mm/s^2. Known start declared with SET_POS; physical placement is required.', flush=True)
+        if use_homed_position:
+            initial,settings,config=homed_session(client,settings)
+            if 'table_width_mm' in profile and 'table_length_mm' in profile:
+                settings=dict(settings,table_bounds_mm=dict(xmin=0,xmax=profile['table_width_mm'],ymin=0,ymax=profile['table_length_mm']))
+            speed=config['v_mm_ms']; acceleration=config['a_mm_ms2']
+            print('Using switch-homed Pico position:',initial,'mm; no SET_POS. Firmware limits:',speed,'mm/ms,',acceleration,'mm/ms^2',flush=True)
+        else:
+            from rest_gantry import RestGantry
+            stopped = query(client, 'STATE', 'state')
+            if stopped.get('moving') is not False or stopped.get('faults', 0) or stopped.get('limits', 0):
+                raise ValueError('Controller must be stopped without faults before known-start initialization')
+            initial = verified_state(RestGantry.from_settings(client, settings).initialize_start(timeout=3))
+            ident = client.next_id
+            client.next_id += 1
+            speed=1.5; acceleration=.005
+            client.ser.write(encode_packet(dict(id=ident,cmd='LIMITS',v_mm_ms=speed,a_mm_ms2=acceleration)))
+            client.ser.flush()
+            client.wait_for_status(ident,'ACCEPTED',timeout=2)
+            config=query(client,'CONFIG','CONFIG')
+            if not np.isclose(config['v_mm_ms'],speed) or not np.isclose(config['a_mm_ms2'],acceleration):
+                raise ValueError('Test limits not verified')
+            print('Stopped start:',initial,'mm. Known start declared with SET_POS; physical placement is required.',flush=True)
         camera.open()
         cv2.namedWindow(title)
         capture = camera.cap
@@ -103,6 +133,10 @@ def main():
             draw_axes(shown, matrix)
             for candidate in eligible:
                 cv2.drawContours(shown, [candidate['contour']], -1, (0,255,0), 2)
+            if use_homed_position and initial is not None:
+                motor_center=tuple(np.int32(project(np.linalg.inv(matrix),[adapter.to_table(initial)])[0]))
+                cv2.drawMarker(shown,motor_center,(255,255,0),cv2.MARKER_CROSS,22,2)
+                cv2.putText(shown,'PICO POSITION',motor_center,cv2.FONT_HERSHEY_SIMPLEX,.45,(255,255,0),1)
             if preview is not None:
                 center = tuple(np.int32(project(np.linalg.inv(matrix), [preview['contact_table_mm']])[0]))
                 cv2.circle(shown, center, 12, (255,0,255), 3)
@@ -118,7 +152,7 @@ def main():
                 try:
                     if puck is None:
                         raise ValueError('Exactly one accepted puck candidate required')
-                    initial = validate_state(query(client, 'STATE', 'state'), settings['workspace_mm'])
+                    initial = verified_state(query(client, 'STATE', 'state'))
                     preview = checked_goal(puck, initial, settings, adapter)
                     print('PREVIEW START/DELTA', json.dumps(dict(start_gantry_mm=initial.tolist(), target_gantry_mm=preview['contact_gantry_mm'], delta_gantry_mm=(np.array(preview['contact_gantry_mm'])-initial).tolist())), flush=True)
                     print('PREVIEW', json.dumps(preview), flush=True)
@@ -131,14 +165,16 @@ def main():
                 goal = checked_goal(puck, initial, settings, adapter)
                 if np.linalg.norm(np.array(goal['contact_gantry_mm'])-preview['contact_gantry_mm']) > 3:
                     raise ValueError('Puck moved over 3 mm; restart and preview again')
-                state = validate_state(query(client, 'STATE', 'state'), settings['workspace_mm'])
+                state = verified_state(query(client, 'STATE', 'state'))
                 if np.linalg.norm(state-initial) > .2:
                     raise ValueError('Controller moved since preview; no MOVE sent')
                 if (time.monotonic()-received)*1000 > settings['max_age_ms']:
                     raise ValueError('Observation expired while checking controller; restart')
                 link_config = query(client, 'CONFIG', 'CONFIG')
-                if not np.isclose(link_config['v_mm_ms'], 1.5) or not np.isclose(link_config['a_mm_ms2'], .005):
+                if not np.isclose(link_config['v_mm_ms'], speed) or not np.isclose(link_config['a_mm_ms2'], acceleration):
                     raise ValueError('Controller limits changed; no MOVE sent')
+                if any(not np.isclose(link_config[field],settings['workspace_mm'][key]) for key,field in [('xmin','x_min'),('xmax','x_max'),('ymin','y_min'),('ymax','y_max')]) and use_homed_position:
+                    raise ValueError('Controller workspace changed; no MOVE sent')
                 if (time.monotonic()-received)*1000 > settings['max_age_ms']:
                     raise ValueError('Observation expired; no MOVE sent')
                 attempted = True
@@ -146,7 +182,7 @@ def main():
                 print('Sending ONE rest-arrival contact', json.dumps(goal), flush=True)
                 client.move_and_wait(x_m=goal['contact_gantry_mm'][0]/1000, y_m=goal['contact_gantry_mm'][1]/1000, angle_rad=goal['angle_gantry_rad'], timeout=8)
                 final = query(client, 'STATE', 'state')
-                xy = validate_state(final, settings['workspace_mm'])
+                xy = verified_state(final)
                 if np.linalg.norm(xy-goal['contact_gantry_mm']) > .2:
                     raise RuntimeError('Final controller position mismatch')
                 print('DONE', json.dumps(final), 'Physical arrival requires observation.', flush=True)

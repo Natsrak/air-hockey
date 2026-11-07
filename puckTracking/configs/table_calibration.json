@@ -8,28 +8,28 @@
   ],
   "points": [
     [
-      1598.6141357421875,
-      225.47569274902344
+      1674.10205078125,
+      232.06710815429688
     ],
     [
-      1591.384765625,
-      764.3267211914062
+      1690.6221923828125,
+      801.6866455078125
     ],
     [
-      302.92047119140625,
-      203.24757385253906
+      333.4959411621094,
+      274.8540344238281
     ],
     [
-      295.55609130859375,
-      755.8765869140625
+      348.2842102050781,
+      834.9531860351562
     ],
     [
-      955.6292724609375,
-      490.0491027832031
+      1006.5932006835938,
+      536.057861328125
     ],
     [
-      25.600000381469727,
-      27.200000762939453
+      36.38650894165039,
+      91.18418884277344
     ]
   ],
   "names": [
@@ -42,39 +42,59 @@
   ],
   "matrix": [
     [
-      -0.014233982733554867,
-      0.6965910933478267,
-      -18.582888307108874
+      0.024076933557032443,
+      0.7002392241023239,
+      -64.72682120382393
     ],
     [
-      0.6850045727174714,
-      0.009115096020591285,
-      -17.78404794159013
+      0.7135824914701868,
+      -0.018436579742297562,
+      -24.283651137648576
     ],
     [
-      -1.9123246228647738e-05,
-      -3.24020857933396e-07,
+      1.2839347167360213e-05,
+      1.6071228969596196e-06,
       1.0
     ]
   ],
-  "dot_width_mm": 387.35,
-  "dot_length_mm": 920.75,
-  "center_consistency_mm": 1.9423411575314784,
+  "dot_width_mm": 390.144,
+  "dot_length_mm": 933.45,
+  "center_consistency_mm": 0.46464950626070706,
   "axes": {
     "origin": "selected upper-left playing-surface corner",
     "x": "down across width",
     "y": "right along length"
   },
-  "method": "four zone dots for scale/perspective; clicked corner for origin",
+  "rink_orientation": {
+    "robot_defends": "left",
+    "robot_scores": "right"
+  },
+  "method": "automatic blue-circle layout; measured wall offsets; center independently checked",
   "point_methods": [
-    "local blue refinement",
-    "local blue refinement",
-    "local blue refinement",
-    "local blue refinement",
-    "local blue refinement",
-    "manual click"
+    "automatic blue circle",
+    "automatic blue circle",
+    "automatic blue circle",
+    "automatic blue circle",
+    "automatic blue circle",
+    "inferred from measured wall offsets"
   ],
-  "created_utc": "2026-11-01T01:25:10.018159+00:00",
+  "measured_side_offset_mm": 135.128,
+  "measured_end_offset_mm": 207.645,
+  "table_width_mm": 660.4,
+  "table_length_mm": 1348.74,
+  "center_expected_mm": [
+    330.2,
+    674.37
+  ],
+  "center_measured_mm": [
+    330.32393074439847,
+    674.8178308323949
+  ],
+  "center_error_xy_mm": [
+    0.12393074439847851,
+    0.44783083239485677
+  ],
+  "measurements_source": "/Users/jackkugler/ECE459/puckTracking/configs/rink_measurements.json",
   "camera": {
     "source": "0",
     "backend": "auto",
@@ -86,9 +106,5 @@
     "retry_delay": 1,
     "read_failures": 10
   },
-  "rink_orientation": {
-    "robot_defends": "left",
-    "robot_scores": "right"
-  },
-  "label_correction": "Right pair offensive, left pair defensive; matrix and point order unchanged."
+  "created_utc": "2026-11-07T23:28:39.127976+00:00"
 }

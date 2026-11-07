@@ -14,13 +14,10 @@ const uint8_t PIN_B_PUL = 4, PIN_B_DIR = 5;  // motor B: 3A, 4A
 // `on`: set true once that switch is wired (an unwired pin reads HIGH).
 // axis/dir: the travel it guards, table frame ('x', -1 = the switch at x min).
 // A trip while moving toward it stops the steps dead and drops `homed`.
-struct LimitSwitch { uint8_t pin; char axis; int8_t dir; bool on; const char *name; };
-const LimitSwitch LIMIT_SWITCHES[] = {
-  {10, 'x', -1, false, "x_min"},
-  {11, 'x', +1, false, "x_max"},
-  {12, 'y', -1, false, "y_min"},
-};
-const int NUM_LIMIT_SWITCHES = sizeof(LIMIT_SWITCHES) / sizeof(LIMIT_SWITCHES[0]);
+struct LimitSwitch { uint8_t pin; char axis; int8_t dir; bool on; const char *name; bool activeHigh; };
+#include "homing_config_generated.h"
+static const auto &LIMIT_SWITCHES = home_settings::SWITCHES;
+const int NUM_LIMIT_SWITCHES = home_settings::SWITCH_COUNT;
 
 // ===== Mechanics =====
 const float STEPS_PER_MM = 20.0f;  // 1600 pulses/rev / (40 teeth x 2 mm)

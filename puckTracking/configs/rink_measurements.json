@@ -1,0 +1,57 @@
+{
+  "version": 1,
+  "units": "mm",
+  "frame": {
+    "origin": "upper-left inner playing-surface corner in camera image",
+    "x_positive": "down across width",
+    "y_positive": "right along length"
+  },
+  "assumptions": [
+    "Distances are to blue-dot centers from inner playing-surface boundaries",
+    "Four zone dots are symmetric about table center"
+  ],
+  "table": {
+    "width_mm": 660.4,
+    "length_mm": 1348.74
+  },
+  "zone_dots": {
+    "side_offset_mm": 135.128,
+    "end_offset_mm": 207.645,
+    "width_spacing_mm": 390.144,
+    "length_spacing_mm": 933.45
+  },
+  "landmarks_mm": {
+    "defensive_upper": [
+      135.128,
+      207.645
+    ],
+    "defensive_lower": [
+      525.272,
+      207.645
+    ],
+    "offensive_upper": [
+      135.128,
+      1141.095
+    ],
+    "offensive_lower": [
+      525.272,
+      1141.095
+    ],
+    "center": [
+      330.2,
+      674.37
+    ]
+  },
+  "source_measurements_inches": {
+    "table_width": 26,
+    "table_length": 53.1,
+    "zone_dot_from_side": 5.32,
+    "zone_dot_from_end": 8.175,
+    "center_from_side": 13,
+    "center_from_end": 26.55
+  },
+  "notes": [
+    "5.32 inches converts exactly to 135.128 mm; the earlier 135.138 mm value was a conversion typo",
+    "Lens distortion and puck-height correction deferred"
+  ]
+}

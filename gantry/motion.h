@@ -8,6 +8,7 @@
 #pragma once
 #include <stdint.h>
 #include "trajectory.h"
+#include "homing.h"
 
 // Table-frame position <-> motor steps (applies SWAP_XY / X_SIGN / Y_SIGN)
 void xyToSteps(Vec2 p, float *a, float *b);
@@ -25,3 +26,17 @@ uint32_t motionLimitTrip();
 // Core 1 side
 void motionCore1Setup();
 void motionCore1Loop();                      // runs one segment
+
+// Core-1 homing mailbox. Requests never send normal MOVE trajectories.
+enum class HomeStatus { Idle, Queued, Running, Done, Error };
+struct HomeSnapshot {
+  HomeStatus status;
+  uint8_t axisIndex;
+  homing::Phase phase;
+  const char *error;
+  Vec2 velocity;
+};
+bool motionHomeStart();
+void motionHomeStop();
+HomeSnapshot motionHomeSnapshot();
+uint32_t motionSwitchInputs();  // GPIO mask of active configured switches
