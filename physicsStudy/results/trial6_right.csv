@@ -1,0 +1,1 @@
+trial,start_frame,end_frame,status,reason,wall,incoming_normal_m_s,outgoing_normal_m_s,normal_restitution,translational_energy_loss_fraction,vx_in_m_s,vy_in_m_s,vx_out_m_s,vy_out_m_s,t_s,incoming_rmse_mm,outgoing_rmse_mm,incoming_samples,outgoing_samples,restitution_fit_se,candidate_split_s,incoming_start_s,incoming_end_s,outgoing_start_s,outgoing_end_s
