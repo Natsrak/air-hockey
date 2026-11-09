@@ -12,7 +12,7 @@ if str(PROJECT_ROOT) not in sys.path:
 from physics.air_hockey_physics import AirHockeyPhysics
 
 physics = AirHockeyPhysics()
-physics.reset(puck_position=(0.0, 0.0), puck_velocity=(3.0, 0.0))
+physics.reset(puck_position=(0.3282, 0.679), puck_velocity=(3.0, 0.0))
 
 for i in range(150):
     state = physics.step()

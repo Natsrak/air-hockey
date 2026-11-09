@@ -1,6 +1,8 @@
 """Small MuJoCo physics wrapper for the 2-D air-hockey model.
 
 All positions are in metres, velocities in metres/second, and time in seconds.
+The origin is the robot-end bottom-left corner; +x spans width and +y points
+toward the opponent. Joint positions and actuator targets use this same frame.
 This module deliberately does not depend on Gymnasium or the RL code.
 """
 from __future__ import annotations
@@ -55,9 +57,9 @@ class AirHockeyPhysics:
 
     def reset(
         self,
-        puck_position: tuple[float, float] = (0.0, 0.0),
+        puck_position: tuple[float, float] = (0.3282, 0.679),
         puck_velocity: tuple[float, float] = (0.0, 0.0),
-        mallet_position: tuple[float, float] = (-0.18, 0.35),
+        mallet_position: tuple[float, float] = (0.3282, 0.2),
         mallet_velocity: tuple[float, float] = (0.0, 0.0),
     ) -> dict[str, float]:
         """Reset the simulation to requested planar positions and velocities.

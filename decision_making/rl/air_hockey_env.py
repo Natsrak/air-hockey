@@ -15,13 +15,13 @@ MODEL_PATH = Path(__file__).parent.parent/"physics"/"air_hockey.xml"
 class AirHockeyPhysics:
     """MuJoCo physics wrapper, independent of any RL policy."""
 
-    DT = 0.0025
+    DT = 0.002
     FRAME_SKIP = 10
 
-    WIDTH = 1.20
-    LENGTH = 2.00
-    GOAL_WIDTH = 0.20
-    PUCK_RADIUS = 0.0325
+    WIDTH = 0.6564
+    LENGTH = 1.358
+    GOAL_WIDTH = 0.144  # Clear gap between capsule end caps.
+    PUCK_RADIUS = 0.0275
 
     def __init__(self, model_path=MODEL_PATH):
         self.model = mujoco.MjModel.from_xml_path(str(model_path))
@@ -75,9 +75,9 @@ class AirHockeyPhysics:
         self.score = {"robot": 0, "opponent": 0}
         self.reset()
 
-    def reset(self, puck_position=(0.0, 0.0),
+    def reset(self, puck_position=(0.3282, 0.679),
               puck_velocity=(0.0, 0.0),
-              mallet_position=(0.0, 0.65)):
+              mallet_position=(0.3282, 0.2)):
         """Reset the state and optionally specify initial conditions."""
         mujoco.mj_resetData(self.model, self.data)
 
@@ -100,8 +100,8 @@ class AirHockeyPhysics:
 
     def set_mallet_target(self, x, y):
         """Command a target position in meters."""
-        x = float(np.clip(x, -0.55, 0.55))
-        y = float(np.clip(y, 0.05, 0.90))
+        x = float(np.clip(x, *self.model.actuator_ctrlrange[self.mallet_x_act]))
+        y = float(np.clip(y, *self.model.actuator_ctrlrange[self.mallet_y_act]))
 
         self.data.ctrl[self.mallet_x_act] = x
         self.data.ctrl[self.mallet_y_act] = y
@@ -132,13 +132,13 @@ class AirHockeyPhysics:
         s = self.get_state()
         goal_limit = self.GOAL_WIDTH / 2 - self.PUCK_RADIUS
 
-        if abs(s["puck_x"]) >= goal_limit:
+        if abs(s["puck_x"] - self.WIDTH / 2) >= goal_limit:
             return None
 
-        if s["puck_y"] < -self.LENGTH / 2:
+        if s["puck_y"] < 0:
             return "robot"
 
-        if s["puck_y"] > self.LENGTH / 2:
+        if s["puck_y"] > self.LENGTH:
             return "opponent"
 
         return None
@@ -182,8 +182,8 @@ class AirHockeyEnv(gym.Env):
         super().reset(seed=seed)
 
         options = options or {}
-        puck_x = self.np_random.uniform(-0.20, 0.20)
-        puck_y = self.np_random.uniform(-0.15, 0.15)
+        puck_x = self.physics.WIDTH / 2 + self.np_random.uniform(-0.20, 0.20)
+        puck_y = self.physics.LENGTH / 2 + self.np_random.uniform(-0.15, 0.15)
         puck_vx = self.np_random.uniform(-0.25, 0.25)
         puck_vy = self.np_random.uniform(-0.5, 0.5)
 
@@ -207,8 +207,10 @@ class AirHockeyEnv(gym.Env):
         action = np.clip(action, -1.0, 1.0)
 
         # Convert normalized actions into physical coordinates.
-        target_x = float(action[0]) * 0.55
-        target_y = 0.475 + float(action[1]) * 0.425
+        bounds = self.physics.model.actuator_ctrlrange[
+            [self.physics.mallet_x_act, self.physics.mallet_y_act]
+        ]
+        target_x, target_y = bounds[:, 0] + (action + 1.0) * 0.5 * (bounds[:, 1] - bounds[:, 0])
 
         self.physics.set_mallet_target(target_x, target_y)
         self.physics.step()
@@ -217,7 +219,7 @@ class AirHockeyEnv(gym.Env):
         s = self.physics.get_state()
 
         # Positive reward for moving the puck toward the opponent.
-        reward = 2.0 * (self.previous_puck_y - s["puck_y"])
+        reward = 2.0 * (s["puck_y"] - self.previous_puck_y)
         self.previous_puck_y = s["puck_y"]
 
         goal = self.physics.check_goal()
