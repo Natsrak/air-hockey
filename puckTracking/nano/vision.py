@@ -10,8 +10,9 @@ def source_value(value):
 
 class Camera:
     """Own one capture; require actual frames and release before every retry."""
-    def __init__(self, args):
+    def __init__(self, args, capture_factory=None):
         self.args = args
+        self.capture_factory = capture_factory
         self.cap = None
         self.pending = None
         self.read_failures_total = 0
@@ -36,7 +37,7 @@ class Camera:
             for attempt in range(1, self.args.attempts + 1):
                 print(f'Opening {self.args.source!r} via {backend}, attempt {attempt}/{self.args.attempts}', flush=True)
                 self.open_attempts += 1
-                self.cap = cv2.VideoCapture(source_value(self.args.source), api)
+                self.cap = (self.capture_factory or cv2.VideoCapture)(source_value(self.args.source), api)
                 if self.cap.isOpened():
                     # Leave the default mode alone unless a mode was explicitly requested.
                     for value, prop in [(self.args.width, cv2.CAP_PROP_FRAME_WIDTH),

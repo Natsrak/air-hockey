@@ -112,12 +112,16 @@ uint32_t motionLimitTrip() { return limitTrip; }
 static void initAxis(Axis &ax, uint8_t pul, uint8_t dir) {
   ax.pul = pul;
   ax.dir = dir;
+  // Preload LOW before enabling the output; retain an internal pull-down.
+  // Firmware pulls cannot protect these lines before startup or during reset.
   gpio_init(ax.pul);
-  gpio_set_dir(ax.pul, GPIO_OUT);
+  gpio_pull_down(ax.pul);
   gpio_put(ax.pul, 0);
+  gpio_set_dir(ax.pul, GPIO_OUT);
   gpio_init(ax.dir);
-  gpio_set_dir(ax.dir, GPIO_OUT);
+  gpio_pull_down(ax.dir);
   gpio_put(ax.dir, 0);
+  gpio_set_dir(ax.dir, GPIO_OUT);
 }
 
 void motionCore1Setup() {

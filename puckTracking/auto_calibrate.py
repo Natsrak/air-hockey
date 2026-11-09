@@ -11,9 +11,9 @@ from diagnostics import load_settings, camera_args, DEFAULT_CONFIG
 from nano.vision import Camera
 
 
-def detect_landmarks(frame):
+def detect_landmarks(frame, min_saturation=25):
     hsv=cv2.cvtColor(frame,cv2.COLOR_BGR2HSV)
-    mask=cv2.inRange(hsv,np.array([85,25,10]),np.array([145,255,255]))
+    mask=cv2.inRange(hsv,np.array([85,min_saturation,10]),np.array([145,255,255]))
     mask=cv2.morphologyEx(mask,cv2.MORPH_OPEN,np.ones((3,3),np.uint8))
     candidates=[]
     total=frame.shape[0]*frame.shape[1]

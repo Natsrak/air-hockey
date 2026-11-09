@@ -31,6 +31,8 @@ static void printAll() {
   Serial.println("NC wiring: PRESSED/OPEN also means disconnected wire. Send ? to list all.");
 }
 void setup() {
+  // Motor lines stay as inputs with a weak LOW bias; no pulses are generated.
+  for (uint8_t pin=2; pin<=5; ++pin) pinMode(pin,INPUT_PULLDOWN);
   Serial.begin(115200);
   for (auto &s:switches) {
     pinMode(s.pin,INPUT_PULLUP);

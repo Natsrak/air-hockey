@@ -13,10 +13,12 @@
 #error "Arduino IDE: set Tools > Operating System > FreeRTOS SMP (FastAccelStepper needs it on the Pico). upload.py does this for you."
 #endif
 #include <FastAccelStepper.h>
+#include <hardware/gpio.h>
 
 // ===== Pins (GPIO -> 74AHCT125 -> driver PUL+/DIR+) =====
 const uint8_t A_STEP = 2, A_DIR = 3;   // motor A: 1A, 2A
 const uint8_t B_STEP = 4, B_DIR = 5;   // motor B: 3A, 4A
+const uint8_t MOTOR_SIGNAL_PINS[] = {A_STEP, A_DIR, B_STEP, B_DIR};
 
 // DM542 needs DIR >= 5 us before the next step edge. Without a delay the PIO
 // changes DIR ~50 ns before stepping. FastAccelStepper's minimum on the Pico
@@ -34,8 +36,8 @@ const int  X_SIGN  = -1;      // set -1 if X goes the wrong way
 const int  Y_SIGN  = 1;      // set -1 if Y goes the wrong way
 
 // ===== Safety: no homing yet, limits are relative to where you start =====
-const float LIMIT_X = 200;  // mm each way from the start position
-const float LIMIT_Y = 200;
+const float LIMIT_X = 400;  // mm each way from the start position
+const float LIMIT_Y = 400;
 
 // ===== Limit switches =====
 // NC lever switches: GPIO -> switch (C and NC terminals) -> GND, Pico pull-up.
@@ -52,7 +54,7 @@ LimitSwitch SWITCHES[] = {
 const int NUM_SWITCHES = sizeof(SWITCHES) / sizeof(SWITCHES[0]);
 
 // ===== Motion (start gentle, ramp up by hand) =====
-float speedMM = 1.5;    // mm/ms   (1500 mm/s)
+float speedMM = 1.5;    // mm/ms   (3000 mm/s)
 float accelMM = 0.005;  // mm/ms^2 (5000 mm/s^2)
 const float MAX_SPEED = 2.5, MAX_ACCEL = 0.04;  // 2500 mm/s = 50k steps/s
 
@@ -219,6 +221,14 @@ void handleLine(char *s) {
 }
 
 void setup() {
+  // Bias motor signals LOW from firmware startup until PIO takes ownership.
+  // Keep physical pull-downs for reset/flashing; software is not active then.
+  for (uint8_t pin : MOTOR_SIGNAL_PINS) {
+    gpio_init(pin);
+    gpio_pull_down(pin);
+    gpio_put(pin, 0);
+    gpio_set_dir(pin, GPIO_OUT);
+  }
   Serial.begin(115200);
   engine.init();
   motA = engine.stepperConnectToPin(A_STEP);
@@ -233,8 +243,11 @@ void setup() {
   }
   motA->setDirectionPin(A_DIR, true, DIR_DELAY_US);
   motB->setDirectionPin(B_DIR, true, DIR_DELAY_US);
+  // Do not call pinMode here: PIO owns the pins. Change only pad pull settings.
+  for (uint8_t pin : MOTOR_SIGNAL_PINS) gpio_pull_down(pin);
   for (int i = 0; i < NUM_SWITCHES; i++) pinMode(SWITCHES[i].pin, INPUT_PULLUP);
   Serial.println("CoreXY Pico. Center the carriage by hand BEFORE powering the drivers.");
+  Serial.println("GP2-GP5 internal pull-downs enabled; physical reset protection still required.");
   printHelp();
 }
 

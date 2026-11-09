@@ -13,6 +13,7 @@
 // macro, so no comment on the #define line.)
 #define ARDUINOJSON_USE_DOUBLE 0
 #include <ArduinoJson.h>
+#include <hardware/gpio.h>
 #include "config.h"
 #include "trajectory.h"
 #include "motion.h"
@@ -187,6 +188,8 @@ static void cmdConfig(long id) {
   d["y_min"] = lim.yMin;
   d["y_max"] = lim.yMax;
   d["steps_per_mm"] = STEPS_PER_MM;
+  d["motor_pulldowns"] = gpio_is_pulled_down(PIN_A_PUL) && gpio_is_pulled_down(PIN_A_DIR) &&
+                         gpio_is_pulled_down(PIN_B_PUL) && gpio_is_pulled_down(PIN_B_DIR);
   d["homed"] = homed;
   d["position_source"] = positionSource;
   d["homing_enabled"] = home_settings::ENABLED;

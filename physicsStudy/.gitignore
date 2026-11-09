@@ -1,0 +1,10 @@
+# Generated recordings, derived positions, review state and plots.
+runs/
+results/
+__pycache__/
+# Avoid accidentally adding raw recordings outside the normal run folders.
+*.mjpg
+*.mjpeg
+*.avi
+*.mp4
+# Curated examples/*.csv and examples/*.png remain eligible for Git.
