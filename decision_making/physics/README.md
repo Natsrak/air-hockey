@@ -149,3 +149,19 @@ sets, and fit simulated incoming/outgoing velocities at the intended timestep.
 Check each wall's normal and tangential response and validate on held-out bounces.
 The existing `solref`, `solimp`, and friction values remain placeholders in this
 migration; no measured paddle or corner contact parameters have been installed.
+
+## RL environment variants and opponent model
+
+The canonical XML now includes a blue opponent mallet (`opponent_x/y` joints,
+`opponent_x/y_target` actuators), mirroring the robot workspace about midfield.
+Its X range is 0.0367–0.6197 m and Y range 0.7157–1.3213 m. The `home` keyframe
+includes both mallets. Opening the XML directly displays both.
+
+The Python wrapper keeps single-mallet loading as its default for existing
+interception/physics callers: it removes the opponent before compiling the XML.
+Use `AirHockeyPhysics(two_mallets=True)` to retain both. Reset accepts opponent
+position/velocity; step accepts opponent_target; state then includes opponent
+x/y/vx/vy. Both variants share the canonical table and contact settings.
+The original one-mallet XML is saved unchanged in
+`decision_making/old/air_hockey_single_mallet_before_two_player_2026-11-11.xml`.
+See `decision_making/rl/README.md` for the three separate task interfaces.
