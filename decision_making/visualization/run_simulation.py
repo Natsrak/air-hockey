@@ -21,8 +21,8 @@ def main():
     physics = AirHockeyPhysics()
     
     # Set an initial position and a high velocity toward the right wall
-    physics.reset(puck_position=(0.0, 0.0), puck_velocity=(1, 0.4))
-    # physics.reset(puck_position=(0.0, 0.0), puck_velocity=(10, 0.5))
+    # physics.reset(puck_position=(0.1, 1), puck_velocity=(0, -0.05))
+    physics.reset(puck_position=(0.3282, 0.679), puck_velocity=(1, 0.5))
 
     # Launch the passive interactive viewer
     with mujoco.viewer.launch_passive(physics.model, physics.data) as viewer:

@@ -1,0 +1,8 @@
+{
+  "corner_inner_radius_mm": 63.5,
+  "corner_segments": 24,
+  "corner_material_extent_mm": 104.775,
+  "nub_center_from_corner_mm": 104.775,
+  "nub_width_mm": 9.525,
+  "nub_protrusion_mm": 1.5
+}

@@ -16,19 +16,20 @@
         <headlight diffuse="0.8 0.8 0.8" ambient="0.3 0.3 0.3"/>
     </visual>
 
-<default>
+    <default>
         <geom contype="1" conaffinity="1"
-              friction="0 0 0"
-              solref="-10000 0"
+              friction="0.005 0.001 0.0001"
+              solref="0.005 1"
               solimp="0.95 0.99 0.001"/>
-        
+
         <default class="rail">
+            <!-- Capsule radius is half the rail thickness. -->
             <geom type="capsule" size="0.008"
                   rgba="0.82 0.82 0.82 1"
-                  friction="0 0 0"/>
+                  friction="0.005 0.001 0.0001"/>
         </default>
 
-        <!-- Apply damping ONLY to the mallet joints for stability -->
+        <!-- Damping applied strictly to mallet joints for position control stability -->
         <default class="mallet_joint">
             <joint damping="0.02" armature="0.0001"/>
         </default>
@@ -91,8 +92,7 @@
         <geom name="corner_lr_4" class="rail" fromto="0.2831 -0.6728 0.001 0.2574 -0.6834 0.001"/>
         <geom name="corner_lr_5" class="rail" fromto="0.2574 -0.6834 0.001 0.2299 -0.6870 0.001"/>
 
-        <!-- Puck -->
-        <!--Old friction="0.005 0.001 0.0001" -->
+        <!-- Puck (Undamped, completely free-gliding joints) -->
         <body name="puck" pos="0 0 0.0008">
             <joint name="puck_x" type="slide" axis="1 0 0"
                    range="-0.34 0.34" limited="true"/>
@@ -101,21 +101,21 @@
             <geom name="puck_geom" type="cylinder"
                   size="0.0275 0.0008" mass="0.005"
                   rgba="0.08 0.08 0.08 1"
-                  friction="0 0 0"
-                  solref="-10000 0" solimp="0.98 0.995 0.001"/>
+                  friction="0.005 0.001 0.0001"
+                  solref="0.003 1" solimp="0.98 0.995 0.001"/>
         </body>
 
-        <!-- Mallet -->
+        <!-- Mallet (Damped joints using the mallet_joint class) -->
         <body name="mallet" pos="0 0 0.012">
-            <joint name="mallet_x" type="slide" axis="1 0 0"
+            <joint name="mallet_x" class="mallet_joint" type="slide" axis="1 0 0"
                    range="-0.2915 -0.0367" limited="true"/>
-            <joint name="mallet_y" type="slide" axis="0 1 0"
+            <joint name="mallet_y" class="mallet_joint" type="slide" axis="0 1 0"
                    range="-0.6423 0.6423" limited="true"/>
             <geom name="mallet_geom" type="cylinder"
                   size="0.0367 0.012" mass="0.15"
                   rgba="0.9 0.15 0.12 1"
-                  friction="0 0 0"
-                  solref="-10000 0" solimp="0.98 0.995 0.001"/>
+                  friction="0.005 0.001 0.0001"
+                  solref="0.003 1" solimp="0.98 0.995 0.001"/>
         </body>
     </worldbody>
 
