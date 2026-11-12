@@ -18,3 +18,6 @@ gantry/test/t
 
 # Claude Code per-user settings
 .claude/settings.local.json
+
+# Removing the RL checkpoints from GIT to not bloat the Repo
+decision_making/runs/

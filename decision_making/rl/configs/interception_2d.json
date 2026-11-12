@@ -29,5 +29,11 @@
     "evaluation_seed_start": 10000,
     "evaluation_episodes": 100,
     "checkpoint_every_updates": 25
+  },
+  "early_stopping": {
+    "enabled": true,
+    "target_success_rate": 0.98,
+    "consecutive_evaluations": 5,
+    "minimum_steps": 40000
   }
 }

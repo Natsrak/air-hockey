@@ -183,11 +183,27 @@ metadata, metrics, and checkpoints. Evaluation uses fixed seeds in a separate
 environment, periodically and after the final update. Training processes the
 final partial rollout and always saves `latest.pt` on normal completion.
 
-Use `--resume PATH` with the same config, optionally increasing `total_steps`.
+Use `--resume PATH` with the same config, optionally increasing `total_steps`
+or changing `early_stopping` settings (which resets the success streak).
 Resume creates a new run directory, restores learning state/counters, and starts
 a fresh episode. Checkpoints include CPU/CUDA/MPS RNG state when available;
 cross-backend resume does not guarantee identical trajectories. Load only trusted
 checkpoints. Slurm sweep jobs can invoke this same command with different configs.
+
+Optional top-level `early_stopping` settings are `enabled` (default false),
+`target_success_rate` (0.98), `consecutive_evaluations` (5), and `minimum_steps`
+(40000). The example `rl/config.json` enables this rule. Only evaluations at or
+after the minimum step count contribute to the streak; any below-target result
+resets it. Unevaluated updates leave it unchanged. At 20 evaluation episodes,
+0.98 requires 20/20 successes. This rule uses the same development seed set,
+so separately assess generalization before declaring the task solved.
+
+Early stopping saves `latest.pt` even between checkpoint intervals, and writes
+`summary.json` with the stop reason and counters. The streak is checkpointed;
+older checkpoints start at zero. A resumed checkpoint that already meets an
+unchanged stopping rule exits without another update. Disabling/changing the
+rule permits further training. Edits do not affect an already-running process;
+Ctrl+C still does not guarantee saving unfinished work.
 
 MuJoCo simulation remains on CPU even when the neural network uses MPS/CUDA.
 Benchmark CPU and accelerator runs for this small network before choosing a device.

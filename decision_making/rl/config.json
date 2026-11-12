@@ -7,7 +7,10 @@
     "episode_seconds": 3.0
   },
   "network": {
-    "hidden_sizes": [32, 32]
+    "hidden_sizes": [
+      32,
+      32
+    ]
   },
   "ppo": {
     "learning_rate": 0.0003,
@@ -22,9 +25,15 @@
   },
   "training": {
     "total_steps": 200000,
-    "evaluate_every_updates": 10,
+    "evaluate_every_updates": 2,
     "evaluation_seed_start": 10000,
-    "evaluation_episodes": 100,
-    "checkpoint_every_updates": 25
+    "evaluation_episodes": 20,
+    "checkpoint_every_updates": 2
+  },
+  "early_stopping": {
+    "enabled": true,
+    "target_success_rate": 0.98,
+    "consecutive_evaluations": 5,
+    "minimum_steps": 40000
   }
 }

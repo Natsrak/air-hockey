@@ -47,7 +47,8 @@ def test_real_environment_update_and_checkpoint(tmp_path, environment, obs_size,
         resumed_config['training']['total_steps'] += 100
         restored = PPOAgent(obs_size, action_size, resumed_config)
         counters = load_checkpoint(path, restored, resumed_config)
-        assert counters == dict(environment_steps=5, update_count=1, best_success_rate=0.)
+        assert counters == dict(environment_steps=5, update_count=1, best_success_rate=0.,
+                                early_stopping_streak=0)
         np.testing.assert_array_equal(restored.predict(result[0]), prediction)
         assert random.random() == expected[0]
         assert np.random.random() == expected[1]
@@ -190,3 +191,62 @@ def test_evaluation_schedule_does_not_change_training(tmp_path):
         torch.testing.assert_close(value, states[1]['agent']['network'][key], rtol=0, atol=0)
     torch.testing.assert_close(states[0]['rng']['torch'], states[1]['rng']['torch'],
                                rtol=0, atol=0)
+
+
+def test_early_stopping_warmup_reset_and_checkpoint(tmp_path, monkeypatch):
+    from decision_making.rl.train_ppo import train
+    from decision_making.rl import evaluate as evaluation_module
+    config = small_config()
+    config['training'].update(total_steps=60, evaluate_every_updates=1,
+                              checkpoint_every_updates=100)
+    config['early_stopping'] = dict(enabled=True, target_success_rate=.98,
+                                    consecutive_evaluations=2, minimum_steps=10)
+    scores = iter([1., 1., 0.5, 1., 1.])
+    def evaluate(*args):
+        return dict(success_rate=next(scores), mean_return=0., mean_length=1., timeout_rate=0.)
+    monkeypatch.setattr(evaluation_module, 'evaluate', evaluate)
+    run = train(config, output_root=tmp_path)
+    summary = json.loads((run / 'summary.json').read_text())
+    assert summary['environment_steps'] == 25
+    assert summary['stop_reason'] == 'target_success_rate_reached'
+    checkpoint = run / 'checkpoints/latest.pt'
+    state = torch.load(checkpoint, weights_only=False)
+    assert state['early_stopping_streak'] == 2
+    assert state['environment_steps'] == 25
+    assert (run / 'checkpoints/best.pt').exists()
+    # A satisfied streak is preserved; resume must not take another update.
+    resumed = train(config, resume=checkpoint, output_root=tmp_path)
+    assert json.loads((resumed / 'summary.json').read_text())['environment_steps'] == 25
+    # Changing the stopping rule is permitted and resets accumulated evidence.
+    changed = copy.deepcopy(config)
+    changed['early_stopping']['enabled'] = False
+    agent = PPOAgent(13, 1, changed)
+    restored = load_checkpoint(checkpoint, agent, changed)
+    assert restored['early_stopping_streak'] == 0
+
+
+def test_legacy_checkpoint_can_enable_early_stopping(tmp_path):
+    config = small_config()
+    agent = PPOAgent(13, 1, config)
+    path = tmp_path / 'old.pt'
+    save_checkpoint(path, agent, config, environment_steps=0, update_count=0,
+                    best_success_rate=0.)
+    state = torch.load(path, weights_only=False)
+    state['config'].pop('early_stopping')
+    state.pop('early_stopping_streak')
+    torch.save(state, path)
+    config['early_stopping'] = dict(enabled=True)
+    restored = load_checkpoint(path, agent, config)
+    assert restored['early_stopping_streak'] == 0
+
+
+@pytest.mark.parametrize('early', [dict(enabled=1), dict(minimum_steps=-1),
+                                  dict(target_success_rate=1.1),
+                                  dict(consecutive_evaluations=0)])
+def test_invalid_early_stopping(tmp_path, early):
+    config = small_config()
+    config['early_stopping'] = early
+    path = tmp_path / 'invalid.json'
+    path.write_text(json.dumps(config))
+    with pytest.raises(ValueError):
+        load_config(path)

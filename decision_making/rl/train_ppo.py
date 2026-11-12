@@ -58,7 +58,7 @@ def _resolve_config(config: dict[str, Any]) -> dict[str, Any]:
         raise ValueError('Configuration must be a JSON object')
     config = copy.deepcopy(config)
     allowed = {'interface_version', 'environment', 'seed', 'environment_kwargs',
-               'network', 'ppo', 'training'}
+               'network', 'ppo', 'training', 'early_stopping'}
     if set(config) - allowed:
         raise ValueError(f'Unknown configuration keys: {set(config) - allowed}')
     if type(config.get('interface_version')) is not int or config['interface_version'] != 1:
@@ -106,6 +106,19 @@ def _resolve_config(config: dict[str, Any]) -> dict[str, Any]:
     number(config['ppo']['value_loss_coefficient'], 'value_loss_coefficient')
     for key, value in config['training'].items():
         integer(value, 'training.' + key, 0 if key == 'evaluation_seed_start' else 1)
+
+    early_defaults = dict(enabled=False, target_success_rate=0.98,
+                          consecutive_evaluations=5, minimum_steps=40000)
+    early = config.get('early_stopping', {})
+    if not isinstance(early, dict) or set(early) - set(early_defaults):
+        raise ValueError('Invalid early_stopping settings')
+    early_defaults.update(early)
+    if type(early_defaults['enabled']) is not bool:
+        raise ValueError('early_stopping.enabled must be a boolean')
+    number(early_defaults['target_success_rate'], 'target_success_rate', maximum=1)
+    integer(early_defaults['consecutive_evaluations'], 'consecutive_evaluations')
+    integer(early_defaults['minimum_steps'], 'minimum_steps', 0)
+    config['early_stopping'] = early_defaults
 
     defaults = dict(frame_skip=10, episode_seconds=3.0, defense_y=0.207645,
                     render_mode=None, limits=asdict(MotionLimits()))
@@ -248,7 +261,7 @@ def collect_rollout(agent, env, observation, episode_return: float,
 
 def save_checkpoint(path: Path, agent, config: dict[str, Any], *,
                     environment_steps: int, update_count: int,
-                    best_success_rate: float) -> None:
+                    best_success_rate: float, early_stopping_streak: int = 0) -> None:
     """Atomically save at an update boundary; simulator state is not included."""
     config = _resolve_config(config)
     if len(agent.buffer):
@@ -257,6 +270,7 @@ def save_checkpoint(path: Path, agent, config: dict[str, Any], *,
         'format_version': 1, 'config': config, 'agent': agent.state_dict(),
         'environment_steps': environment_steps, 'update_count': update_count,
         'best_success_rate': best_success_rate,
+        'early_stopping_streak': early_stopping_streak,
         'rng': _capture_rng_state(),
     }
     path = Path(path)
@@ -280,7 +294,8 @@ def load_checkpoint(path: Path, agent, config: dict[str, Any], *,
     """Restore a TRUSTED checkpoint after initialization; reset episodes separately.
 
     Loading uses pickle for Python/NumPy RNG states. Never load untrusted files.
-    Only the total training budget may change, and it may only increase.
+    The total budget may increase. Early-stopping settings may change; doing so
+    resets the success streak. Older checkpoints start with a zero streak.
     """
     config = _resolve_config(config)
     validate_device(device)
@@ -294,14 +309,19 @@ def load_checkpoint(path: Path, agent, config: dict[str, Any], *,
     if config['training']['total_steps'] < saved['training']['total_steps']:
         raise ValueError('Resume total_steps cannot decrease')
     comparable['training']['total_steps'] = saved['training']['total_steps']
+    same_early_stopping = comparable['early_stopping'] == saved['early_stopping']
+    comparable['early_stopping'] = saved['early_stopping']
     if comparable != saved:
         raise ValueError('Checkpoint configuration is incompatible with this run')
     if state['environment_steps'] > config['training']['total_steps']:
         raise ValueError('Checkpoint exceeds the requested total step budget')
     agent.load_state_dict(state['agent'])
     _restore_rng_state(state['rng'])
-    return {key: state[key] for key in
-            ('environment_steps', 'update_count', 'best_success_rate')}
+    result = {key: state[key] for key in
+              ('environment_steps', 'update_count', 'best_success_rate')}
+    result['early_stopping_streak'] = (state.get('early_stopping_streak', 0)
+                                       if same_early_stopping else 0)
+    return result
 
 
 def validate_device(device: str) -> torch.device:
@@ -368,6 +388,9 @@ def train(config: dict[str, Any], resume: Path | None = None, *,
         torch.mps.manual_seed(seed)
 
     settings = config['training']
+    early = config['early_stopping']
+    early_stopping_streak = 0
+    stop_reason = 'total_steps_reached'
     environment_steps, update_count = 0, 0
     best_success_rate = -float('inf')
     episode_return, episode_length = 0.0, 0
@@ -384,6 +407,7 @@ def train(config: dict[str, Any], resume: Path | None = None, *,
             environment_steps = restored['environment_steps']
             update_count = restored['update_count']
             best_success_rate = restored['best_success_rate']
+            early_stopping_streak = restored['early_stopping_streak']
         run = create_run_directory(config, output_root=output_root,
                                    device=device, resumed_from=resume)
         print(f'Run directory: {run}', flush=True)
@@ -393,13 +417,18 @@ def train(config: dict[str, Any], resume: Path | None = None, *,
             save_checkpoint(checkpoints / name, agent, config,
                             environment_steps=environment_steps,
                             update_count=update_count,
-                            best_success_rate=best_success_rate)
+                            best_success_rate=best_success_rate,
+                            early_stopping_streak=early_stopping_streak)
 
         evaluation_seeds = range(settings['evaluation_seed_start'],
                                  settings['evaluation_seed_start'] + settings['evaluation_episodes'])
         with (run / 'metrics.csv').open('a', newline='') as stream:
             writer = csv.DictWriter(stream, fieldnames=METRIC_FIELDS)
             while environment_steps < settings['total_steps']:
+                if (early['enabled'] and environment_steps >= early['minimum_steps']
+                        and early_stopping_streak >= early['consecutive_evaluations']):
+                    stop_reason = 'target_success_rate_reached'
+                    break
                 steps = min(config['ppo']['rollout_steps'],
                             settings['total_steps'] - environment_steps)
                 observation, episode_return, episode_length, completed = collect_rollout(
@@ -421,6 +450,12 @@ def train(config: dict[str, Any], resume: Path | None = None, *,
                     finally:
                         _restore_rng_state(rng_state)
                     row.update(evaluation)
+                    # Count only evaluations at/after the minimum training budget.
+                    if (early['enabled'] and environment_steps >= early['minimum_steps']
+                            and evaluation['success_rate'] >= early['target_success_rate']):
+                        early_stopping_streak += 1
+                    else:
+                        early_stopping_streak = 0
                     if evaluation['success_rate'] > best_success_rate:
                         best_success_rate = evaluation['success_rate']
                         save('best.pt')
@@ -433,7 +468,16 @@ def train(config: dict[str, Any], resume: Path | None = None, *,
                 if update_count % settings['checkpoint_every_updates'] == 0:
                     save('latest.pt')
                     save(f'step_{environment_steps:09d}.pt')
+                if (early['enabled']
+                        and early_stopping_streak >= early['consecutive_evaluations']):
+                    stop_reason = 'target_success_rate_reached'
+                    break
         save('latest.pt')
+        summary = dict(stop_reason=stop_reason, environment_steps=environment_steps,
+                       update_count=update_count, early_stopping_streak=early_stopping_streak,
+                       best_success_rate=(best_success_rate if math.isfinite(best_success_rate) else None))
+        (run / 'summary.json').write_text(json.dumps(summary, indent=2) + '\n')
+        print(f'Training stopped: {stop_reason}; latest checkpoint saved.', flush=True)
         return run
     finally:
         if evaluation_env is not None:

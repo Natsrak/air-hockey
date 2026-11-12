@@ -13,9 +13,6 @@ class ActorCritic(nn.Module):
     def __init__(self, observation_size: int, action_size: int,
                  hidden_sizes: tuple[int, ...] = (32, 32)):
         super().__init__()
-        # TODO: Actor layers: observation_size -> hidden_sizes -> action_size.
-        # TODO: Learned log_std parameter with shape [action_size].
-        # TODO: Separate critic layers: observation_size -> hidden_sizes -> 1.
         # Start with explicit nn.Linear layers, as in your homework.
         self.actor = self.build_mlp(observation_size, hidden_sizes, action_size)
         self.critic = self.build_mlp(observation_size, hidden_sizes, 1)
@@ -29,7 +26,6 @@ class ActorCritic(nn.Module):
         Distribution parameters: [B, action_size] or [action_size].
         Values: [B] or scalar; squeeze ONLY the final singleton dimension.
         """
-        # TODO: Compute mean, exp(log_std), and critic value.
         # Return the UNSQUASHED Gaussian; the agent applies tanh to samples.
         mean = self.actor(observations)
         value = self.critic(observations).squeeze(-1)
