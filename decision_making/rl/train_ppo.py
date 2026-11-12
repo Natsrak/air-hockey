@@ -1,0 +1,462 @@
+"""Exercise 4: training orchestration, analogous to your homework train().
+
+Example invocation:
+  python -m decision_making.rl.train_ppo --config <config.json> --device cpu
+
+One invocation owns one experiment (configuration + seed + run directory).
+Future sweep/Slurm launchers select configs and invoke this same entry point;
+no scheduler logic or distributed training is needed inside the PPO agent.
+No training occurs on import. Evaluation uses a separate seeded environment.
+"""
+from __future__ import annotations
+
+import copy
+import csv
+from dataclasses import asdict
+from datetime import datetime, timezone
+import hashlib
+import importlib.metadata
+import json
+import math
+import os
+from pathlib import Path
+import platform
+import random
+import subprocess
+import tempfile
+from typing import Any
+import uuid
+import warnings
+
+import numpy as np
+import torch
+
+from .rollout_buffer import Transition
+from .ppo_agent import PPOAgent
+
+
+DEFAULT_CONFIG = Path(__file__).with_name('configs') / 'interception_1d.json'
+RUNS_ROOT = Path(__file__).resolve().parents[1] / 'runs'
+METRIC_FIELDS = (
+    'environment_steps', 'update_count', 'actor_loss', 'critic_loss',
+    'approx_kl', 'clip_fraction', 'completed_episodes', 'mean_episode_return',
+    'mean_episode_length', 'success_rate', 'mean_return', 'mean_length',
+    'timeout_rate',
+)
+
+
+def load_config(path: Path) -> dict[str, Any]:
+    """Read and validate an experiment without constructing a simulator."""
+    with Path(path).open(encoding='utf-8') as stream:
+        return _resolve_config(json.load(stream))
+
+
+def _resolve_config(config: dict[str, Any]) -> dict[str, Any]:
+    from decision_making.physics.gantry_motion import MotionLimits
+
+    if not isinstance(config, dict):
+        raise ValueError('Configuration must be a JSON object')
+    config = copy.deepcopy(config)
+    allowed = {'interface_version', 'environment', 'seed', 'environment_kwargs',
+               'network', 'ppo', 'training'}
+    if set(config) - allowed:
+        raise ValueError(f'Unknown configuration keys: {set(config) - allowed}')
+    if type(config.get('interface_version')) is not int or config['interface_version'] != 1:
+        raise ValueError('interface_version must be 1')
+    if config.get('environment') not in ('interception_1d', 'interception_2d'):
+        raise ValueError('Unsupported environment; choose interception_1d or interception_2d')
+
+    def integer(value, label, minimum=1):
+        if type(value) is not int or value < minimum:
+            raise ValueError(f'{label} must be an integer >= {minimum}')
+
+    def number(value, label, minimum=0, maximum=None, strict=False):
+        if (type(value) not in (int, float) or not math.isfinite(value)
+                or value < minimum or (strict and value == minimum)
+                or (maximum is not None and value > maximum)):
+            raise ValueError(f'Invalid numeric setting: {label}')
+
+    integer(config.get('seed'), 'seed', 0)
+    if config['seed'] >= 2**32:
+        raise ValueError('seed must be below 2**32 for NumPy global seeding')
+    required = {
+        'network': {'hidden_sizes'},
+        'ppo': {'learning_rate', 'gamma', 'gae_lambda', 'clip_epsilon',
+                'rollout_steps', 'update_epochs', 'batch_size',
+                'value_loss_coefficient', 'max_grad_norm'},
+        'training': {'total_steps', 'evaluate_every_updates', 'evaluation_seed_start',
+                     'evaluation_episodes', 'checkpoint_every_updates'},
+    }
+    for section, keys in required.items():
+        values = config.get(section)
+        if not isinstance(values, dict) or set(values) != keys:
+            raise ValueError(f'{section} must contain exactly: {sorted(keys)}')
+    sizes = config['network']['hidden_sizes']
+    if not isinstance(sizes, list):
+        raise ValueError('network.hidden_sizes must be a list')
+    for size in sizes:
+        integer(size, 'hidden size')
+    for key in ('rollout_steps', 'update_epochs', 'batch_size'):
+        integer(config['ppo'][key], 'ppo.' + key)
+    for key in ('gamma', 'gae_lambda'):
+        number(config['ppo'][key], 'ppo.' + key, maximum=1)
+    number(config['ppo']['clip_epsilon'], 'clip_epsilon', maximum=1, strict=True)
+    for key in ('learning_rate', 'max_grad_norm'):
+        number(config['ppo'][key], key, strict=True)
+    number(config['ppo']['value_loss_coefficient'], 'value_loss_coefficient')
+    for key, value in config['training'].items():
+        integer(value, 'training.' + key, 0 if key == 'evaluation_seed_start' else 1)
+
+    defaults = dict(frame_skip=10, episode_seconds=3.0, defense_y=0.207645,
+                    render_mode=None, limits=asdict(MotionLimits()))
+    kwargs = config.get('environment_kwargs', {})
+    if not isinstance(kwargs, dict) or set(kwargs) - set(defaults):
+        raise ValueError('Invalid environment_kwargs')
+    if 'limits' in kwargs:
+        if not isinstance(kwargs['limits'], dict):
+            raise ValueError('limits must be an object')
+        defaults['limits'] = asdict(MotionLimits(**kwargs['limits']))
+    defaults.update({key: value for key, value in kwargs.items() if key != 'limits'})
+    integer(defaults['frame_skip'], 'frame_skip')
+    number(defaults['episode_seconds'], 'episode_seconds', strict=True)
+    number(defaults['defense_y'], 'defense_y')
+    if defaults['render_mode'] is not None:
+        raise ValueError('Training environments must be headless: render_mode=null')
+    config['environment_kwargs'] = defaults
+    return config
+
+def make_env(config: dict[str, Any]):
+    """Construct a headless environment; the caller owns resetting and seeding."""
+    from decision_making.physics.gantry_motion import MotionLimits
+    from .interception_env import Interception1DEnv
+    from .interception_2d_env import Interception2DEnv
+
+    config = _resolve_config(config)
+    kwargs = copy.deepcopy(config['environment_kwargs'])
+    kwargs['limits'] = MotionLimits(**kwargs['limits'])
+    env_class = {'interception_1d': Interception1DEnv,
+                 'interception_2d': Interception2DEnv}[config['environment']]
+    return env_class(**kwargs)
+
+def create_run_directory(config: dict[str, Any], *,
+                         output_root: Path = RUNS_ROOT,
+                         device: str = 'cpu',
+                         resumed_from: Path | None = None) -> Path:
+    """Create isolated artifacts; resuming never overwrites the source run."""
+    config = _resolve_config(config)
+    output_root = Path(output_root).expanduser().resolve()
+    output_root.mkdir(parents=True, exist_ok=True)
+    timestamp = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S%fZ')
+    run = output_root / (f"{timestamp}_{config['environment']}_seed{config['seed']}_"
+                         f"{uuid.uuid4().hex}")
+    run.mkdir(exist_ok=False)
+    (run / 'checkpoints').mkdir()
+    (run / 'config.json').write_text(json.dumps(config, indent=2) + '\n')
+
+    repo = Path(__file__).resolve().parents[2]
+    def git(*args):
+        try:
+            result = subprocess.run(['git', *args], cwd=repo, capture_output=True,
+                                    text=True, timeout=10, check=True)
+            return result.stdout
+        except (OSError, subprocess.SubprocessError):
+            return None
+
+    revision = git('rev-parse', 'HEAD')
+    status = git('status', '--porcelain', '--', 'decision_making')
+    patch = git('diff', '--binary', 'HEAD', '--', 'decision_making')
+    if patch:
+        (run / 'source.patch').write_text(patch)
+    versions = {}
+    for package in ('numpy', 'torch', 'gymnasium', 'mujoco'):
+        try:
+            versions[package] = importlib.metadata.version(package)
+        except importlib.metadata.PackageNotFoundError:
+            versions[package] = None
+    # Snapshot source/XML as well: git diff does not capture untracked files.
+    sources = {}
+    for folder in ('rl', 'physics'):
+        for source in sorted((repo / 'decision_making' / folder).rglob('*')):
+            if source.is_relative_to(output_root):
+                continue
+            if source.suffix not in ('.py', '.xml') or not source.is_file():
+                continue
+            relative = source.relative_to(repo)
+            data = source.read_bytes()
+            target = run / 'source' / relative
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(data)
+            sources[str(relative)] = hashlib.sha256(data).hexdigest()
+    metadata = {
+        'created_utc': timestamp, 'device': str(device),
+        'resumed_from': str(Path(resumed_from).resolve()) if resumed_from else None,
+        'revision': revision.strip() if revision else None,
+        'git_status': status, 'python': platform.python_version(),
+        'platform': platform.platform(), 'versions': versions,
+        'interface_version': config['interface_version'],
+        'observation_size': 13 if config['environment'] == 'interception_1d' else 9,
+        'action_size': 1 if config['environment'] == 'interception_1d' else 2,
+        'observation_preprocessing': 'environment_only',
+        'action_preprocessing': 'tanh_gaussian', 'source_sha256': sources,
+        'resume_resets_episode': True,
+    }
+    (run / 'metadata.json').write_text(json.dumps(metadata, indent=2) + '\n')
+    with (run / 'metrics.csv').open('w', newline='') as stream:
+        csv.writer(stream).writerow(METRIC_FIELDS)
+    return run
+
+
+def collect_rollout(agent, env, observation, episode_return: float,
+                    episode_length: int, steps: int):
+    """Collect exactly steps; return observation, episode totals, and completions.
+
+    Carry the first three return values into the next call. Episode boundaries
+    and rollout boundaries are independent. Bootstrap before resetting on timeout.
+    """
+    if type(steps) is not int or steps < 0:
+        raise ValueError('steps must be a nonnegative integer')
+    if steps > agent.buffer.capacity - len(agent.buffer):
+        raise ValueError('Requested rollout exceeds remaining buffer capacity')
+    completed = []
+    for _ in range(steps):
+        # Some environments reuse observation storage during step/reset.
+        stored_observation = np.asarray(observation).copy()
+        sample = agent.action_select(stored_observation)
+        next_obs, reward, terminated, truncated, info = env.step(sample.action)
+        next_value = 0.0 if terminated else agent.value(next_obs)
+        agent.store_transition(Transition(
+            observation=stored_observation, raw_action=sample.raw_action,
+            reward=float(reward), old_log_prob=sample.log_prob,
+            old_value=sample.value, next_value=float(next_value),
+            terminated=bool(terminated), truncated=bool(truncated),
+        ))
+        episode_return += float(reward)
+        episode_length += 1
+        if terminated or truncated:
+            completed.append({
+                'return': episode_return, 'length': episode_length,
+                'success': bool(info.get('is_success', False)),
+                'outcome': info.get('outcome'),
+                'terminated': bool(terminated), 'truncated': bool(truncated),
+            })
+            observation, _ = env.reset()
+            episode_return, episode_length = 0.0, 0
+        else:
+            observation = next_obs
+    return observation, episode_return, episode_length, completed
+
+
+def save_checkpoint(path: Path, agent, config: dict[str, Any], *,
+                    environment_steps: int, update_count: int,
+                    best_success_rate: float) -> None:
+    """Atomically save at an update boundary; simulator state is not included."""
+    config = _resolve_config(config)
+    if len(agent.buffer):
+        raise ValueError('Checkpoint requires an empty rollout buffer')
+    payload = {
+        'format_version': 1, 'config': config, 'agent': agent.state_dict(),
+        'environment_steps': environment_steps, 'update_count': update_count,
+        'best_success_rate': best_success_rate,
+        'rng': _capture_rng_state(),
+    }
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(dir=path.parent, prefix=path.name + '.',
+                                         suffix='.tmp', delete=False) as stream:
+            temporary = Path(stream.name)
+            torch.save(payload, stream)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, path)
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
+
+
+def load_checkpoint(path: Path, agent, config: dict[str, Any], *,
+                    device: str = 'cpu') -> dict[str, Any]:
+    """Restore a TRUSTED checkpoint after initialization; reset episodes separately.
+
+    Loading uses pickle for Python/NumPy RNG states. Never load untrusted files.
+    Only the total training budget may change, and it may only increase.
+    """
+    config = _resolve_config(config)
+    validate_device(device)
+    # CPU staging keeps RNG tensors and optimizer scalar state portable to MPS.
+    # load_state_dict copies parameters/moments onto the agent's device.
+    state = torch.load(Path(path), map_location='cpu', weights_only=False)
+    if state.get('format_version') != 1:
+        raise ValueError('Unsupported checkpoint format')
+    saved = _resolve_config(state['config'])
+    comparable = copy.deepcopy(config)
+    if config['training']['total_steps'] < saved['training']['total_steps']:
+        raise ValueError('Resume total_steps cannot decrease')
+    comparable['training']['total_steps'] = saved['training']['total_steps']
+    if comparable != saved:
+        raise ValueError('Checkpoint configuration is incompatible with this run')
+    if state['environment_steps'] > config['training']['total_steps']:
+        raise ValueError('Checkpoint exceeds the requested total step budget')
+    agent.load_state_dict(state['agent'])
+    _restore_rng_state(state['rng'])
+    return {key: state[key] for key in
+            ('environment_steps', 'update_count', 'best_success_rate')}
+
+
+def validate_device(device: str) -> torch.device:
+    """Fail early rather than silently changing the requested backend."""
+    selected = torch.device(device)
+    if selected.type not in ('cpu', 'cuda', 'mps'):
+        raise ValueError('Supported devices are cpu, cuda, and mps')
+    if selected.type == 'cuda':
+        if not torch.cuda.is_available():
+            raise ValueError('CUDA was requested but is unavailable')
+        if selected.index is not None and selected.index >= torch.cuda.device_count():
+            raise ValueError(f'CUDA device index is unavailable: {selected.index}')
+    if selected.type == 'mps':
+        if not torch.backends.mps.is_available():
+            raise ValueError('MPS was requested but is unavailable in this Python process')
+        if selected.index not in (None, 0):
+            raise ValueError('Only the default MPS device is supported')
+    return selected
+
+
+def _capture_rng_state() -> dict[str, Any]:
+    return {
+        'python': random.getstate(), 'numpy': np.random.get_state(),
+        'torch': torch.get_rng_state(),
+        'cuda': torch.cuda.get_rng_state_all() if torch.cuda.is_available() else [],
+        'mps': torch.mps.get_rng_state() if torch.backends.mps.is_available() else None,
+    }
+
+
+def _restore_rng_state(state: dict[str, Any]) -> None:
+    random.setstate(state['python'])
+    np.random.set_state(state['numpy'])
+    torch.set_rng_state(state['torch'].cpu())
+    if state.get('cuda'):
+        if torch.cuda.is_available() and len(state['cuda']) == torch.cuda.device_count():
+            torch.cuda.set_rng_state_all([value.cpu() for value in state['cuda']])
+        else:
+            warnings.warn('CUDA RNG state could not be restored on this machine', RuntimeWarning)
+    if state.get('mps') is not None:
+        if torch.backends.mps.is_available():
+            torch.mps.set_rng_state(state['mps'].cpu())
+        else:
+            warnings.warn('MPS RNG state could not be restored on this machine', RuntimeWarning)
+
+
+def train(config: dict[str, Any], resume: Path | None = None, *,
+          output_root: Path = RUNS_ROOT, device: str = 'cpu') -> Path:
+    """Run one experiment and return its artifact directory.
+
+    Resume restores learning state but starts a fresh environment episode.
+    total_steps is the total budget, including steps from the checkpoint.
+    """
+    from .evaluate import evaluate
+
+    config = _resolve_config(config)
+    device = str(validate_device(device))
+    seed = config['seed']
+    random.seed(seed)
+    np.random.seed(seed)
+    torch.manual_seed(seed)
+    if torch.cuda.is_available():
+        torch.cuda.manual_seed_all(seed)
+    if torch.backends.mps.is_available():
+        torch.mps.manual_seed(seed)
+
+    settings = config['training']
+    environment_steps, update_count = 0, 0
+    best_success_rate = -float('inf')
+    episode_return, episode_length = 0.0, 0
+    env = evaluation_env = None
+    try:
+        env = make_env(config)
+        evaluation_env = make_env(config)
+        agent = PPOAgent(env.observation_space.shape[0], env.action_space.shape[0],
+                         config, device=device)
+        observation, _ = env.reset(seed=seed)
+        env.action_space.seed(seed)
+        if resume is not None:
+            restored = load_checkpoint(resume, agent, config, device=device)
+            environment_steps = restored['environment_steps']
+            update_count = restored['update_count']
+            best_success_rate = restored['best_success_rate']
+        run = create_run_directory(config, output_root=output_root,
+                                   device=device, resumed_from=resume)
+        print(f'Run directory: {run}', flush=True)
+        checkpoints = run / 'checkpoints'
+
+        def save(name):
+            save_checkpoint(checkpoints / name, agent, config,
+                            environment_steps=environment_steps,
+                            update_count=update_count,
+                            best_success_rate=best_success_rate)
+
+        evaluation_seeds = range(settings['evaluation_seed_start'],
+                                 settings['evaluation_seed_start'] + settings['evaluation_episodes'])
+        with (run / 'metrics.csv').open('a', newline='') as stream:
+            writer = csv.DictWriter(stream, fieldnames=METRIC_FIELDS)
+            while environment_steps < settings['total_steps']:
+                steps = min(config['ppo']['rollout_steps'],
+                            settings['total_steps'] - environment_steps)
+                observation, episode_return, episode_length, completed = collect_rollout(
+                    agent, env, observation, episode_return, episode_length, steps)
+                metrics = agent.update()
+                environment_steps += steps
+                update_count += 1
+                row = dict(environment_steps=environment_steps, update_count=update_count,
+                           completed_episodes=len(completed), **metrics)
+                if completed:
+                    row['mean_episode_return'] = float(np.mean([e['return'] for e in completed]))
+                    row['mean_episode_length'] = float(np.mean([e['length'] for e in completed]))
+                # Evaluate the final model even when the last update is off cadence.
+                if (update_count % settings['evaluate_every_updates'] == 0
+                        or environment_steps == settings['total_steps']):
+                    rng_state = _capture_rng_state()
+                    try:
+                        evaluation = evaluate(agent, evaluation_env, evaluation_seeds)
+                    finally:
+                        _restore_rng_state(rng_state)
+                    row.update(evaluation)
+                    if evaluation['success_rate'] > best_success_rate:
+                        best_success_rate = evaluation['success_rate']
+                        save('best.pt')
+                writer.writerow(row)
+                stream.flush()
+                print(f"Update {update_count}: steps={environment_steps}/{settings['total_steps']} "
+                      f"actor_loss={metrics['actor_loss']:.4g} "
+                      f"critic_loss={metrics['critic_loss']:.4g} "
+                      f"success_rate={row.get('success_rate', 'not evaluated')}", flush=True)
+                if update_count % settings['checkpoint_every_updates'] == 0:
+                    save('latest.pt')
+                    save(f'step_{environment_steps:09d}.pt')
+        save('latest.pt')
+        return run
+    finally:
+        if evaluation_env is not None:
+            evaluation_env.close()
+        if env is not None:
+            env.close()
+
+
+def main() -> None:
+    import argparse
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--config', type=Path, default=DEFAULT_CONFIG,
+                        help='JSON experiment configuration, including seed')
+    parser.add_argument('--resume', type=Path,
+                        help='Trusted checkpoint; continue in a new run directory')
+    parser.add_argument('--output-root', type=Path, default=RUNS_ROOT,
+                        help='Parent directory for isolated experiment runs')
+    parser.add_argument('--device', default='cpu',
+                        help='PyTorch device: cpu, mps, or cuda:0')
+    args = parser.parse_args()
+    train(load_config(args.config), resume=args.resume,
+          output_root=args.output_root, device=args.device)
+
+
+if __name__ == '__main__':
+    main()

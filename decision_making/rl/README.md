@@ -1,7 +1,7 @@
 # Three RL environments
 
-Run from the repository root. Dependencies: numpy, mujoco, gymnasium; pytest for
-validation. No PPO policy or training implementation is supplied.
+Run from the repository root. Dependencies: numpy, mujoco, gymnasium, and torch
+for PPO; pytest for validation. Training commands are documented below.
 
 | Task | Import | Actions | Observations |
 |---|---|---|---|
@@ -165,3 +165,30 @@ Tests cover all three Gymnasium contracts, isolation of single-mallet models,
 XY motion/contact, opponent collision, mirrored controls, serve/score behavior,
 planner constraints, reproducibility, and geometry. Unbounded observation spaces
 produce expected checker warnings. GUI rendering is not exercised headlessly.
+
+## Training PPO
+
+The PPO modules and training/evaluation entry points are implemented. From the
+repository root, use `--device cpu`, `--device mps` on a supported Mac, or
+`--device cuda:0` on a CUDA machine. An unavailable device fails explicitly.
+
+```sh
+.venv/bin/python -m decision_making.rl.train_ppo --config decision_making/rl/config.json --device mps
+.venv/bin/python -m decision_making.rl.evaluate decision_making/runs/RUN_NAME/checkpoints/best.pt --device cpu
+```
+
+Each invocation creates an isolated directory under `decision_making/runs`
+(override with `--output-root`). It saves resolved config, source snapshots,
+metadata, metrics, and checkpoints. Evaluation uses fixed seeds in a separate
+environment, periodically and after the final update. Training processes the
+final partial rollout and always saves `latest.pt` on normal completion.
+
+Use `--resume PATH` with the same config, optionally increasing `total_steps`.
+Resume creates a new run directory, restores learning state/counters, and starts
+a fresh episode. Checkpoints include CPU/CUDA/MPS RNG state when available;
+cross-backend resume does not guarantee identical trajectories. Load only trusted
+checkpoints. Slurm sweep jobs can invoke this same command with different configs.
+
+MuJoCo simulation remains on CPU even when the neural network uses MPS/CUDA.
+Benchmark CPU and accelerator runs for this small network before choosing a device.
+See `TEMPLATE_GUIDE.md` for module ownership and training-state flow.
