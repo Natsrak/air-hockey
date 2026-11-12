@@ -41,8 +41,10 @@ METRIC_FIELDS = (
     'environment_steps', 'update_count', 'actor_loss', 'critic_loss',
     'approx_kl', 'clip_fraction', 'completed_episodes', 'mean_episode_return',
     'mean_episode_length', 'success_rate', 'mean_return', 'mean_length',
-    'timeout_rate',
-)
+    'timeout_rate', 'evaluated_shots',
+) + tuple(f'{kind}_{metric}' for kind in
+          ('direct', 'left_bank', 'right_bank', 'multi_bank', 'corner', 'custom')
+          for metric in ('success_rate', 'shots'))
 
 
 def load_config(path: Path) -> dict[str, Any]:
@@ -121,7 +123,11 @@ def _resolve_config(config: dict[str, Any]) -> dict[str, Any]:
     config['early_stopping'] = early_defaults
 
     defaults = dict(frame_skip=10, episode_seconds=3.0, defense_y=0.207645,
-                    render_mode=None, limits=asdict(MotionLimits()))
+                    render_mode=None, limits=asdict(MotionLimits()),
+                    shot_mixture=None, shot_speed_range=[.35, .65],
+                    launch_y_range=[.65, 1.15], shot_seconds=3.,
+                    continuous=False, recovery_delay=[.1, .8], randomize_mallet=False,
+                    initial_recovery_seconds=[0., 0.])
     kwargs = config.get('environment_kwargs', {})
     if not isinstance(kwargs, dict) or set(kwargs) - set(defaults):
         raise ValueError('Invalid environment_kwargs')
@@ -133,6 +139,23 @@ def _resolve_config(config: dict[str, Any]) -> dict[str, Any]:
     integer(defaults['frame_skip'], 'frame_skip')
     number(defaults['episode_seconds'], 'episode_seconds', strict=True)
     number(defaults['defense_y'], 'defense_y')
+    number(defaults['shot_seconds'], 'shot_seconds', strict=True)
+    from .shot_sampler import interval, SHOT_TYPES
+    for key in ('shot_speed_range', 'launch_y_range', 'recovery_delay', 'initial_recovery_seconds'):
+        pair = interval(defaults[key], key, positive=key != 'initial_recovery_seconds')
+        if pair[0] < 0:
+            raise ValueError(f'{key} cannot be negative')
+    for key in ('continuous', 'randomize_mallet'):
+        if type(defaults[key]) is not bool:
+            raise ValueError(f'{key} must be boolean')
+    mixture = defaults['shot_mixture']
+    if mixture is not None:
+        if not isinstance(mixture, dict) or not mixture or set(mixture)-set(SHOT_TYPES):
+            raise ValueError('Invalid shot_mixture')
+        for weight in mixture.values():
+            number(weight, 'shot mixture weight')
+        if sum(mixture.values()) <= 0:
+            raise ValueError('Shot mixture must have a positive weight')
     if defaults['render_mode'] is not None:
         raise ValueError('Training environments must be headless: render_mode=null')
     config['environment_kwargs'] = defaults

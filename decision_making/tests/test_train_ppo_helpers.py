@@ -250,3 +250,23 @@ def test_invalid_early_stopping(tmp_path, early):
     path.write_text(json.dumps(config))
     with pytest.raises(ValueError):
         load_config(path)
+
+
+@pytest.mark.parametrize('dimension,size', [('1d', 16), ('2d', 20)])
+def test_recovery_training_config_and_checkpoint(tmp_path, dimension, size):
+    from decision_making.rl.train_ppo import train
+    from decision_making.rl.evaluate import load_agent
+    config = load_config(DEFAULT_CONFIG.with_name(f'interception_{dimension}_recovery.json'))
+    config['ppo'].update(rollout_steps=4, batch_size=2, update_epochs=1)
+    config['environment_kwargs']['episode_seconds'] = .1
+    config['training'].update(total_steps=4, evaluation_episodes=1)
+    run = train(config, output_root=tmp_path, device='cpu')
+    agent, restored = load_agent(run/'checkpoints/latest.pt')
+    env = make_env(restored)
+    try:
+        obs, info = env.reset(seed=8)
+        assert obs.shape == (size,)
+        assert agent.predict(obs).shape == env.action_space.shape
+        assert info['shot']['shot_type'] in ('direct', 'left_bank', 'right_bank')
+    finally:
+        env.close()

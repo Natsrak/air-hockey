@@ -62,8 +62,8 @@ Observation components (float32, scaled but not clipped):
 | 11 | trajectory time remaining | / 5 s |
 | 12 | elapsed episode time | / episode_seconds |
 
-The analytical baseline uses policy observations and predicts a constant-velocity,
-no-bounce crossing. Info exposes outcome, success, command acceptance, physical
+The analytical baseline uses policy observations and defaults to a constant-velocity,
+no-bounce crossing. An optional straight-wall reflection approximation is described below. Info exposes outcome, success, command acceptance, physical
 state, target and tracking error. Optional `render_mode='human'` uses MuJoCo's
 passive viewer (on macOS typically run with `mjpython`).
 
@@ -80,8 +80,8 @@ env.close()
 
 Actions are [x_target, y_target], spanning the XML robot workspace. Both axes
 move. This task shares the shot sampler, initial pose, rendering, contact reward,
-and timeout with 1D interception, but uses position servos directly. The 1D
-trajectory planner is not applied to XY commands. Miss detection uses the lowest
+and timeout with 1D interception. By default it uses position servos directly;
+optional recovery mode uses axis-wise trajectory planners as described below. Miss detection uses the lowest
 reachable mallet contact line or a conceded goal, NOT current mallet Y. A puck
 behind the mallet may still be recovered. A shot that bounces off the robot end
 outside the goal remains live until contact or timeout.
@@ -208,3 +208,118 @@ Ctrl+C still does not guarantee saving unfinished work.
 MuJoCo simulation remains on CPU even when the neural network uses MPS/CUDA.
 Benchmark CPU and accelerator runs for this small network before choosing a device.
 See `TEMPLATE_GUIDE.md` for module ownership and training-state flow.
+
+## Bank-shot curriculum and interruptible recovery
+
+Both interception environments now accept the following optional constructor /
+`environment_kwargs` settings. Existing configurations retain their original
+single-shot behavior and observation sizes.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `shot_mixture` | `null` | Legacy vertical shots; a nonempty weight dictionary enables verified sampling |
+| `shot_speed_range` | `[0.35, 0.65]` | Total launch speed in m/s for verified sampling |
+| `launch_y_range` | `[0.65, 1.15]` | Launch Y range in meters for verified sampling |
+| `randomize_mallet` | `false` | Sample starting X across the configured motion limits |
+| `initial_recovery_seconds` | `[0, 0]` | Physically run a centering trajectory for a sampled duration before launching the initial shot |
+| `continuous` | `false` | Run repeated interception/recovery cycles within one episode |
+| `shot_seconds` | `3` | Time limit per shot in continuous mode |
+| `recovery_delay` | `[0.1, 0.8]` | Time after a resolved shot until the next launch, in seconds |
+| `episode_seconds` | `3` | Total episode horizon; use a longer horizon for continuous drills |
+
+Shot categories are `direct`, `left_bank`, `right_bank`, `multi_bank`, and
+`corner`. Weights are normalized. Set the mixture in configuration to advance
+through a curriculum; there is no automatic curriculum scheduler. Suggested
+starting configurations provide 40% direct shots and 30% from each side:
+
+```sh
+.venv/bin/python -m decision_making.rl.train_ppo --config decision_making/rl/configs/interception_1d_banks.json --device cpu
+.venv/bin/python -m decision_making.rl.train_ppo --config decision_making/rl/configs/interception_1d_recovery.json --device cpu
+```
+
+Equivalent `interception_2d_banks.json` and `interception_2d_recovery.json` files
+are included. These are separate experiments; recovery changes observation
+sizes, so a bank-only checkpoint cannot be resumed as a recovery policy.
+Example configurations disable early stopping while establishing coverage.
+
+The sampler uses the environment RNG and a separate single-mallet physics
+instance with mallet collisions disabled. It accepts a proposal only after the
+actual simulator produces the requested collision category and a crossing
+inside the configured X limits at `defense_y`. Wall contacts count collision
+onsets rather than consecutive contact frames. Verification does not advance
+the live environment or its planner. It establishes trajectory category and
+crossing position, **not dynamic reachability from a particular gantry state**.
+Custom `puck_position`/`puck_velocity` overrides bypass this verification and are
+labelled `custom`. `reset(options={'shot_type': 'left_bank'})` selects that
+category for the episode, including subsequent launches; this requires an
+enabled sampler and cannot be combined with explicit puck overrides.
+
+Multiple banks require sufficiently fast, shallow shots and longer time limits.
+For example, `shot_speed_range=[0.6, 2.0]`, `episode_seconds=6` can generate
+multiple banks in single-shot mode. In continuous mode increase `shot_seconds`
+instead. Corner/insert/nub contacts are a separate category. To exercise the
+robot-end corners before the verification line, lower `defense_y` (for example
+`0.06`) and use a suitable speed range. A default line at `0.207645` is above
+those features. Impossible configurations raise an actionable error after 300
+attempts, rather than silently substituting direct shots. Rejection sampling
+adds reset/launch cost. All bounce behavior still depends on the uncalibrated
+contact settings described in the physics README.
+
+### Recovery semantics
+
+A shot resolves on first mallet contact (+1), miss (-1), or shot timeout (0).
+In continuous mode this starts recovery instead of ending the episode. The
+controller commands the table/goal X center (clamped to motion limits) and
+`defense_y`. Policy targets are ignored during this recovery interval. After the
+sampled delay, a new puck is launched at the next decision boundary; the returned
+observation shows that shot before the policy supplies its next target. That
+next target interrupts recovery even if the mallet is still moving. Recovery is
+triggered by a resolved shot, **not each 20 ms policy action**.
+
+Only puck state is replaced between shots. Mallet position/velocity, simulation
+time and active planner state carry forward. Each contact is rewarded at most
+once per shot. The previous puck continues physically during the recovery gap,
+but its further contacts/goals are not scored. This is a repeated-shot drill,
+not a continuous rally: first contact still does not prove a successful save.
+The two-mallet match's serve, goal rewards and control interface are unchanged.
+
+The 1D controller uses its existing cubic motion planner. In 2D, enabling
+continuous mode or nonzero initial recovery also enables independent cubic X/Y
+planners with configured speed/acceleration limits. X uses `limits`; Y uses the
+XML workspace with the same scalar speed/acceleration limits. This is an
+axis-wise approximation, not a calibrated coupled CoreXY motor model. Legacy
+2D single-shot mode still uses direct position-servo targets. No arbitrary
+velocity is injected: initial moving states come from simulated recovery,
+including the actual servo motion and active trajectory references.
+
+Continuous observations append `[recovering, seconds_until_launch/shot_seconds,
+shot_age/shot_seconds]`. For 1D this gives 16 components. Planned 2D additionally
+appends `[planned_position, planned_velocity, target, remaining_seconds]` for X,
+then Y, after its original nine components; its sizes are 17 for initial-recovery
+single shots and 20 for continuous mode. The controller fields keep recovery
+and active trajectories observable. XY planner values remain in SI units.
+
+### Evaluation
+
+`info` exposes `controller_mode`, `shot` metadata (category and, for verified
+shots, wall contacts, arrival time and crossing X), cumulative `shot_counts`,
+and `shot_results`. Standard evaluation and training CSVs report category counts
+and category contact-success rates. Continuous `success_rate` and `timeout_rate`
+use **all completed shots**, rather than the final shot's outcome or the scheduled
+episode horizon. An unfinished shot at the episode horizon is excluded; use
+long enough episodes and inspect `evaluated_shots`. The legacy `is_success`
+field describes the most recently resolved/current shot, not whole-episode success.
+
+Use disjoint seeds for final testing, and force each category to avoid sparse
+coverage from the random mixture:
+
+```sh
+.venv/bin/python -m decision_making.rl.evaluate PATH_TO_CHECKPOINT --shot-type left_bank --episodes 100 --seed-start 20000
+```
+
+This retains the checkpoint's motion interface and speed/launch ranges. Choosing
+an infeasible category/range combination reports a sampling error. The existing
+`analytical_action(obs, env)` remains the no-bounce 1D baseline; optionally pass
+`wall_restitution=1.0` (or a measured normal velocity ratio) for a straight-sidewall
+reflection approximation. That baseline ignores corners, tangential losses and
+solver contact details, so it is not ground truth for these shots.

@@ -1,57 +1,75 @@
-"""Single-mallet XY interception, without an opponent or match serve logic."""
+"""Single-mallet XY interception, optionally with repeated shots and recovery."""
 import numpy as np
 from gymnasium import spaces
 
+from decision_making.physics.gantry_motion import CubicGantry1D, MotionLimits
 from decision_making.rl.interception_env import InterceptionEnv
 
 
 class Interception2DEnv(InterceptionEnv):
-    """One incoming shot. Success is first contact anywhere in the robot half.
+    """XY targets; optional recovery uses independent acceleration-limited axes.
 
-    Uses the same single-mallet physics, shot sampler, rendering and damping as
-    1D. Commands go directly to position servos: no 2D hardware trajectory model.
-    A miss means puck has passed the *lowest reachable* mallet contact line,
-    not the mallet's current Y. This allows recovery while the puck is reachable.
+    This is an axis-wise approximation, not a calibrated CoreXY motor model.
+    Legacy single-shot mode continues to command position servos directly.
     """
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
         self.bounds = np.array([self.physics.model.actuator(f'mallet_{a}_target').ctrlrange
                                 for a in ('x', 'y')])
+        self.planned_motion = self.continuous or self.initial_recovery_seconds[1] > 0
+        if self.planned_motion:
+            self.bounds[0] = [self.limits.x_min, self.limits.x_max]
+        self.y_motion = CubicGantry1D(MotionLimits(
+            x_min=float(self.bounds[1, 0]), x_max=float(self.bounds[1, 1]),
+            max_speed=self.limits.max_speed, max_acceleration=self.limits.max_acceleration))
+        self._target = np.array([self._center()[0], self.defense_y])
         self.action_space = spaces.Box(-1., 1., (2,), dtype=np.float32)
-        self.observation_space = spaces.Box(-np.inf, np.inf, (9,), dtype=np.float32)
+        size = 9 + (8 if self.planned_motion else 0) + (3 if self.continuous else 0)
+        self.observation_space = spaces.Box(-np.inf, np.inf, (size,), dtype=np.float32)
 
     def _observation(self):
         s = self.physics.get_state()
-        # Physical SI state plus elapsed time fraction. No planner hidden state.
+        planner = []
+        if self.planned_motion:
+            for motion in (self.motion, self.y_motion):
+                planner.extend([*motion.state(), motion.target, motion.remaining])
         return np.array([s[f'{body}_{axis}'] for body in ('puck', 'mallet')
                          for axis in ('x', 'y', 'vx', 'vy')]
-                        + [s['time']/self.episode_seconds], dtype=np.float32)
+                        + [s['time']/self.episode_seconds] + planner
+                        + self._controller_observation(), dtype=np.float32)
 
     def _info(self, accepted=True):
-        return {'outcome': self.outcome, 'is_success': self.outcome == 'contact',
-                'state': self.physics.get_state(), 'opponent_present': False}
+        info = super()._info(accepted)
+        info['opponent_present'] = False
+        if self.planned_motion:
+            info['target_y'] = self.y_motion.target
+        return info
 
-    def step(self, action):
-        if self._finished:
-            raise RuntimeError('Call reset() before stepping a new episode')
-        action = np.asarray(action, dtype=float)
-        if action.shape != (2,) or not np.isfinite(action).all():
-            raise ValueError('Expected finite [x, y] action')
-        target = self.bounds[:, 0]+(np.clip(action, -1, 1)+1)*.5*(self.bounds[:, 1]-self.bounds[:, 0])
-        terminated = truncated = False
-        reward = 0.
-        for _ in range(self.frame_skip):
-            s = self.physics.step(mallet_target=tuple(target))
-            if self._contact():
-                self.outcome, reward, terminated = 'contact', 1., True
-            elif (s['puck_y'] < self.bounds[1, 0]-self.contact_radius
-                  or self.physics.check_goal() == 'robot'):
-                self.outcome, reward, terminated = 'miss', -1., True
-            elif s['time'] >= self.episode_seconds-1e-10:
-                self.outcome, truncated = 'timeout', True
-            if terminated or truncated:
-                break
-        self._finished = terminated or truncated
-        if self.render_mode == 'human':
-            self.render()
-        return self._observation(), reward, terminated, truncated, self._info()
+    def _reset_motion(self, mallet_x):
+        super()._reset_motion(mallet_x)
+        self.y_motion.reset(self.defense_y)
+        self._target = np.array([mallet_x, self.defense_y])
+
+    def _center(self):
+        return np.array([super()._center()[0], self.defense_y])
+
+    def _action_target(self, action):
+        return self.bounds[:, 0]+(action+1)*.5*(self.bounds[:, 1]-self.bounds[:, 0])
+
+    def _command(self, target):
+        self._target = np.asarray(target)
+        if self.planned_motion:
+            x_ok = self.motion.command(float(target[0]))
+            y_ok = self.y_motion.command(float(target[1]))
+            return x_ok and y_ok
+        return True
+
+    def _advance(self):
+        target = self._target
+        if self.planned_motion:
+            target = (self.motion.advance(self.dt)[0], self.y_motion.advance(self.dt)[0])
+        return self.physics.step(mallet_target=tuple(target))
+
+    def _miss(self, s):
+        return (s['puck_y'] < self.bounds[1, 0]-self.contact_radius
+                or self.physics.check_goal() == 'robot')

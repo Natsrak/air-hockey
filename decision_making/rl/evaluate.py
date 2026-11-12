@@ -27,16 +27,17 @@ def load_agent(checkpoint_path: Path, device: str = 'cpu'):
     return agent, config
 
 
-def evaluate(agent, env, seeds: Sequence[int]) -> dict[str, float]:
+def evaluate(agent, env, seeds: Sequence[int], *, reset_options=None) -> dict[str, float]:
     """Measure deterministic actions on fixed seeds, without buffer writes."""
     if len(seeds) == 0:
         raise ValueError('At least one evaluation seed is required')
     returns, lengths, successes, timeouts = [], [], [], []
+    shots = []
     was_training = agent.network.training
     agent.network.eval()
     try:
         for seed in seeds:
-            observation, _ = env.reset(seed=int(seed))
+            observation, _ = env.reset(seed=int(seed), options=reset_options)
             total, length = 0.0, 0
             while True:
                 observation, reward, terminated, truncated, info = env.step(
@@ -47,15 +48,27 @@ def evaluate(agent, env, seeds: Sequence[int]) -> dict[str, float]:
                     returns.append(total)
                     lengths.append(length)
                     successes.append(bool(info.get('is_success', False)))
+                    shots.extend(info.get('shot_results', []))
                     timeouts.append(bool(truncated and not terminated))
                     break
     finally:
         agent.network.train(was_training)
     count = len(seeds)
-    return {'success_rate': sum(successes) / count,
+    metrics = {'success_rate': sum(successes) / count,
             'mean_return': sum(returns) / count,
             'mean_length': sum(lengths) / count,
             'timeout_rate': sum(timeouts) / count}
+    if getattr(env, 'continuous', False):
+        # A scheduled episode horizon is not a shot timeout. Unfinished shots
+        # at that horizon are excluded; completed shot counts are reported.
+        metrics['success_rate'] = sum(s['outcome'] == 'contact' for s in shots)/max(1, len(shots))
+        metrics['timeout_rate'] = sum(s['outcome'] == 'timeout' for s in shots)/max(1, len(shots))
+    metrics['evaluated_shots'] = len(shots)
+    for category in sorted({s['shot_type'] for s in shots}):
+        group = [s for s in shots if s['shot_type'] == category]
+        metrics[f'{category}_success_rate'] = sum(s['outcome'] == 'contact' for s in group)/len(group)
+        metrics[f'{category}_shots'] = len(group)
+    return metrics
 
 
 def main() -> None:
@@ -66,8 +79,11 @@ def main() -> None:
     parser.add_argument('--episodes', type=int, default=100)
     parser.add_argument('--seed-start', type=int, default=10000)
     parser.add_argument('--device', default='cpu', help='cpu, mps, or cuda:0')
+    parser.add_argument('--shot-type', choices=['direct', 'left_bank', 'right_bank', 'multi_bank', 'corner'])
     args = parser.parse_args()
     agent, config = load_agent(args.checkpoint, device=args.device)
+    if args.shot_type:
+        config['environment_kwargs']['shot_mixture'] = {args.shot_type: 1.}
     env = make_env(config)
     try:
         print(evaluate(agent, env, range(args.seed_start, args.seed_start+args.episodes)))
