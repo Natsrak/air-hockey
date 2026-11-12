@@ -1,4 +1,4 @@
-"""Explicit Pico HOME then defensive-midpoint parking, or read-only switch inspection."""
+"""Explicit Pico HOME only (optional --park), or read-only switch inspection."""
 import argparse
 import json
 import math
@@ -36,6 +36,8 @@ def run(port,home=False,timeout=600):
     if not home: return reply
     if reply.get('homing_enabled') is not True:
         raise RuntimeError('Firmware homing is disabled: complete settings and regenerate/rebuild firmware first')
+    if reply.get('limit_interrupt') is not True or reply.get('limit_recovery')!='home_only':
+        raise RuntimeError('Updated interrupt/home-only safety firmware required; no HOME sent')
     # An explicit --home invocation authorizes this command. No default motion.
     submitted=False
     try:
@@ -66,14 +68,15 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--port',required=True)
     parser.add_argument('--home',action='store_true',help='Actually request homing; without this only reads switches')
-    parser.add_argument('--no-park',action='store_true',help='Home only; otherwise park between defensive dots after successful HOME')
+    parser.add_argument('--no-park',action='store_true',help='Compatibility option: suppress an explicit --park')
+    parser.add_argument('--park',action='store_true',help='Explicitly park after HOME; default is HOME only')
     parser.add_argument('--timeout',type=float,default=600,help='Host wait timeout in seconds; firmware has independent phase bounds')
     args=parser.parse_args()
     if not math.isfinite(args.timeout) or args.timeout<=0: parser.error('--timeout must be positive and finite')
     import serial
     with serial.Serial(args.port,115200,timeout=.1,write_timeout=1) as port:
         run(port,home=args.home,timeout=args.timeout)
-    if args.home and not args.no_park:
+    if args.home and args.park and not args.no_park:
         from pathlib import Path
         import sys
         sys.path.insert(0,str(Path(__file__).resolve().parent.parent/'puckTracking'))

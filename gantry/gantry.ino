@@ -17,6 +17,7 @@
 #include "config.h"
 #include "trajectory.h"
 #include "motion.h"
+#include "limit_safety.h"
 
 // No SysTick interrupt on core 1: nothing should interrupt step timing
 bool core1_disable_systick = true;
@@ -30,6 +31,12 @@ static bool homed = false;
 static const char *positionSource="unknown";
 static long homeCommandId=-1;
 static bool homeCommandPending=false;
+static bool automaticLimitHome=false, recoveryFailed=false;
+static bool limitRecoveryPending=false;
+static limit_safety::InputSettle recoverySettle;
+static const char *recoveryPhase="idle", *lastHomeError=nullptr;
+static uint32_t lastLimitMask=0;
+static void cmdHome(long id);
 static uint32_t streamPeriodUs = 1000000 / DEFAULT_STREAM_HZ;
 static uint64_t nextStreamUs = 0;
 
@@ -68,7 +75,7 @@ static void stateAt(const Trajectory &tr, uint64_t us, Vec2 *p, Vec2 *v) {
 
 static bool homeBusy() {
   auto h=motionHomeSnapshot();
-  return homeCommandPending || h.status==HomeStatus::Queued || h.status==HomeStatus::Running;
+  return limitRecoveryPending || homeCommandPending || h.status==HomeStatus::Queued || h.status==HomeStatus::Running;
 }
 
 static bool moving(uint64_t now) {
@@ -103,6 +110,10 @@ static void commit(Trajectory &tr, uint64_t start, long id) {
 // ---------- commands
 
 static void cmdMove(JsonDocument &d, long id, uint64_t rxUs) {
+  if (!home_settings::ENABLED) return reply(id,"ERROR","safety_not_configured");
+  if (recoveryFailed) return reply(id,"ERROR","recovery_requires_home");
+  if (motionFaults()) return reply(id,"ERROR","step_timing_fault");
+  if (motionLimitTrip()) return reply(id,"ERROR","limit_switch");
   if (!homed) return reply(id, "ERROR", "not_homed");
   if (!d["x_mm"].is<float>() || !d["y_mm"].is<float>()) return reply(id, "ERROR", "missing_xy");
   Vec2 goal = {d["x_mm"].as<float>(), d["y_mm"].as<float>()};
@@ -131,6 +142,11 @@ static void cmdMove(JsonDocument &d, long id, uint64_t rxUs) {
 }
 
 static void cmdStop(long id) {
+  if (limitRecoveryPending) {
+    limitRecoveryPending=false; recoveryFailed=true;
+    recoveryPhase="failed"; lastHomeError="cancelled_before_home";
+    reply(id,"ACCEPTED"); return;
+  }
   if (homeBusy()) { motionHomeStop(); reply(id,"ACCEPTED"); return; }
   Vec2 p, v;
   uint64_t start = handoff(&p, &v);
@@ -147,6 +163,8 @@ static void cmdStop(long id) {
 }
 
 static void cmdSetPos(JsonDocument &d, long id) {
+  if (recoveryFailed) return reply(id,"ERROR","recovery_requires_home");
+  if (motionLimitTrip() || motionSwitchInputs()) return reply(id,"ERROR","limit_requires_home");
   if (moving(time_us_64())) return reply(id, "ERROR", "moving");
   if (!d["x_mm"].is<float>() || !d["y_mm"].is<float>()) return reply(id, "ERROR", "missing_xy");
   Vec2 p = {d["x_mm"].as<float>(), d["y_mm"].as<float>()};
@@ -181,6 +199,11 @@ static void cmdConfig(long id) {
   JsonDocument d;
   if (id >= 0) d["id"] = id;
   d["status"] = "CONFIG";
+  #ifdef COREXY_TEXT_DEMO
+  d["firmware"]="corexy_pico";
+  #else
+  d["firmware"]="gantry";
+  #endif
   d["v_mm_ms"] = lim.vMax * 1e-3f;
   d["a_mm_ms2"] = lim.aMax * 1e-6f;
   d["x_min"] = lim.xMin;
@@ -193,12 +216,15 @@ static void cmdConfig(long id) {
   d["homed"] = homed;
   d["position_source"] = positionSource;
   d["homing_enabled"] = home_settings::ENABLED;
+  d["limit_interrupt"] = home_settings::ENABLED;
+  d["limit_recovery"] = "home_only";
+  d["limit_safety_revision"] = 2;
   d["homing_config"] = home_settings::DIGEST;
   send(d);
 }
 
 // A limit switch stopped core 1 dead. Report it once, match core 0's view to
-// a hold where the steps stopped, and refuse moves until SET_POS.
+// a hold where the steps stopped, and attempt bounded HOME once; never park.
 static bool tripReported = false;
 
 static void checkLimitTrip() {
@@ -228,6 +254,35 @@ static void checkLimitTrip() {
   moveId = -1;
   homed = false;
   positionSource="unknown";
+  lastLimitMask=trip;
+  if (limit_safety::shouldRecover(homeBusy(),recoveryFailed,motionFaults()) && home_settings::ENABLED) {
+    // Keep the IRQ latch asserted while the ORIGINAL contact bounces. Do not
+    // misclassify its trailing edges as a new fault in X homing.
+    limitRecoveryPending=true; recoveryPhase="settling"; lastHomeError=nullptr;
+    recoverySettle.start(millis(),motionSwitchInputs());
+    JsonDocument event; event["type"]="safety"; event["event"]="limit_recovery_settling";
+    event["action"]="home_only"; event["switch_mask"]=trip; send(event);
+  } else {
+    recoveryPhase="blocked";
+  }
+}
+
+static void processLimitRecovery() {
+  if (!limitRecoveryPending) return;
+  auto settled=recoverySettle.update(millis(),motionSwitchInputs());
+  if (settled==limit_safety::Settled::Waiting) return;
+  limitRecoveryPending=false;
+  if (settled==limit_safety::Settled::Ready && !motionFaults() && motionHomeStart()) {
+    automaticLimitHome=true; homeCommandPending=true; homeCommandId=-1;
+    recoveryPhase="homing";
+    JsonDocument event; event["type"]="safety"; event["event"]="limit_recovery_started";
+    event["action"]="home_only"; event["switch_mask"]=lastLimitMask; send(event);
+  } else {
+    recoveryFailed=true; recoveryPhase="failed";
+    lastHomeError=settled==limit_safety::Settled::Timeout?"unstable_switch_inputs":"cannot_start_recovery";
+    JsonDocument event; event["type"]="safety"; event["event"]="limit_recovery_failed";
+    event["reason"]=lastHomeError; send(event);
+  }
 }
 
 // Bit i set = LIMIT_SWITCHES[i] is enabled and open (pressed or unwired)
@@ -248,6 +303,8 @@ static const char *homePhaseName(homing::Phase phase) {
 static void cmdSwitches(long id) {
   JsonDocument d; d["id"]=id; d["status"]="SWITCHES";
   d["homing_enabled"]=home_settings::ENABLED;
+  d["limit_interrupt"]=home_settings::ENABLED;
+  d["limit_recovery"]="home_only";
   uint32_t inputs=motionSwitchInputs();
   JsonArray switches=d["switches"].to<JsonArray>();
   for (int i=0;i<NUM_LIMIT_SWITCHES;i++) {
@@ -264,6 +321,8 @@ static void cmdHome(long id) {
   if (moving(time_us_64())) return reply(id,"ERROR","moving");
   if (motionFaults()) return reply(id,"ERROR","step_timing_fault");
   if (!motionHomeStart()) return reply(id,"ERROR","homing_busy");
+  automaticLimitHome=false; recoveryFailed=false;
+  lastHomeError=nullptr; recoveryPhase="manual_homing";
   homed=false; positionSource="unknown"; moveId=-1; homeCommandId=id; homeCommandPending=true;
   reply(id,"ACCEPTED");
 }
@@ -287,11 +346,21 @@ static void checkHoming() {
   homeCommandPending=false;
   homed=h.status==HomeStatus::Done;
   positionSource=homed?"switch_homing":"unknown";
+  lastHomeError=homed?nullptr:(h.error?h.error:"homing_failed");
+  recoveryPhase=homed?"complete":"failed";
   if (homed) reply(homeCommandId,"DONE");
   else reply(homeCommandId,"ERROR",h.error?h.error:"homing_failed");
+  if (automaticLimitHome) {
+    recoveryFailed=!homed;
+    JsonDocument event; event["type"]="safety";
+    event["event"]=homed?"limit_recovery_complete":"limit_recovery_failed";
+    event["action"]="home_only"; event["homed"]=homed;
+    if (!homed) event["reason"]=h.error?h.error:"homing_failed";
+    send(event); automaticLimitHome=false;
+  } else if (!homed) recoveryFailed=true;
 }
 
-static void sendState(uint64_t now) {
+static void sendState(uint64_t now,long responseId=-1) {
   int32_t a, b;
   motionReadSteps(&a, &b);
   Vec2 p = stepsToXY(a, b);  // what was actually stepped
@@ -302,6 +371,7 @@ static void sendState(uint64_t now) {
 
   JsonDocument d;
   d["type"] = "state";
+  if (responseId>=0) d["id"]=responseId;
   d["t_ms"] = (uint32_t)(now / 1000);
   d["a"] = a;
   d["b"] = b;
@@ -313,6 +383,10 @@ static void sendState(uint64_t now) {
   d["homed"] = homed;
   d["position_source"] = positionSource;
   d["homing"] = homeBusy();
+  d["limit_recovery_phase"]=recoveryPhase;
+  d["recovery_failed"]=recoveryFailed;
+  d["last_limit_mask"]=lastLimitMask;
+  if (lastHomeError) d["last_home_error"]=lastHomeError;
   if (homeBusy()) d["home_phase"]=homePhaseName(home.phase);
   if (moveId >= 0) d["move_id"] = moveId;
   uint32_t sw = limitInputs();
@@ -345,10 +419,14 @@ static void handleLine(const char *s, uint64_t rxUs) {
   else if (!strcmp(cmd, "SET_POS")) cmdSetPos(d, id);
   else if (!strcmp(cmd, "LIMITS"))  cmdLimits(d, id);
   else if (!strcmp(cmd, "CONFIG"))  cmdConfig(id);
-  else if (!strcmp(cmd, "STATE"))   sendState(time_us_64());
+  else if (!strcmp(cmd, "STATE"))   sendState(time_us_64(),id);
   else if (!strcmp(cmd, "STREAM"))  cmdStream(d, id);
   else reply(id, "ERROR", "unknown_cmd");
 }
+
+#ifdef COREXY_TEXT_DEMO
+#include "text_demo.h"
+#endif
 
 static void pollSerial() {
   while (Serial.available()) {
@@ -357,7 +435,12 @@ static void pollSerial() {
       if (lineOverflow) reply(-1, "ERROR", "line_too_long");
       else if (lineLen) {
         line[lineLen] = 0;
+        #ifdef COREXY_TEXT_DEMO
+        if (line[0]!='{') demoLine(line);
+        else handleLine(line,time_us_64());
+        #else
         handleLine(line, time_us_64());
+        #endif
       }
       lineLen = 0;
       lineOverflow = false;
@@ -382,11 +465,20 @@ void setup() {
   running.startUs = 0;
   running.resetSteps = false;
   submitted = running;
+  #ifdef COREXY_TEXT_DEMO
+  lim.vMax=1500; lim.aMax=5000;
+  streamPeriodUs=0;
+  demoHelp();
+  #endif
 }
 
 void loop() {
   checkHoming();
+  #ifdef COREXY_TEXT_DEMO
+  if (motionLimitTrip() || homeBusy()) demoCancel();
+  #endif
   checkLimitTrip();
+  processLimitRecovery();
   pollSerial();
   uint64_t now = time_us_64();
   if (moveId >= 0 && now >= submitted.startUs + (uint64_t)(submitted.arriveS * 1e6f)) {
@@ -397,6 +489,9 @@ void loop() {
     sendState(now);
     nextStreamUs = now + streamPeriodUs;
   }
+  #ifdef COREXY_TEXT_DEMO
+  demoService();
+  #endif
 }
 
 // ---------- core 1

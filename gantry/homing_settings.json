@@ -16,7 +16,7 @@
       "name": "top_left",
       "location_in_camera": "top-left",
       "installed": true,
-      "gpio": 21,
+      "gpio": 17,
       "axis": "y",
       "guards_direction": -1,
       "contact_type": "NC",
@@ -27,13 +27,14 @@
       "wiring": "GPIO to C; NC to Pico GND; normally LOW, pressed/open HIGH; verify physically",
       "entered_landmark_offset_mm": 55.245,
       "coordinate_source": "endpoint_measurements: group coordinate only when BOTH endpoint switches are pressed; individual trigger coordinate unknown",
-      "electrical_test_status": "User confirmed all six inputs work in standalone switch check"
+      "electrical_test_status": "Pending press/release test after GPIO remap to GP17",
+      "previous_electrical_test_status": "User confirmed all six inputs work in standalone switch check"
     },
     {
       "name": "top_right",
       "location_in_camera": "top-right",
       "installed": true,
-      "gpio": 20,
+      "gpio": 13,
       "axis": "y",
       "guards_direction": 1,
       "contact_type": "NC",
@@ -44,13 +45,14 @@
       "wiring": "GPIO to C; NC to Pico GND; normally LOW, pressed/open HIGH; verify physically",
       "entered_landmark_offset_mm": 34.925,
       "coordinate_source": "endpoint_measurements: group coordinate only when BOTH endpoint switches are pressed; individual trigger coordinate unknown",
-      "electrical_test_status": "User confirmed all six inputs work in standalone switch check"
+      "electrical_test_status": "Pending press/release test after GPIO remap to GP13",
+      "previous_electrical_test_status": "User confirmed all six inputs work in standalone switch check"
     },
     {
       "name": "bottom_left",
       "location_in_camera": "bottom-left",
       "installed": true,
-      "gpio": 7,
+      "gpio": 10,
       "axis": "y",
       "guards_direction": -1,
       "contact_type": "NC",
@@ -62,14 +64,15 @@
       "entered_landmark_offset_mm": null,
       "coordinate_source": "endpoint_measurements: group coordinate only when BOTH endpoint switches are pressed; individual trigger coordinate unknown",
       "rewiring_required": false,
-      "rewiring_note": "Rewired to GP7; user confirmed standalone six-switch check works.",
-      "electrical_test_status": "User confirmed all six inputs work in standalone switch check"
+      "rewiring_note": "Configured on GP10 after GPIO remap; pending input-only confirmation.",
+      "electrical_test_status": "Pending press/release test after GPIO remap to GP10",
+      "previous_electrical_test_status": "User confirmed all six inputs work in standalone switch check"
     },
     {
       "name": "bottom_right",
       "location_in_camera": "bottom-right",
       "installed": true,
-      "gpio": 15,
+      "gpio": 12,
       "axis": "y",
       "guards_direction": 1,
       "contact_type": "NC",
@@ -80,13 +83,14 @@
       "wiring": "GPIO to C; NC to Pico GND; normally LOW, pressed/open HIGH; verify physically",
       "entered_landmark_offset_mm": 34.925,
       "coordinate_source": "endpoint_measurements: group coordinate only when BOTH endpoint switches are pressed; individual trigger coordinate unknown",
-      "electrical_test_status": "User confirmed all six inputs work in standalone switch check"
+      "electrical_test_status": "Pending press/release test after GPIO remap to GP12",
+      "previous_electrical_test_status": "User confirmed all six inputs work in standalone switch check"
     },
     {
       "name": "top_middle",
       "location_in_camera": "top-middle",
       "installed": true,
-      "gpio": 22,
+      "gpio": 16,
       "axis": "x",
       "guards_direction": -1,
       "contact_type": "NC",
@@ -97,13 +101,14 @@
       "wiring": "GPIO to C; NC to Pico GND; normally LOW, pressed/open HIGH; verify physically",
       "entered_landmark_offset_mm": 54.864,
       "coordinate_source": "inward distance from -X side wall",
-      "electrical_test_status": "User confirmed all six inputs work in standalone switch check"
+      "electrical_test_status": "Pending press/release test after GPIO remap to GP16",
+      "previous_electrical_test_status": "User confirmed all six inputs work in standalone switch check"
     },
     {
       "name": "bottom_middle",
       "location_in_camera": "bottom-middle",
       "installed": true,
-      "gpio": 6,
+      "gpio": 11,
       "axis": "x",
       "guards_direction": 1,
       "contact_type": "NC",
@@ -114,31 +119,32 @@
       "wiring": "GPIO to C; NC to Pico GND; normally LOW, pressed/open HIGH; verify physically",
       "entered_landmark_offset_mm": 52.324,
       "coordinate_source": "table width 660.4 mm minus inward distance from +X side wall",
-      "electrical_test_status": "User confirmed all six inputs work in standalone switch check"
+      "electrical_test_status": "Pending press/release test after GPIO remap to GP11",
+      "previous_electrical_test_status": "User confirmed all six inputs work in standalone switch check"
     }
   ],
   "axes": {
     "x": {
-      "seek_speed_mm_s": 20,
-      "latch_speed_mm_s": 2,
-      "backoff_speed_mm_s": 10,
+      "seek_speed_mm_s": 30,
+      "latch_speed_mm_s": 3,
+      "backoff_speed_mm_s": 15,
       "seek_max_travel_mm": 573.212,
       "release_max_travel_mm": 10,
       "latch_max_travel_mm": 10,
       "clearance_mm": 5,
-      "phase_timeout_s": 39,
+      "phase_timeout_s": 30,
       "debounce_ms": 20,
       "home_endpoint": "x_min"
     },
     "y": {
-      "seek_speed_mm_s": 20,
-      "latch_speed_mm_s": 2,
-      "backoff_speed_mm_s": 10,
+      "seek_speed_mm_s": 30,
+      "latch_speed_mm_s": 3,
+      "backoff_speed_mm_s": 15,
       "seek_max_travel_mm": 604.2,
       "release_max_travel_mm": 10,
       "latch_max_travel_mm": 10,
       "clearance_mm": 5,
-      "phase_timeout_s": 41,
+      "phase_timeout_s": 31,
       "debounce_ms": 20,
       "home_endpoint": "y_min"
     }
@@ -160,7 +166,9 @@
     "Paired homing policy: stop at FIRST raw edge, require BOTH reference switches during the stopped debounce interval, otherwise ERROR paired_switch_mismatch. Never continue pushing to reach the second switch.",
     "GP6 and GP7 are now explicitly allocated to limit switches after successful user input check; they are unavailable for future encoders unless wiring changes. Homing order X-min then Y-min; first-test phase bounds derived from endpoint span plus 20 mm, with 10 mm release/latch bounds and 5 mm clearance.",
     "Homing speed increased at user request: seek 20 mm/s, latch 2 mm/s, backoff/clear 10 mm/s. Travel bounds, reference coordinates, and 5 mm clearance unchanged; phase timeouts recomputed for new speeds.",
-    "User selected use_first_pressed_reference: either switch in a Y reference group is sufficient to latch the shared measured endpoint coordinate. Normal protection remains stop-on-any. Any difference between first-pressed and original both-pressed positions remains a possible homing offset."
+    "User selected use_first_pressed_reference: either switch in a Y reference group is sufficient to latch the shared measured endpoint coordinate. Normal protection remains stop-on-any. Any difference between first-pressed and original both-pressed positions remains a possible homing offset.",
+    "Limit recovery now stops immediately and attempts HOME once, with no automatic park. Homing seek/latch/backoff increased to 30/3/15 mm/s; bounds, debounce and clearance unchanged; phase timeouts recomputed with 10 s margin.",
+    "Current GPIO remap: top_left=17, top_right=13, bottom_left=10, bottom_right=12, top_middle=16, bottom_middle=11. Old pin lists above are historical. Electrical confirmation is pending for the new assignments; measurements and motion signs are unchanged."
   ],
   "endpoint_groups": {
     "y_min": [
@@ -230,9 +238,6 @@
     "Confirm 5 mm inset normal workspace and phase bounds mechanically; derived from switch endpoints, not independently measured workspace"
   ],
   "paired_switch_policy": "use_first_pressed_reference",
-  "pin_role_overrides": {
-    "6": "limit_switch",
-    "7": "limit_switch"
-  },
+  "pin_role_overrides": {},
   "workspace_source": "Provisional normal workspace derived from user-measured switch endpoints inset 5 mm; clearance margin is a first-test setting, not an additional physical measurement."
 }

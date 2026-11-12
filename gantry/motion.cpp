@@ -2,8 +2,11 @@
 #include <hardware/gpio.h>
 #include <pico/critical_section.h>
 #include <pico/time.h>
+#include <hardware/sync.h>
+#include <hardware/irq.h>
 #include "config.h"
 #include "motion.h"
+#include "limit_safety.h"
 
 struct Axis {
   uint8_t pul, dir;
@@ -31,7 +34,10 @@ static volatile uint32_t limitTrip = 0;  // written only by core 1
 // Shared mailbox fields are guarded by lock; homing engine is core-1 only.
 static HomeSnapshot homeState={HomeStatus::Idle,0,homing::Phase::Idle,nullptr,{0,0}};
 static bool homeStartRequested=false, homeStopRequested=false;
-static bool homeActive=false;
+static volatile bool homeActive=false;
+static volatile uint32_t homeIrqEdges=0;
+static uint32_t homeInitialContacts=0;
+static uint64_t homeReleasedSince[NUM_LIMIT_SWITCHES]={};
 static homing::Axis homeAxis;
 static uint8_t homeAxisIndex=0;
 static Vec2 homeTarget={0,0};
@@ -44,6 +50,20 @@ uint32_t motionSwitchInputs() {
     if (s.on && bool(levels & (1u<<s.pin))==s.activeHigh) result|=1u<<s.pin;
   }
   return result;
+}
+
+// Runs on core 1, the pulse-generating core. No locks, serial, allocation or
+// motor-library calls in the ISR. Latch first; drop both STEP outputs now.
+static void __not_in_flash_func(limitEdge)(uint pin, uint32_t events) {
+  for (int i=0;i<NUM_LIMIT_SWITCHES;i++) {
+    const auto &s=LIMIT_SWITCHES[i];
+    if (!s.on || s.pin!=pin) continue;
+    if (!(events & (s.activeHigh ? GPIO_IRQ_EDGE_RISE : GPIO_IRQ_EDGE_FALL))) return;
+    if (homeActive) homeIrqEdges |= 1u<<pin;
+    else limitTrip |= 1u<<pin;
+    gpio_put_masked((1u<<PIN_A_PUL)|(1u<<PIN_B_PUL),0);
+    return;
+  }
 }
 HomeSnapshot motionHomeSnapshot() {
   critical_section_enter_blocking(&lock);
@@ -134,6 +154,12 @@ void motionCore1Setup() {
     gpio_pull_up(LIMIT_SWITCHES[i].pin);
   }
   critical_section_init(&lock);
+  gpio_set_irq_callback(limitEdge);
+  irq_set_enabled(IO_IRQ_BANK0,true);
+  for (int i=0;i<NUM_LIMIT_SWITCHES;i++) {
+    const auto &s=LIMIT_SWITCHES[i];
+    if (s.on) gpio_set_irq_enabled(s.pin,s.activeHigh?GPIO_IRQ_EDGE_RISE:GPIO_IRQ_EDGE_FALL,true);
+  }
   planHold({0, 0}, &active);
   active.startUs = 0;
   active.resetSteps = false;
@@ -175,12 +201,19 @@ static inline void __not_in_flash_func(service)(Axis &ax, uint64_t now) {
       ax.lowUntilUs = now + MIN_LOW_US;
     }
   } else if (ax.remaining > 0 && now >= ax.lowUntilUs && (now << 16) >= ax.nextQ16) {
+    uint32_t saved=save_and_disable_interrupts();
+    if (limit_safety::blocksPulse(limitTrip,homeIrqEdges,homeActive)) {
+      ax.remaining=0;
+      restore_interrupts(saved);
+      return;
+    }
     gpio_put(ax.pul, 1);
     ax.high = true;
     ax.pulseOffUs = now + PULSE_US;
     ax.count += ax.dirSign;
     ax.remaining--;
     ax.nextQ16 += ax.intervalQ16;
+    restore_interrupts(saved);
   }
 }
 
@@ -217,7 +250,13 @@ static bool processHoming(uint64_t now,Vec2 *velocity,uint32_t *blockMask) {
     homeAxis.cancel(); finishHome("cancelled"); return true;
   }
   if (start) {
+    // Retain the initiating contact(s), including trailing release bounce.
+    // They may bounce while homing a different axis or moving away from them.
+    homeInitialContacts=limitTrip | motionSwitchInputs();
+    for (int i=0;i<NUM_LIMIT_SWITCHES;i++) homeReleasedSince[i]=0;
     homeActive=true; homeAxisIndex=0; limitTrip=0;
+    homeIrqEdges=0;
+    axA.remaining=axB.remaining=0;
     homeFaultBaseline=faults; homeTarget=countedPosition();
     if (!beginHomeAxis(now)) { finishHome("invalid_home_config"); return true; }
   }
@@ -231,6 +270,28 @@ static bool processHoming(uint64_t now,Vec2 *velocity,uint32_t *blockMask) {
     }
   }
   const auto &h=home_settings::AXES[homeAxisIndex];
+  // Once an initiating contact is released stably, a later press is NEW and
+  // must not be hidden by the trailing-bounce allowance.
+  for (int i=0;i<NUM_LIMIT_SWITCHES;i++) {
+    uint32_t bit=1u<<LIMIT_SWITCHES[i].pin;
+    if (!(homeInitialContacts&bit)) continue;
+    if (inputs&bit) homeReleasedSince[i]=0;
+    else if (!homeReleasedSince[i]) homeReleasedSince[i]=now;
+    else if (now-homeReleasedSince[i]>=50000) homeInitialContacts &= ~bit;
+  }
+  uint32_t saved=save_and_disable_interrupts();
+  uint32_t edges=homeIrqEdges;
+  homeIrqEdges=0;
+  restore_interrupts(saved);
+  uint32_t allowedEdges=h.referenceMask;
+  for (int i=0;i<NUM_LIMIT_SWITCHES;i++) {
+    const auto &s=LIMIT_SWITCHES[i];
+    if ((homeInitialContacts & (1u<<s.pin)) &&
+        (s.axis!=h.axis || s.dir!=h.motion.direction)) allowedEdges |= 1u<<s.pin;
+  }
+  if (edges & ~allowedEdges) {
+    finishHome("unexpected_switch_during_homing"); return true;
+  }
   Vec2 p=countedPosition();
   auto previousPhase=homeAxis.phase();
   auto out=homeAxis.update((inputs&h.referenceMask)!=0,(inputs&h.oppositeMask)!=0,
@@ -294,8 +355,8 @@ void __not_in_flash_func(motionCore1Loop)() {
     bool adopted = false;
     critical_section_enter_blocking(&lock);
     if (hasPending && pending.startUs <= segStart) {
-      // After a limit trip, only SET_POS (resetSteps) is accepted
-      if (!limitTrip || pending.resetSteps) {
+      // A limit latch can only be cleared by bounded homing, never SET_POS.
+      if (!limitTrip) {
         active = pending;
         adopted = true;
       }
@@ -311,7 +372,6 @@ void __not_in_flash_func(motionCore1Loop)() {
       axA.count = lroundf(a);
       axB.count = lroundf(b);
       active.resetSteps = false;
-      limitTrip = 0;
     }
   }
 
@@ -324,6 +384,11 @@ void __not_in_flash_func(motionCore1Loop)() {
   xyToSteps(p, &a, &b);
   startAxis(axA, lroundf(a) - axA.count);
   startAxis(axB, lroundf(b) - axB.count);
+  // Also catch a switch already pressed before a move was submitted.
+  if (!homingSegment && (axA.remaining || axB.remaining)) {
+    uint32_t pressed=motionSwitchInputs();
+    if (pressed) limitTrip |= pressed;
+  }
 
   // Limit switches guarding the direction we're moving this segment
   uint32_t blockMask = homeBlockMask;
@@ -338,6 +403,13 @@ void __not_in_flash_func(motionCore1Loop)() {
   for (;;) {
     uint64_t now = time_us_64();
     if (now >= segEnd) break;
+    if (!homingSegment && limitTrip) {
+      axA.remaining=axB.remaining=0;
+      gpio_put_masked((1u<<PIN_A_PUL)|(1u<<PIN_B_PUL),0);
+      axA.high=axB.high=false;
+      planHold(countedPosition(),&active);
+      active.startUs=segStart; active.resetSteps=false;
+    }
     if (homingSegment) {
       critical_section_enter_blocking(&lock);
       bool cancelled=homeStopRequested;

@@ -15,7 +15,7 @@ def fixture():
     c=json.loads((Path(__file__).resolve().parents[1]/'homing_settings.json').read_text())
     c['enabled']=True
     for s in c['switches']:
-        if s['name']=='bottom_left': s['gpio']=13; s['rewiring_required']=False
+        if s['name']=='bottom_left': s['rewiring_required']=False
     for axis in ['x','y']:
         c['axes'][axis].update(home_endpoint=axis+'_min',seek_max_travel_mm=700,
             release_max_travel_mm=20,latch_max_travel_mm=20,clearance_mm=5,phase_timeout_s=200)
@@ -29,7 +29,7 @@ class FakePort:
     def flush(self): pass
     def write(self,data):
         m=json.loads(data); self.writes.append(m)
-        if m['cmd']=='SWITCHES': self.lines.append(dict(id=1,status='SWITCHES',homing_enabled=True,switches=[]))
+        if m['cmd']=='SWITCHES': self.lines.append(dict(id=1,status='SWITCHES',homing_enabled=True,limit_interrupt=True,limit_recovery='home_only',switches=[]))
         if m['cmd']=='HOME': self.lines.extend([dict(id=2,status='ACCEPTED'),dict(type='homing',id=2,axis='x',phase='seek'),dict(id=2,status='DONE')])
         if m['cmd']=='STATE': self.lines.append(dict(type='state',homed=True,moving=False,x_mm=60,y_mm=61))
         return len(data)

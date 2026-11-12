@@ -38,7 +38,7 @@ class DeploymentTests(unittest.TestCase):
             binary.write_bytes(uf2())
             meta = dict(uf2_sha256=runtime.sha(binary), homing_config='expected')
             (root/'firmware/build.json').write_text(json.dumps(meta))
-            config = dict(homing_config='expected', homing_enabled=True, motor_pulldowns=True)
+            config = dict(homing_config='expected', homing_enabled=True, motor_pulldowns=True, limit_interrupt=True, limit_recovery='home_only', limit_safety_revision=2)
             with patch.object(runtime, 'ROOT', root), patch.object(runtime, 'bootsel_mount', return_value=volume), \
                  patch.object(runtime, 'select_port', return_value='/dev/fake'), \
                  patch.object(runtime, 'configuration', return_value=config), \

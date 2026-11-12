@@ -1,5 +1,7 @@
 # GP2-GP5 firmware pull-downs and repeat tests
 
+Current safety behavior is documented in [LIMIT_INTERRUPTS.md](LIMIT_INTERRUPTS.md). Both active Pico images now share GPIO-interrupt stopping and one HOME-only recovery attempt; homing is 30/3/15 mm/s. `home_pico.py --home` defaults to home only; add `--park` explicitly. Earlier disabled-switch, old-pin, old-speed and automatic-parking notes below are historical and superseded by that guide and homing_settings.json. New firmware must be flashed before these protections apply.
+
 These are GPIO identifiers, not physical header pins. GP2 A STEP, GP3 A DIR, GP4 B STEP, GP5 B DIR.
 
 - gantry/motion.cpp enables gpio_pull_down for STEP/DIR, preloads LOW, then enables each output. CONFIG reports motor_pulldowns=true only if all four pad pull-down bits are set.

@@ -20,3 +20,7 @@ The runner sets and verifies protocol v=1.5 (1,500 mm/s) and acceleration 7,000 
 ## Downsampling and earlier velocity measurement
 
 Current default tracking is 640×360 (full field of view) with 1280×720 MJPEG/120 FPS acquisition and full-resolution calibration. The velocity trigger is now Y=877.570 mm, 203.2 mm toward the opponent from the old center trigger. Start the puck beyond this line for every trial. Use --downsample 1, 2 or 4 to compare. See DOWNSAMPLING.md for measured timings and accuracy limitations.
+
+## Limit interruption update
+
+The runner now requires CONFIG confirmation of interrupt-protected, home-only recovery firmware. On a limit trip it aborts the host trial and lets the Pico home once; it never resumes the shot or automatically parks after recovery. Startup parking still occurs for a normal new session. Updated images are in firmware/; copying Python files alone does not change the Pico. See gantry/LIMIT_INTERRUPTS.md.

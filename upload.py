@@ -6,7 +6,7 @@ Usage (from the repo root):
   Pico W (default board, rp2040:rp2040:rpipicow):
     python upload.py corexy_pico --setup   # first time only: adds the arduino-pico board
                                            # manager URL, installs rp2040:rp2040,
-                                           # ArduinoJson and FastAccelStepper
+                                           # ArduinoJson
     python upload.py corexy_pico -m        # compile + upload, then open the serial monitor
     python upload.py pin_test -m           # 74AHCT125 check
     python upload.py gantry -p COM5        # choose the port yourself
@@ -15,8 +15,7 @@ Usage (from the repo root):
     python upload.py gantry_uno_test --setup   # first time: AVR core + AccelStepper
     python upload.py gantry_uno_test -m
 
-The board comes from SKETCH_FQBN (e.g. corexy_pico builds with FreeRTOS, which
-FastAccelStepper needs on the Pico), else DEFAULT_FQBN; --fqbn overrides both.
+The board comes from SKETCH_FQBN (e.g. corexy_pico shares gantry's normal dual-core runtime), else DEFAULT_FQBN; --fqbn overrides both.
 
   python upload.py --monitor-only        # just open the serial monitor (Ctrl+C to quit)
 
@@ -32,14 +31,16 @@ import shutil
 import subprocess
 import sys
 import threading
+import tempfile
+from pathlib import Path
 
 DEFAULT_FQBN = "rp2040:rp2040:rpipicow"  # Pico W (Earle Philhower core). Uno: arduino:avr:uno
 BAUD = 115200
 
 # Sketches that need a board other than DEFAULT_FQBN. --fqbn overrides.
 SKETCH_FQBN = {
-    # FastAccelStepper's Pico driver needs FreeRTOS (board menu "Operating System")
-    "corexy_pico": "rp2040:rp2040:rpipicow:os=freertos",
+    # The text demo shares gantry's normal dual-core IRQ step engine.
+    "corexy_pico": "rp2040:rp2040:rpipicow",
     "gantry_uno_test": "arduino:avr:uno",
 }
 
@@ -47,7 +48,7 @@ SKETCH_FQBN = {
 CORES = {
     "rp2040:rp2040": ("https://github.com/earlephilhower/arduino-pico/releases/"
                       "download/global/package_rp2040_index.json",
-                      ["ArduinoJson", "FastAccelStepper"]),
+                      ["ArduinoJson"]),
     "arduino:avr": (None, ["AccelStepper"]),
 }
 
@@ -142,6 +143,8 @@ def main():
     if not args.fqbn:
         name = os.path.basename(os.path.normpath(args.sketch)) if args.sketch else ""
         args.fqbn = SKETCH_FQBN.get(name, DEFAULT_FQBN)
+    if args.sketch and Path(args.sketch).name in ('gantry','corexy_pico') and 'os=freertos' in args.fqbn:
+        ap.error('The shared core-1 IRQ motion engine requires the normal Pico runtime, not FreeRTOS')
 
     if args.monitor_only:
         if not args.port and not shutil.which("arduino-cli"):
@@ -165,11 +168,21 @@ def main():
         for lib in libraries:
             run(["arduino-cli", "lib", "install", lib])
 
-    run(["arduino-cli", "compile", "--fqbn", args.fqbn, args.sketch])
-
-    port = args.port or find_port(args.fqbn)
-    print(f"Uploading to {port}")
-    run(["arduino-cli", "upload", "-p", port, "--fqbn", args.fqbn, args.sketch])
+    with tempfile.TemporaryDirectory(prefix='pico-sketch-') as staged:
+        sketch=args.sketch
+        if Path(sketch).name in ('gantry','corexy_pico','limit_switch_check'):
+            root=Path(__file__).resolve().parent
+            run([sys.executable,str(root/'gantry/generate_homing_config.py')])
+            run([sys.executable,str(root/'gantry/generate_switch_check.py')])
+        if Path(sketch).name=='corexy_pico':
+            from gantry.prepare_demo import prepare
+            sketch=str(Path(staged)/'corexy_pico')
+            prepare(sketch)
+        run(["arduino-cli", "compile", "--fqbn", args.fqbn,
+             '--build-property','runtime.tools.pqt-python3.path='+str(Path(sys.executable).resolve().parent),sketch])
+        port = args.port or find_port(args.fqbn)
+        print(f"Uploading to {port}")
+        run(["arduino-cli", "upload", "-p", port, "--fqbn", args.fqbn, sketch])
 
     if args.monitor:
         monitor(port)   # Ctrl+C to exit; must be closed before the next upload

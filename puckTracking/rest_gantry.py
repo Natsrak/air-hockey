@@ -86,10 +86,10 @@ class RestGantry:
             return self.client.move_and_wait(x_m=float(target[0]/1000),
                                              y_m=float(target[1]/1000),
                                              angle_rad=angle, timeout=timeout)
-        except (OSError, RuntimeError, TimeoutError):
+        except BaseException as error:
             self.initialized = False
             try:
-                self.client.stop()
+                self.client.stop(force=isinstance(error,KeyboardInterrupt))
             except (OSError, RuntimeError):
                 pass
             raise

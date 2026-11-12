@@ -24,6 +24,8 @@ class FakeSerial:
         self.flushes = 0
         self.resets = 0
         self.reject = False
+        self.limit_trip = False
+        self.safety_capable = True
         self.reject_set_pos = False
         self.state_position = [0,0]
 
@@ -36,6 +38,8 @@ class FakeSerial:
             raise OSError('Fake port closed')
         self.writes.append(data)
         request = json.loads(data)
+        if request['cmd'] == 'CONFIG':
+            self.replies.append((json.dumps(dict(status='CONFIG',limit_interrupt=self.safety_capable,limit_recovery='home_only'))+'\n').encode())
         if request['cmd'] == 'SET_POS':
             if self.reject_set_pos:
                 self.replies.append((json.dumps(dict(id=request['id'],status='ERROR',reason='moving'))+'\n').encode())
@@ -47,7 +51,9 @@ class FakeSerial:
                                                 x_mm=self.state_position[0],y_mm=self.state_position[1]))+'\n').encode())
         if request['cmd'] == 'MOVE':
             command_id = request['id']
-            if self.reject:
+            if self.limit_trip:
+                self.replies.append((json.dumps(dict(id=command_id,status='ERROR',reason='limit_switch'))+'\n').encode())
+            elif self.reject:
                 self.replies.append((json.dumps(dict(id=command_id,status='ERROR',reason='not_homed'))+'\n').encode())
             else:
                 # Include noise and a state event to exercise the real client's parser.
@@ -112,7 +118,7 @@ class SerialControllerOfflineTests(unittest.TestCase):
 
     def test_real_wait_methods_accept_simulated_replies(self):
         self.client.move_and_wait(x_m=.3275,y_m=.3725,angle_rad=1.5708)
-        self.assertEqual(len(self.client.ser.writes),1)
+        self.assertEqual(len(self.client.ser.writes),2)
         self.assertEqual(len(self.client.ser.replies),0)
         # DONE is supplied by FakeSerial to test parsing, not proof of motion.
 
@@ -120,7 +126,7 @@ class SerialControllerOfflineTests(unittest.TestCase):
         self.client.ser.reject = True
         with self.assertRaisesRegex(RuntimeError,'not_homed'):
             self.client.move_and_wait(x_m=.3275,y_m=.3725,angle_rad=1.5708)
-        self.assertEqual(len(self.client.ser.writes),1)
+        self.assertEqual(len(self.client.ser.writes),2)
 
     def test_real_client_timeout_without_replies(self):
         with patch.object(self.module.time,'monotonic',side_effect=[0,0,.1,2]):
@@ -132,6 +138,30 @@ class SerialControllerOfflineTests(unittest.TestCase):
         self.assertEqual(json.loads(self.client.ser.writes[-1]),dict(cmd='STOP'))
         self.client.close()
         self.assertTrue(self.client.ser.closed)
+
+    def test_old_firmware_refused_before_move(self):
+        self.client.ser.safety_capable=False
+        with self.assertRaisesRegex(RuntimeError,'safety firmware'):
+            self.client.send_move(.3,.3,0)
+        self.assertFalse(any(json.loads(p)['cmd']=='MOVE' for p in self.client.ser.writes))
+
+    def test_limit_error_keeps_firmware_homing_through_cleanup(self):
+        self.client.ser.limit_trip=True
+        with self.assertRaises(self.module.LimitSwitchRecovery):
+            self.client.move_and_wait(.3,.3,0)
+        count=len(self.client.ser.writes)
+        self.client.stop()
+        self.assertEqual(len(self.client.ser.writes),count)
+        self.client.stop(force=True)
+        self.assertEqual(json.loads(self.client.ser.writes[-1])['cmd'],'STOP')
+
+    def test_recovery_event_rejects_move_without_extra_writes(self):
+        self.client.safety_verified=True
+        self.client.observe_response(dict(type='safety',event='limit_recovery_started'))
+        with self.assertRaises(self.module.LimitSwitchRecovery):self.client.send_move(.3,.3,0)
+        self.assertEqual(self.client.ser.writes,[])
+        self.client.observe_response(dict(type='safety',event='limit_recovery_complete'))
+        self.assertFalse(self.client.safety_recovery_active)
 
     def test_rest_contact_packet_matches_existing_client(self):
         config,adapter = load_shot_settings(DEFAULT_SHOT_CONFIG)

@@ -7,6 +7,10 @@ import serial
 from trajectory_planning.units import m_to_mm
 
 
+class LimitSwitchRecovery(RuntimeError):
+    """Firmware stopped the move and owns the bounded home-only recovery."""
+
+
 class SerialGantry:
     def __init__(
         self,
@@ -24,6 +28,48 @@ class SerialGantry:
         time.sleep(2)
         self.ser.reset_input_buffer()
         self.next_id = 1
+        self.safety_recovery_active = False
+        self.safety_verified = False
+        self.last_safety_error = None
+        self.safety_query_ids = False
+        self.query_sequence = 1000000000
+
+    def ensure_motion_safety(self):
+        if self.safety_verified:
+            return
+        self.ser.write(b'{"cmd":"CONFIG"}\n')
+        self.ser.flush()
+        deadline=time.monotonic()+2
+        while time.monotonic()<deadline:
+            try:
+                response=json.loads(self.ser.readline().decode())
+            except (ValueError,UnicodeDecodeError):
+                continue
+            self.observe_response(response)
+            if not isinstance(response,dict) or response.get('status')!='CONFIG':
+                continue
+            if response.get('limit_interrupt') is not True or response.get('limit_recovery')!='home_only':
+                raise RuntimeError('Interrupt/home-only safety firmware required; no MOVE sent')
+            self.safety_verified=True
+            return
+        raise TimeoutError('Cannot verify motion safety firmware; no MOVE sent')
+
+    def observe_response(self, response):
+        if not isinstance(response, dict):
+            return
+        event=response.get('event')
+        if response.get('status')=='CONFIG':
+            self.safety_query_ids=response.get('limit_safety_revision',0)>=2
+        if response.get('status')=='ERROR' or event=='limit_recovery_failed':
+            self.last_safety_error=dict(response)
+        if response.get('type')=='safety' or response.get('reason')=='limit_switch':
+            print('PICO SAFETY '+json.dumps(response),flush=True)
+        if response.get('reason') == 'limit_switch' or event in ('limit_recovery_started','limit_recovery_settling'):
+            self.safety_recovery_active = True
+        if response.get('type') == 'state' and (response.get('homing') is True or response.get('limits', 0)):
+            self.safety_recovery_active = True
+        if response.get('event') in ('limit_recovery_complete', 'limit_recovery_failed'):
+            self.safety_recovery_active = False
 
     def send_move(
         self,
@@ -31,6 +77,9 @@ class SerialGantry:
         y_m: float,
         angle_rad: float,
     ) -> int:
+        self.ensure_motion_safety()
+        if self.safety_recovery_active:
+            raise LimitSwitchRecovery('Limit recovery active: firmware is homing; no MOVE sent')
         command_id = self.next_id
         self.next_id += 1
 
@@ -73,12 +122,18 @@ class SerialGantry:
             except (UnicodeDecodeError, json.JSONDecodeError):
                 continue
 
+            self.observe_response(response)
+            if not isinstance(response,dict):
+                continue
+
             if response.get("id") != command_id:
                 continue
 
             status = response.get("status")
 
             if status == "ERROR":
+                if response.get('reason') == 'limit_switch':
+                    raise LimitSwitchRecovery('Limit switch interrupted motion; firmware is homing only')
                 raise RuntimeError(
                     f"MCU error: "
                     f"{response.get('reason', 'unknown')}"
@@ -112,7 +167,11 @@ class SerialGantry:
             command_id, "DONE", timeout=timeout
         )
 
-    def stop(self) -> None:
+    def stop(self, force=False) -> None:
+        # Error cleanup must not cancel firmware-owned limit recovery. An
+        # intentional operator abort can always use stop(force=True).
+        if self.safety_recovery_active and not force:
+            return
         message = {"cmd": "STOP"}
         self.ser.write(
             (json.dumps(message) + "\n").encode("utf-8")

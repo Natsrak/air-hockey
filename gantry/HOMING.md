@@ -1,5 +1,7 @@
 # Pico switch homing
 
+Current safety behavior is documented in [LIMIT_INTERRUPTS.md](LIMIT_INTERRUPTS.md). Both active Pico images now share GPIO-interrupt stopping and one HOME-only recovery attempt; homing is 30/3/15 mm/s. `home_pico.py --home` defaults to home only; add `--park` explicitly. Earlier disabled-switch, old-pin, old-speed and automatic-parking notes below are historical and superseded by that guide and homing_settings.json. New firmware must be flashed before these protections apply.
+
 Source implementation is integrated into gantry.ino and motion.cpp. No homing occurs on boot. HOME explicitly starts it. The checked-in generated header is disabled because physical configuration is incomplete. This implementation has not been compiled or tested on hardware. No firmware upload is part of preparing these files.
 
 ## Files

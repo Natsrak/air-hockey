@@ -36,9 +36,9 @@ def park_client(client):
         if np.linalg.norm(actual-target)>.2: raise RuntimeError('Controller did not reach defensive midpoint')
         print('PARKED',json.dumps(final),flush=True)
         return final
-    except BaseException:
+    except BaseException as error:
         if attempted:
-            try: client.stop()
+            try: client.stop(force=isinstance(error,KeyboardInterrupt))
             except Exception: pass
         raise
 

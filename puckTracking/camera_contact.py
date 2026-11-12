@@ -37,8 +37,12 @@ def checked_goal(puck, initial, settings, adapter):
 
 
 def query(client, cmd, kind):
-    client.ser.reset_input_buffer()
-    client.ser.write(encode_packet(dict(cmd=cmd)))
+    # Never flush away asynchronous limit/recovery messages. Updated firmware
+    # echoes STATE IDs so streamed snapshots cannot masquerade as query replies.
+    token=getattr(client,'query_sequence',1000000000)
+    if type(token) is not int: token=1000000000
+    client.query_sequence=token+1
+    client.ser.write(encode_packet(dict(id=token,cmd=cmd)))
     client.ser.flush()
     deadline = time.monotonic()+2
     while time.monotonic() < deadline:
@@ -46,8 +50,11 @@ def query(client, cmd, kind):
             obj = json.loads(client.ser.readline().decode())
         except (ValueError, UnicodeDecodeError):
             continue
+        if hasattr(client, 'observe_response'):
+            client.observe_response(obj)
         if isinstance(obj, dict) and (obj.get('type') == kind or obj.get('status') == kind):
-            return obj
+            if obj.get('id')==token or (cmd=='STATE' and 'id' not in obj and getattr(client,'safety_query_ids',False) is not True):
+                return obj
     raise TimeoutError('No '+kind+' response')
 
 
@@ -56,6 +63,8 @@ def homed_session(client, settings):
     config=query(client,'CONFIG','CONFIG')
     if config.get('homing_enabled') is not True:
         raise ValueError('Upload configured homing firmware and complete HOME first')
+    if config.get('limit_interrupt') is not True or config.get('limit_recovery') != 'home_only':
+        raise ValueError('Updated interrupt/home-only safety firmware required before motion')
     workspace={k:float(config[field]) for k,field in [('xmin','x_min'),('xmax','x_max'),('ymin','y_min'),('ymax','y_max')]}
     from shot_bridge import bounds
     workspace=bounds(workspace,'Pico measured workspace')
@@ -187,9 +196,9 @@ def main(use_homed_position=False):
                     raise RuntimeError('Final controller position mismatch')
                 print('DONE', json.dumps(final), 'Physical arrival requires observation.', flush=True)
                 break
-    except BaseException:
+    except BaseException as error:
         if attempted and client is not None:
-            client.stop()
+            client.stop(force=isinstance(error,KeyboardInterrupt))
         raise
     finally:
         camera.close()

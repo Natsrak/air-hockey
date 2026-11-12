@@ -1,5 +1,5 @@
 // Standalone INPUT diagnostic. No STEP/DIR generation, motion, or homing.
-// Pin map copied from gantry/homing_settings.json when this sketch was created.
+// Pin map generated from gantry/homing_settings.json; never edit it here.
 // GP numbers, NOT physical header pin numbers. NC -> GND, pull-up enabled.
 #include <Arduino.h>
 struct SwitchInput {
@@ -9,14 +9,7 @@ struct SwitchInput {
   bool raw, stable;
   uint32_t changedAt;
 };
-SwitchInput switches[] = {
-  {"top_left", 21, true, false, false, 0},
-  {"top_right", 20, true, false, false, 0},
-  {"bottom_left", 7, true, false, false, 0},
-  {"bottom_right", 15, true, false, false, 0},
-  {"top_middle", 22, true, false, false, 0},
-  {"bottom_middle", 6, true, false, false, 0},
-};
+#include "switch_inputs_generated.h"
 const uint32_t DEBOUNCE_MS=20;
 static bool announced=false;
 static bool connectedLast=false;
@@ -26,6 +19,7 @@ static void printOne(const SwitchInput &s) {
   Serial.print("  "); Serial.println(s.stable?"PRESSED / OPEN":"released / closed");
 }
 static void printAll() {
+  Serial.print("SETTINGS "); Serial.println(SETTINGS_DIGEST);
   Serial.println("--- Limit switch inputs ---");
   for (const auto &s:switches) printOne(s);
   Serial.println("NC wiring: PRESSED/OPEN also means disconnected wire. Send ? to list all.");

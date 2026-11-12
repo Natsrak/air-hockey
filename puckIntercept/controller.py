@@ -33,11 +33,22 @@ def set_motion_limits(client, query_fn, speed, acceleration):
 
 
 def disable_stream(client):
+    """Bounded retry of an idempotent startup command; never retry motion."""
     from gantry.home_pico import send
     ident = client.next_id
     client.next_id += 1
-    send(client.ser, dict(id=ident, cmd='STREAM', hz=0))
-    client.wait_for_status(ident, 'ACCEPTED', timeout=2)
+    last_error = None
+    for attempt in range(3):
+        send(client.ser, dict(id=ident, cmd='STREAM', hz=0))
+        try:
+            client.wait_for_status(ident, 'ACCEPTED', timeout=2)
+            return
+        except TimeoutError as error:
+            last_error = error
+            if attempt < 2:
+                print('Startup STREAM acknowledgement missing; retrying ({}/3)'.format(attempt+2), flush=True)
+    raise TimeoutError('Pico did not acknowledge STREAM after 3 attempts; no HOME or MOVE sent. '
+                       'Check gantry firmware, USB connection and other serial applications.') from last_error
 
 
 def idle_state(client, query_fn, timeout=.2):
@@ -45,8 +56,12 @@ def idle_state(client, query_fn, timeout=.2):
     deadline = time.monotonic()+timeout
     while True:
         state = query_fn(client, 'STATE', 'state')
+        if state.get('homing') is True or state.get('limit_recovery_phase') in ('settling','homing'):
+            from trajectory_planning.serial_controller import LimitSwitchRecovery
+            raise LimitSwitchRecovery('Pico owns home-only recovery (phase {}). Trial stopped; homing continues.'.format(state.get('limit_recovery_phase','homing')))
         if state.get('homed') is not True or state.get('position_source') != 'switch_homing' or state.get('faults', 0) or state.get('limits', 0):
-            raise RuntimeError('Gantry lost reference or reported a fault/limit: '+str(state))
+            detail=state.get('last_home_error') or getattr(client,'last_safety_error',None)
+            raise RuntimeError('Gantry lost reference or reported a fault/limit: '+str(state)+'; recovery reason: '+str(detail))
         if state.get('moving') is False and not state.get('homing', False):
             return state
         if time.monotonic() >= deadline:

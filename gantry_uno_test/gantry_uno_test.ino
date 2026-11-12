@@ -12,6 +12,7 @@
 // Moves block. Sending anything during a move stops it, and that line is dropped.
 
 #include <AccelStepper.h>
+#error "Legacy Uno motion disabled: verified limit wiring and bounded homing are unavailable. Use the shared interrupt-protected Pico gantry/demo firmware."
 
 // ===== Pins: change to match your wiring =====
 const int A_PUL = 9, A_DIR = 8;   // motor A

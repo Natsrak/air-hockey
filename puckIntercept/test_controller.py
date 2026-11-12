@@ -1,6 +1,6 @@
 import unittest
 from unittest.mock import Mock, patch
-from puckIntercept.controller import idle_state, validate_motion_limits, set_motion_limits
+from puckIntercept.controller import idle_state, validate_motion_limits, set_motion_limits, disable_stream
 
 
 def state(moving=False, **changes):
@@ -11,6 +11,30 @@ def state(moving=False, **changes):
 
 
 class ControllerTests(unittest.TestCase):
+    def test_stream_timeout_retries_only_idempotent_command(self):
+        client=Mock(next_id=100)
+        client.wait_for_status.side_effect=[TimeoutError(),dict(status='ACCEPTED')]
+        with patch('gantry.home_pico.send') as send:
+            disable_stream(client)
+            self.assertEqual(send.call_count,2)
+            for call in send.call_args_list:
+                self.assertEqual(call.args[1],dict(id=100,cmd='STREAM',hz=0))
+        self.assertEqual(client.next_id,101)
+
+    def test_stream_failure_is_bounded_and_does_not_home(self):
+        client=Mock(next_id=100)
+        client.wait_for_status.side_effect=TimeoutError()
+        with patch('gantry.home_pico.send') as send, self.assertRaisesRegex(TimeoutError,'no HOME or MOVE'):
+            disable_stream(client)
+        self.assertEqual(send.call_count,3)
+
+    def test_stream_firmware_error_is_not_retried(self):
+        client=Mock(next_id=100)
+        client.wait_for_status.side_effect=RuntimeError('firmware error')
+        with patch('gantry.home_pico.send') as send, self.assertRaises(RuntimeError):
+            disable_stream(client)
+        send.assert_called_once()
+
     def test_transient_motion_is_refreshed(self):
         query = Mock(side_effect=[state(True), state(False, t_ms=1010)])
         self.assertIs(idle_state(None, query)['moving'], False)

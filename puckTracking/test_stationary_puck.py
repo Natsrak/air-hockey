@@ -8,7 +8,7 @@ from shot_bridge import load_shot_settings, DEFAULT_SHOT_CONFIG
 class StationaryPuckTests(unittest.TestCase):
     def setUp(self):
         self.settings,self.adapter=load_shot_settings(DEFAULT_SHOT_CONFIG)
-        self.config=dict(homing_enabled=True,x_min=60,x_max=603,y_min=61,y_max=634,v_mm_ms=.3,a_mm_ms2=.003)
+        self.config=dict(homing_enabled=True,limit_interrupt=True,limit_recovery='home_only',x_min=60,x_max=603,y_min=61,y_max=634,v_mm_ms=.3,a_mm_ms2=.003)
         self.state=dict(homed=True,moving=False,x_mm=100,y_mm=200,position_source='switch_homing')
     def test_homed_start_from_state_not_hardcoded(self):
         client=object()

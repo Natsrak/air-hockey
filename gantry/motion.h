@@ -20,7 +20,7 @@ void motionSubmit(const Trajectory &t);      // core 1 adopts it at t.startUs
 void motionReadSteps(int32_t *a, int32_t *b);
 uint32_t motionFaults();                     // count of clamped or late segments
 // GPIO mask of the limit switch(es) that stopped motion, 0 if none. Stays set
-// (and core 1 ignores new trajectories) until a SET_POS trajectory is adopted.
+// (and core 1 ignores new trajectories) until bounded homing starts. SET_POS cannot clear it.
 uint32_t motionLimitTrip();
 
 // Core 1 side

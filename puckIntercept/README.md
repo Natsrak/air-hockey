@@ -1,5 +1,10 @@
 # Puck interception on the Jetson Nano
 
+Connection, paths and execution flow: [JETSON_LAYOUT.md](JETSON_LAYOUT.md).
+Updated motion requires the shared GPIO-interrupt/HOME-only safety firmware;
+see [../gantry/LIMIT_INTERRUPTS.md](../gantry/LIMIT_INTERRUPTS.md). Copying files
+to the Jetson does not flash its Pico.
+
 Tracking now defaults to 640×360 reduced JPEG decode while acquisition and
 calibration remain full-field 1280×720 at 120 FPS. The trigger is 203.2 mm toward
 the opponent beyond center. See [DOWNSAMPLING.md](DOWNSAMPLING.md) for experiments.

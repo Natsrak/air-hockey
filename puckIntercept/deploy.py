@@ -25,17 +25,21 @@ FILES = [
     'puckIntercept/CONTINUOUS.md',
     'puckIntercept/DOWNSAMPLING.md',
     'puckIntercept/DEMO_FLASH.md',
+    'puckIntercept/JETSON_LAYOUT.md',
     'puckIntercept/setup_jetson.sh',
     'puckIntercept/99-pico-gantry.rules',
     'puckIntercept/README.md', 'puckIntercept/DEPLOYMENT.md', 'gantry/home_pico.py',
     'trajectory_planning/serial_controller.py', 'trajectory_planning/units.py',
     'puckTracking/auto_calibrate.py', 'puckTracking/calibration.py',
     'puckTracking/diagnostics.py', 'puckTracking/camera_contact.py', 'puckTracking/shot_bridge.py',
+    'puckTracking/rest_gantry.py','puckTracking/park_paddle.py','puckTracking/stationary_puck_test.py',
+    'gantry/LIMIT_INTERRUPTS.md',
+    'gantry/check_switches.py',
     'puckTracking/nano/vision.py', 'puckTracking/nano/geometry.py',
     'puckTracking/configs/rink_measurements.json', 'puckTracking/configs/dry_run.json',
 ]
 FIRMWARE = ['gantry.ino', 'config.h', 'homing.cpp', 'homing.h', 'motion.cpp', 'motion.h',
-            'trajectory.cpp', 'trajectory.h', 'homing_settings.json']
+            'trajectory.cpp', 'trajectory.h', 'homing_settings.json', 'limit_safety.h','text_demo.h']
 REMOTE = 'air-hockey-intercept'
 
 
@@ -52,7 +56,7 @@ def save(path, obj):
     path.write_text(json.dumps(obj, indent=2, sort_keys=True)+'\n')
 
 
-def stage():
+def stage(check_binaries=True):
     # Refresh only maintained files; runtime outputs fetched from Nano live separately.
     TREE.mkdir(parents=True, exist_ok=True)
     # pySerial is pure Python and can be staged offline for the Nano's Python 3.6.
@@ -85,28 +89,36 @@ def stage():
     settings['camera']['backend'] = 'v4l2'
     save(TREE/'puckIntercept/jetson_camera.json', settings)
     # Keep the complete firmware source on the Nano, even when compilation is local.
-    for name in FIRMWARE + ['generate_homing_config.py', 'validate_homing.py']:
+    for name in FIRMWARE + ['generate_homing_config.py', 'generate_switch_check.py', 'validate_homing.py']:
         target = TREE/'gantry'/name
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(ROOT/'gantry'/name, target)
-    demo_source = TREE/'corexy_pico/corexy_pico.ino'
-    demo_source.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(ROOT/'corexy_pico/corexy_pico.ino', demo_source)
+    import importlib.util
+    spec=importlib.util.spec_from_file_location('prepare_demo', ROOT/'gantry/prepare_demo.py')
+    module=importlib.util.module_from_spec(spec); spec.loader.exec_module(module)
     subprocess.run([sys.executable, str(TREE/'gantry/generate_homing_config.py')], check=True)
+    diagnostic=TREE/'gantry/limit_switch_check'
+    diagnostic.mkdir(parents=True,exist_ok=True)
+    for name in ['limit_switch_check.ino','README.md']:
+        shutil.copy2(ROOT/'gantry/limit_switch_check'/name,diagnostic/name)
+    subprocess.run([sys.executable,str(TREE/'gantry/generate_switch_check.py'),
+                    '--settings',str(TREE/'gantry/homing_settings.json'),
+                    '--output',str(diagnostic/'switch_inputs_generated.h')],check=True)
+    module.prepare(TREE/'corexy_pico',ROOT,TREE/'gantry')
     # Never deploy an old binary after staging newer source.
     metadata = TREE/'firmware/build.json'
-    if metadata.exists():
+    if check_binaries and metadata.exists():
         built = json.loads(metadata.read_text())
         if built['source_sha256'] != firmware_hashes():
             raise RuntimeError('Firmware source changed: run build before deploy')
     demo_metadata = TREE/'firmware/corexy_pico.build.json'
-    if demo_metadata.exists() and json.loads(demo_metadata.read_text())['source_sha256'] != sha(demo_source):
+    if check_binaries and demo_metadata.exists() and json.loads(demo_metadata.read_text())['source_sha256'] != firmware_hashes('corexy_pico'):
         raise RuntimeError('Demo source changed: run build --firmware corexy_pico before deploy')
     write_manifest()
 
 
-def firmware_hashes():
-    return {p.name: sha(p) for p in sorted((TREE/'gantry').iterdir())
+def firmware_hashes(firmware='gantry'):
+    return {p.name: sha(p) for p in sorted((TREE/firmware).iterdir())
             if p.suffix in ('.ino', '.h', '.cpp', '.json')}
 
 
@@ -125,7 +137,7 @@ def build(cli, firmware='gantry'):
         # Use the working host Python for core build hooks. The installed Pico
         # core's bundled Python can have a broken standard-library relocation.
         python_dir = str(Path(sys.executable).resolve().parent)
-        fqbn = 'rp2040:rp2040:rpipicow'+(':os=freertos' if firmware == 'corexy_pico' else '')
+        fqbn = 'rp2040:rp2040:rpipicow'
         subprocess.run([cli, 'compile', '--fqbn', fqbn,
                         '--build-property', 'runtime.tools.pqt-python3.path='+python_dir,
                         '--output-dir', str(output), str(sketch)], check=True)
@@ -137,7 +149,7 @@ def build(cli, firmware='gantry'):
         shutil.copy2(uf2, destination/uf2.name)
         if firmware == 'corexy_pico':
             save(destination/'corexy_pico.build.json', dict(built_utc=stamp(), fqbn=fqbn,
-                 uf2_sha256=sha(uf2), source_sha256=sha(sketch/'corexy_pico.ino')))
+                 uf2_sha256=sha(uf2), source_sha256=firmware_hashes('corexy_pico')))
             write_manifest()
             return
         settings = json.loads((sketch/'homing_settings.json').read_text())
@@ -215,7 +227,7 @@ def main():
         if old.exists():
             old.unlink()
         try:
-            stage()
+            stage(check_binaries=False)
             build(args.arduino_cli, args.firmware)
         except BaseException:
             if backup is not None:

@@ -120,6 +120,9 @@ def checked_binary(path, metadata):
 
 def demo_info(port):
     import serial
+    config=configuration(port,timeout=3)
+    if config.get('firmware')!='corexy_pico' or config.get('limit_interrupt') is not True or config.get('limit_recovery')!='home_only' or config.get('limit_safety_revision',0)<2:
+        raise RuntimeError('Updated shared interrupt/home-only demo firmware required')
     with serial.Serial(port, 115200, timeout=.1, write_timeout=1) as connection:
         connection.reset_input_buffer()
         connection.write(b'?\n')  # Prints help; no movement.
@@ -131,7 +134,7 @@ def demo_info(port):
                 lines.append(line)
             text = '\n'.join(lines)
             if 'sq <mm>' in text and 'v <mm/ms>' in text and 'send anything during a move = stop' in text:
-                return dict(firmware='corexy_pico', help=lines)
+                return dict(firmware='corexy_pico', help=lines, safety_config=config)
     raise RuntimeError('No corexy_pico help response')
 
 
@@ -180,6 +183,8 @@ def flash(requested, firmware='gantry', sudo_mount=False):
         raise RuntimeError('Running firmware homing digest/enabled state differs from build')
     if firmware == 'gantry' and config.get('motor_pulldowns') is not True:
         raise RuntimeError('Running firmware did not confirm GP2-GP5 pull-downs')
+    if firmware == 'gantry' and (config.get('limit_interrupt') is not True or config.get('limit_recovery')!='home_only' or config.get('limit_safety_revision',0)<2):
+        raise RuntimeError('Running firmware did not confirm interrupt/home-only recovery')
     report = dict(flashed_utc=datetime.now(timezone.utc).isoformat(), uf2_sha256=sha(binary),
                   firmware_config=config, result='flashed_and_config_verified')
     report['firmware'] = firmware
@@ -194,7 +199,7 @@ def verify_running(requested, firmware):
     if firmware == 'gantry':
         metadata = json.loads((ROOT/'firmware/build.json').read_text())
         info = configuration(select_port(requested))
-        if info.get('homing_config') != metadata['homing_config'] or info.get('homing_enabled') is not True or info.get('motor_pulldowns') is not True:
+        if info.get('homing_config') != metadata['homing_config'] or info.get('homing_enabled') is not True or info.get('motor_pulldowns') is not True or info.get('limit_interrupt') is not True or info.get('limit_recovery')!='home_only' or info.get('limit_safety_revision',0)<2:
             raise RuntimeError('Running gantry configuration does not match the prepared image')
     else:
         info = demo_info(select_port(requested))

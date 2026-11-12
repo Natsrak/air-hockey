@@ -51,7 +51,7 @@ def main():
     from nano.vision import Camera, analyze_red
     from camera_contact import query, homed_session, validate_state
     from gantry.home_pico import run as home, send
-    from trajectory_planning.serial_controller import SerialGantry
+    from trajectory_planning.serial_controller import SerialGantry, LimitSwitchRecovery
 
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--port', help='Jetson USB serial device; required with --execute')
@@ -84,6 +84,7 @@ def main():
     client = None
     pool = ThreadPoolExecutor(max_workers=1)
     home_job = None
+    operator_abort = False
     try:
         if args.execute:
             client = SerialGantry(port=args.port)
@@ -124,8 +125,12 @@ def main():
         start = time.monotonic()
         trial_id = 0
         completed = 0
+        next_safety_check = time.monotonic()
         print('READY: start puck beyond velocity trigger Y={:.3f} mm, then slide toward defense'.format(velocity_line_y), flush=True)
         while args.seconds == 0 or time.monotonic()-start < args.seconds:
+            if client and time.monotonic()>=next_safety_check:
+                idle_state(client,query)
+                next_safety_check=time.monotonic()+.25
             frame = camera.read(args.downsample)
             received = camera.received
             if camera.cap is not capture or camera.reconnects != reconnects or list(frame.shape[1::-1]) != expected_size:
@@ -200,6 +205,11 @@ def main():
                 cv2.imshow('Puck intercept - q quits', shown)
                 if cv2.waitKey(1) & 255 in (27, ord('q')):
                     break
+    except LimitSwitchRecovery as error:
+        print('TRIAL STOPPED: '+str(error),flush=True)
+    except KeyboardInterrupt:
+        operator_abort = True
+        raise
     finally:
         # Let the sole serial owner finish HOME before sending a shutdown STOP.
         if home_job is not None and not home_job.done():
@@ -211,7 +221,7 @@ def main():
         pool.shutdown(wait=True)
         if client:
             try:
-                client.stop()
+                client.stop(force=operator_abort)
             finally:
                 client.close()
         camera.close()

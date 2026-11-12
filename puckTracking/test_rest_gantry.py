@@ -38,7 +38,7 @@ class RestGantryTests(unittest.TestCase):
         self.link.initialize_start()
         self.link.send_contact_and_wait(self.goal)
         messages = self.commands()
-        self.assertEqual([m['cmd'] for m in messages],['SET_POS','STATE','MOVE'])
+        self.assertEqual([m['cmd'] for m in messages],['SET_POS','STATE','CONFIG','MOVE'])
         self.assertEqual(messages[-1]['y_mm'],372.5)
         self.assertNotIn('v_mm_ms',messages[-1])
         self.assertNotIn('t_ms',messages[-1])
@@ -77,7 +77,7 @@ class RestGantryTests(unittest.TestCase):
         self.client.ser.reject=True
         with self.assertRaises(RuntimeError):self.link.send_contact_and_wait(self.goal)
         self.assertFalse(self.link.initialized)
-        self.assertEqual([m['cmd'] for m in self.commands()],['SET_POS','STATE','MOVE','STOP'])
+        self.assertEqual([m['cmd'] for m in self.commands()],['SET_POS','STATE','CONFIG','MOVE','STOP'])
 
     def test_outside_workspace_start_or_target_rejected(self):
         with self.assertRaises(ValueError):RestGantry(self.client,[0,0],self.config['workspace_mm'])

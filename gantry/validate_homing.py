@@ -71,8 +71,8 @@ def validate(c):
             errors.append(axis+': clearance must be smaller than release travel bound')
         if all(positive(a.get(k)) for k in ['phase_timeout_s','debounce_ms']) and a['debounce_ms']>=a['phase_timeout_s']*1000:
             errors.append(axis+': debounce must be shorter than timeout')
-        if any(positive(a.get(k)) and a[k]>20 for k in ['seek_speed_mm_s','latch_speed_mm_s','backoff_speed_mm_s']):
-            errors.append(axis+': homing speeds must not exceed 20 mm/s')
+        if any(positive(a.get(k)) and a[k]>30 for k in ['seek_speed_mm_s','latch_speed_mm_s','backoff_speed_mm_s']):
+            errors.append(axis+': homing speeds must not exceed 30 mm/s')
         if positive(a.get('phase_timeout_s')) and a['phase_timeout_s']>3600:
             errors.append(axis+': timeout must not exceed one hour')
         lo,hi=workspace.get(axis+'min'),workspace.get(axis+'max')

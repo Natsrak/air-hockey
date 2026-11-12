@@ -44,8 +44,8 @@ def run_demo(
 
         print("Both motion commands completed.")
 
-    except Exception:
-        gantry.stop()
+    except BaseException as error:
+        gantry.stop(force=isinstance(error, KeyboardInterrupt))
         raise
 
 
