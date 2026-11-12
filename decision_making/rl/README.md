@@ -1,4 +1,4 @@
-# Three RL environments
+# RL environments
 
 Run from the repository root. Dependencies: numpy, mujoco, gymnasium, and torch
 for PPO; pytest for validation. Training commands are documented below.
@@ -7,6 +7,7 @@ for PPO; pytest for validation. Training commands are documented below.
 |---|---|---|---|
 | Fixed-line, one mallet | `interception_env.Interception1DEnv` | 1 | 13 |
 | XY interception, one mallet | `interception_2d_env.Interception2DEnv` | 2 | 9 |
+| XY return drill, one mallet | `return_2d_env.Return2DEnv` | 2 | 11 |
 | XY match, two mallets | `air_hockey_env.TwoMalletAirHockeyEnv` | 4 | 12 |
 
 All module paths start with `decision_making.rl`. Existing names `InterceptionEnv`
@@ -91,7 +92,48 @@ eight values are raw SI units; normalize them for PPO. Info includes outcome,
 is_success, state and opponent_present=False. There is no opponent body, hidden
 opponent collision, score, or automatic serve. Reset starts another incoming shot.
 
-## 3. Two-mallet match
+## 3. Return training after interception
+
+`return_2d` keeps each incoming puck in play after contact. There is no opponent
+yet. The policy controls the mallet throughout, including recovery; there is no
+automatic recentering or puck respawn. Goals terminate the episode, and the
+six-second default horizon truncates it. Passing behind the mallet does not end
+the episode, so the policy can still recover a puck.
+
+Rewards are **0 for contact**, **+0.25 once per episode** when a contacted puck
+crosses the table center toward the opponent with positive Y velocity, **+1 for
+scoring**, and **-1 for conceding**. A return does not end play. Repeated center
+crossings cannot farm rewards, and a wall rebound without mallet contact does
+not qualify. A return followed by a concession totals -0.75.
+
+The default observation is the nine XY interception components followed by
+`contacted` and `successful_return` flags. These expose the history needed to
+interpret the one-time return reward. Actions remain normalized XY targets.
+Initial recovery can optionally enable the existing axis-wise planners (19
+observations); `continuous=true` is rejected because it would introduce scripted
+recovery. The supplied config uses direct position servos and a mixture of
+direct, left-bank, and right-bank shots with randomized initial mallet X.
+
+```bash
+python -m decision_making.rl.train_ppo --config decision_making/rl/configs/return_2d.json --device cpu
+python -m decision_making.rl.evaluate path/to/checkpoint.pt --episodes 100 --seed-start 10000
+```
+
+Evaluation and training CSVs report `contact_rate`, `successful_return_rate`,
+`goals_scored`, `goals_conceded`, `goal_scored_rate`, and `goal_conceded_rate`.
+Goal counts are totals over evaluation episodes; goal rates are per episode.
+`success_rate` and per-shot-type success rates mean successful returns for this
+environment, including returns followed by a concession. Inspect concession
+rate alongside success. A horizon is still reported as a timeout even if a
+return occurred earlier. All episodes count as one evaluated shot.
+
+The supplied config trains for one million environment steps with early
+stopping disabled. This is a starting budget, not a demonstrated convergence
+threshold. Start a fresh run: interception checkpoints have a different input
+size and cannot be resumed as return policies. Existing interception configs
+and their contact-based rewards remain unchanged as regression benchmarks.
+
+## 4. Two-mallet match
 
 ```python
 from decision_making.rl.air_hockey_env import TwoMalletAirHockeyEnv

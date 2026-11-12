@@ -33,6 +33,7 @@ def evaluate(agent, env, seeds: Sequence[int], *, reset_options=None) -> dict[st
         raise ValueError('At least one evaluation seed is required')
     returns, lengths, successes, timeouts = [], [], [], []
     shots = []
+    return_results = []
     was_training = agent.network.training
     agent.network.eval()
     try:
@@ -49,6 +50,8 @@ def evaluate(agent, env, seeds: Sequence[int], *, reset_options=None) -> dict[st
                     lengths.append(length)
                     successes.append(bool(info.get('is_success', False)))
                     shots.extend(info.get('shot_results', []))
+                    if 'successful_return' in info:
+                        return_results.append(info)
                     timeouts.append(bool(truncated and not terminated))
                     break
     finally:
@@ -64,9 +67,19 @@ def evaluate(agent, env, seeds: Sequence[int], *, reset_options=None) -> dict[st
         metrics['success_rate'] = sum(s['outcome'] == 'contact' for s in shots)/max(1, len(shots))
         metrics['timeout_rate'] = sum(s['outcome'] == 'timeout' for s in shots)/max(1, len(shots))
     metrics['evaluated_shots'] = len(shots)
+    if return_results:
+        metrics.update(
+            contact_rate=sum(r['contacted'] for r in return_results) / count,
+            successful_return_rate=sum(r['successful_return'] for r in return_results) / count,
+            goals_scored=sum(r['goals_scored'] for r in return_results),
+            goals_conceded=sum(r['goals_conceded'] for r in return_results),
+            goal_scored_rate=sum(r['goals_scored'] for r in return_results) / count,
+            goal_conceded_rate=sum(r['goals_conceded'] for r in return_results) / count,
+        )
     for category in sorted({s['shot_type'] for s in shots}):
         group = [s for s in shots if s['shot_type'] == category]
-        metrics[f'{category}_success_rate'] = sum(s['outcome'] == 'contact' for s in group)/len(group)
+        metrics[f'{category}_success_rate'] = sum(
+            s.get('is_success', s['outcome'] == 'contact') for s in group)/len(group)
         metrics[f'{category}_shots'] = len(group)
     return metrics
 

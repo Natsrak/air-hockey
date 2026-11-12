@@ -41,7 +41,8 @@ METRIC_FIELDS = (
     'environment_steps', 'update_count', 'actor_loss', 'critic_loss',
     'approx_kl', 'clip_fraction', 'completed_episodes', 'mean_episode_return',
     'mean_episode_length', 'success_rate', 'mean_return', 'mean_length',
-    'timeout_rate', 'evaluated_shots',
+    'timeout_rate', 'evaluated_shots', 'contact_rate', 'successful_return_rate',
+    'goals_scored', 'goals_conceded', 'goal_scored_rate', 'goal_conceded_rate',
 ) + tuple(f'{kind}_{metric}' for kind in
           ('direct', 'left_bank', 'right_bank', 'multi_bank', 'corner', 'custom')
           for metric in ('success_rate', 'shots'))
@@ -65,8 +66,8 @@ def _resolve_config(config: dict[str, Any]) -> dict[str, Any]:
         raise ValueError(f'Unknown configuration keys: {set(config) - allowed}')
     if type(config.get('interface_version')) is not int or config['interface_version'] != 1:
         raise ValueError('interface_version must be 1')
-    if config.get('environment') not in ('interception_1d', 'interception_2d'):
-        raise ValueError('Unsupported environment; choose interception_1d or interception_2d')
+    if config.get('environment') not in ('interception_1d', 'interception_2d', 'return_2d'):
+        raise ValueError('Unsupported environment; choose interception_1d, interception_2d or return_2d')
 
     def integer(value, label, minimum=1):
         if type(value) is not int or value < minimum:
@@ -128,6 +129,8 @@ def _resolve_config(config: dict[str, Any]) -> dict[str, Any]:
                     launch_y_range=[.65, 1.15], shot_seconds=3.,
                     continuous=False, recovery_delay=[.1, .8], randomize_mallet=False,
                     initial_recovery_seconds=[0., 0.])
+    if config['environment'] == 'return_2d':
+        defaults['episode_seconds'] = 6.
     kwargs = config.get('environment_kwargs', {})
     if not isinstance(kwargs, dict) or set(kwargs) - set(defaults):
         raise ValueError('Invalid environment_kwargs')
@@ -148,6 +151,8 @@ def _resolve_config(config: dict[str, Any]) -> dict[str, Any]:
     for key in ('continuous', 'randomize_mallet'):
         if type(defaults[key]) is not bool:
             raise ValueError(f'{key} must be boolean')
+    if config['environment'] == 'return_2d' and defaults['continuous']:
+        raise ValueError('return_2d requires continuous=false')
     mixture = defaults['shot_mixture']
     if mixture is not None:
         if not isinstance(mixture, dict) or not mixture or set(mixture)-set(SHOT_TYPES):
@@ -166,12 +171,14 @@ def make_env(config: dict[str, Any]):
     from decision_making.physics.gantry_motion import MotionLimits
     from .interception_env import Interception1DEnv
     from .interception_2d_env import Interception2DEnv
+    from .return_2d_env import Return2DEnv
 
     config = _resolve_config(config)
     kwargs = copy.deepcopy(config['environment_kwargs'])
     kwargs['limits'] = MotionLimits(**kwargs['limits'])
     env_class = {'interception_1d': Interception1DEnv,
-                 'interception_2d': Interception2DEnv}[config['environment']]
+                 'interception_2d': Interception2DEnv,
+                 'return_2d': Return2DEnv}[config['environment']]
     return env_class(**kwargs)
 
 def create_run_directory(config: dict[str, Any], *,
@@ -223,6 +230,13 @@ def create_run_directory(config: dict[str, Any], *,
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(data)
             sources[str(relative)] = hashlib.sha256(data).hexdigest()
+    kwargs = config['environment_kwargs']
+    if config['environment'] == 'interception_1d':
+        observation_size = 13 + 3 * kwargs['continuous']
+    else:
+        planned = kwargs['continuous'] or kwargs['initial_recovery_seconds'][1] > 0
+        observation_size = (9 + 8 * planned + 3 * kwargs['continuous']
+                            + 2 * (config['environment'] == 'return_2d'))
     metadata = {
         'created_utc': timestamp, 'device': str(device),
         'resumed_from': str(Path(resumed_from).resolve()) if resumed_from else None,
@@ -230,7 +244,7 @@ def create_run_directory(config: dict[str, Any], *,
         'git_status': status, 'python': platform.python_version(),
         'platform': platform.platform(), 'versions': versions,
         'interface_version': config['interface_version'],
-        'observation_size': 13 if config['environment'] == 'interception_1d' else 9,
+        'observation_size': observation_size,
         'action_size': 1 if config['environment'] == 'interception_1d' else 2,
         'observation_preprocessing': 'environment_only',
         'action_preprocessing': 'tanh_gaussian', 'source_sha256': sources,

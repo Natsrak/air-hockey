@@ -23,7 +23,7 @@ def small_config():
 
 
 @pytest.mark.parametrize('environment,obs_size,action_size', [
-    ('interception_1d', 13, 1), ('interception_2d', 9, 2),
+    ('interception_1d', 13, 1), ('interception_2d', 9, 2), ('return_2d', 11, 2),
 ])
 def test_real_environment_update_and_checkpoint(tmp_path, environment, obs_size, action_size):
     config = small_config()
