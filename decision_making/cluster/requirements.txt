@@ -1,0 +1,6 @@
+numpy
+torch
+gymnasium
+mujoco
+optuna>=4,<6
+# For PostgreSQL storage also install psycopg2-binary on the cluster.

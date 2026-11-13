@@ -145,6 +145,13 @@ def test_train_evaluate_resume_end_to_end(tmp_path, device):
     assert [int(row['environment_steps']) for row in rows] == [5, 7]
     assert rows[0]['success_rate'] == ''
     assert rows[-1]['success_rate'] != ''
+    assert float(rows[-1]['elapsed_seconds']) > 0
+    assert float(rows[-1]['steps_per_second']) > 0
+    assert float(rows[-1]['estimated_remaining_seconds']) == 0
+    summary = json.loads((run / 'summary.json').read_text())
+    assert summary['session_environment_steps'] == 7
+    assert summary['elapsed_seconds'] >= float(rows[-1]['elapsed_seconds'])
+    assert summary['steps_per_second'] == pytest.approx(7 / summary['elapsed_seconds'])
     assert (run / 'checkpoints/best.pt').exists()
     assert (run / 'checkpoints/step_000000007.pt').exists()
     checkpoint = run / 'checkpoints/latest.pt'
@@ -165,6 +172,9 @@ def test_train_evaluate_resume_end_to_end(tmp_path, device):
     assert state['environment_steps'] == 9
     assert state['update_count'] == 3
     assert resumed != run
+    summary = json.loads((resumed / 'summary.json').read_text())
+    assert summary['session_environment_steps'] == 2
+    assert summary['steps_per_second'] == pytest.approx(2 / summary['elapsed_seconds'])
     if device == 'mps':
         assert state['rng']['mps'] is not None
 
@@ -218,6 +228,9 @@ def test_early_stopping_warmup_reset_and_checkpoint(tmp_path, monkeypatch):
     # A satisfied streak is preserved; resume must not take another update.
     resumed = train(config, resume=checkpoint, output_root=tmp_path)
     assert json.loads((resumed / 'summary.json').read_text())['environment_steps'] == 25
+    summary = json.loads((resumed / 'summary.json').read_text())
+    assert summary['session_environment_steps'] == 0
+    assert summary['steps_per_second'] == 0
     # Changing the stopping rule is permitted and resets accumulated evidence.
     changed = copy.deepcopy(config)
     changed['early_stopping']['enabled'] = False

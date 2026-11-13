@@ -24,6 +24,7 @@ import platform
 import random
 import subprocess
 import tempfile
+import time
 from typing import Any
 import uuid
 import warnings
@@ -43,6 +44,7 @@ METRIC_FIELDS = (
     'mean_episode_length', 'success_rate', 'mean_return', 'mean_length',
     'timeout_rate', 'evaluated_shots', 'contact_rate', 'successful_return_rate',
     'goals_scored', 'goals_conceded', 'goal_scored_rate', 'goal_conceded_rate',
+    'elapsed_seconds', 'steps_per_second', 'estimated_remaining_seconds',
 ) + tuple(f'{kind}_{metric}' for kind in
           ('direct', 'left_bank', 'right_bank', 'multi_bank', 'corner', 'custom')
           for metric in ('success_rate', 'shots'))
@@ -417,6 +419,8 @@ def train(config: dict[str, Any], resume: Path | None = None, *,
 
     Resume restores learning state but starts a fresh environment episode.
     total_steps is the total budget, including steps from the checkpoint.
+    Timing covers this invocation's training loop, evaluation, and checkpoint
+    writes, excluding setup. Resuming starts a new timing window.
     """
     from .evaluate import evaluate
 
@@ -475,6 +479,17 @@ def train(config: dict[str, Any], resume: Path | None = None, *,
 
         evaluation_seeds = range(settings['evaluation_seed_start'],
                                  settings['evaluation_seed_start'] + settings['evaluation_episodes'])
+        starting_steps = environment_steps
+        started = time.perf_counter()
+
+        def timing():
+            elapsed = time.perf_counter() - started
+            session_steps = environment_steps - starting_steps
+            rate = session_steps / elapsed if elapsed > 0 else 0.0
+            remaining = max(0, settings['total_steps'] - environment_steps)
+            return dict(elapsed_seconds=elapsed, steps_per_second=rate,
+                        estimated_remaining_seconds=(remaining / rate if rate > 0 else None))
+
         with (run / 'metrics.csv').open('a', newline='') as stream:
             writer = csv.DictWriter(stream, fieldnames=METRIC_FIELDS)
             if transfer_provenance is not None and environment_steps == 0:
@@ -516,25 +531,37 @@ def train(config: dict[str, Any], resume: Path | None = None, *,
                     if evaluation['success_rate'] > best_success_rate:
                         best_success_rate = evaluation['success_rate']
                         save('best.pt')
-                writer.writerow(row)
-                stream.flush()
-                print(f"Update {update_count}: steps={environment_steps}/{settings['total_steps']} "
-                      f"actor_loss={metrics['actor_loss']:.4g} "
-                      f"critic_loss={metrics['critic_loss']:.4g} "
-                      f"success_rate={row.get('success_rate', 'not evaluated')}", flush=True)
                 if update_count % settings['checkpoint_every_updates'] == 0:
                     save('latest.pt')
                     save(f'step_{environment_steps:09d}.pt')
+                row.update(timing())
+                writer.writerow(row)
+                stream.flush()
+                eta = row['estimated_remaining_seconds']
+                eta_text = f'{eta / 60:.1f}min' if eta is not None else 'unavailable'
+                print(f"Update {update_count}: steps={environment_steps}/{settings['total_steps']} "
+                      f"actor_loss={metrics['actor_loss']:.4g} "
+                      f"critic_loss={metrics['critic_loss']:.4g} "
+                      f"success_rate={row.get('success_rate', 'not evaluated')} "
+                      f"elapsed={row['elapsed_seconds'] / 60:.1f}min "
+                      f"steps/s={row['steps_per_second']:.1f} "
+                      f"eta={eta_text}", flush=True)
                 if (early['enabled']
                         and early_stopping_streak >= early['consecutive_evaluations']):
                     stop_reason = 'target_success_rate_reached'
                     break
         save('latest.pt')
+        final_timing = timing()
         summary = dict(stop_reason=stop_reason, environment_steps=environment_steps,
+                       elapsed_seconds=final_timing['elapsed_seconds'],
+                       steps_per_second=final_timing['steps_per_second'],
+                       session_environment_steps=environment_steps - starting_steps,
                        update_count=update_count, early_stopping_streak=early_stopping_streak,
                        best_success_rate=(best_success_rate if math.isfinite(best_success_rate) else None))
         (run / 'summary.json').write_text(json.dumps(summary, indent=2) + '\n')
-        print(f'Training stopped: {stop_reason}; latest checkpoint saved.', flush=True)
+        print(f"Training stopped: {stop_reason}; "
+              f"elapsed={final_timing['elapsed_seconds'] / 60:.1f}min; latest checkpoint saved.",
+              flush=True)
         return run
     finally:
         if evaluation_env is not None:

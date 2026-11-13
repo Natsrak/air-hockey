@@ -262,6 +262,16 @@ unchanged stopping rule exits without another update. Disabling/changing the
 rule permits further training. Edits do not affect an already-running process;
 Ctrl+C still does not guarantee saving unfinished work.
 
+Progress output reports elapsed minutes, average steps/second, and an estimated
+time remaining to the full step budget (early stopping can finish sooner).
+`metrics.csv` records `elapsed_seconds`, `steps_per_second`, and
+`estimated_remaining_seconds` each update. `summary.json` records final
+`elapsed_seconds`, `steps_per_second`, and `session_environment_steps`.
+Timing includes the training loop, evaluation, and checkpoint writes, but excludes
+setup and environment cleanup. Each resumed invocation starts a fresh timer and
+counts only its new steps for throughput. ETA can fluctuate with evaluation and
+checkpoint cadence; existing runs do not gain timing retroactively.
+
 MuJoCo simulation remains on CPU even when the neural network uses MPS/CUDA.
 Benchmark CPU and accelerator runs for this small network before choosing a device.
 See `TEMPLATE_GUIDE.md` for module ownership and training-state flow.
