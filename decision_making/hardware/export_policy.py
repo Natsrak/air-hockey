@@ -1,0 +1,83 @@
+"""Export a trusted project checkpoint to a NumPy-only hardware artifact."""
+import argparse
+import hashlib
+import io
+import json
+from pathlib import Path
+import numpy as np
+
+
+def export(checkpoint_path, output_path):
+    import torch
+    from decision_making.rl.networks import ActorCritic
+    from decision_making.rl.train_ppo import make_env
+    from decision_making.hardware.policy import Policy
+    source = Path(checkpoint_path).read_bytes()
+    checkpoint = torch.load(io.BytesIO(source), map_location='cpu', weights_only=False)
+    config = checkpoint['config']
+    kw = config['environment_kwargs']
+    if (checkpoint.get('format_version') != 1 or config.get('interface_version') != 1
+            or config['environment'] != 'interception_1d' or kw.get('continuous', False)
+            or any(kw.get('initial_recovery_seconds', [0, 0]))):
+        raise ValueError('Only single-shot interception_1d checkpoints are supported')
+    env = make_env(config)
+    try:
+        if env.observation_space.shape != (13,) or env.action_space.shape != (1,):
+            raise ValueError('Unexpected environment interface')
+        meta = dict(format_version=1, interface='interception_1d_v1',
+                    source_sha256=hashlib.sha256(source).hexdigest(),
+                    source_checkpoint=str(checkpoint_path),
+                    training_steps=checkpoint['environment_steps'],
+                    best_success_rate=checkpoint['best_success_rate'],
+                    hidden_sizes=config['network']['hidden_sizes'],
+                    defense_y=env.defense_y, episode_seconds=env.episode_seconds,
+                    control_period=env.dt*env.frame_skip, **vars(env.limits))
+        observations = []
+        network = ActorCritic(13, 1, tuple(meta['hidden_sizes']))
+        network.load_state_dict(checkpoint['agent']['network'])
+        network.eval()
+        for seed in range(10):
+            obs, _ = env.reset(seed=seed)
+            for _ in range(150):
+                observations.append(obs)
+                with torch.no_grad():
+                    action = torch.tanh(network.actor(torch.tensor(obs))).numpy()
+                obs, _, done, truncated, _ = env.step(action)
+                if done or truncated:
+                    break
+        arrays = {'metadata': np.array(json.dumps(meta))}
+        for i, layer in enumerate(network.actor[::2]):
+            arrays['w'+str(i)] = layer.weight.detach().numpy()
+            arrays['b'+str(i)] = layer.bias.detach().numpy()
+        # Verify before writing the requested output; never silently replace it.
+        import tempfile
+        with tempfile.TemporaryDirectory() as directory:
+            temporary = Path(directory)/'policy.npz'
+            np.savez(str(temporary), **arrays)
+            policy = Policy(temporary)
+            with torch.no_grad():
+                expected = torch.tanh(network.actor(torch.tensor(np.array(observations)))).numpy()[:, 0]
+            actual = np.array([policy.predict(obs) for obs in observations])
+            error = float(np.max(np.abs(actual-expected)))
+            if error > 2e-6:
+                raise ValueError('NumPy/PyTorch mismatch: '+str(error))
+            output = Path(output_path)
+            output.parent.mkdir(parents=True, exist_ok=True)
+            with output.open('xb') as stream:
+                stream.write(temporary.read_bytes())
+        return dict(output=str(output), observations_checked=len(observations),
+                    maximum_action_error=error, **meta)
+    finally:
+        env.close()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('checkpoint', type=Path)
+    parser.add_argument('output', type=Path)
+    args = parser.parse_args()
+    print(json.dumps(export(args.checkpoint, args.output), indent=2))
+
+
+if __name__ == '__main__':
+    main()

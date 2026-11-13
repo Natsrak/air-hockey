@@ -17,8 +17,8 @@ from decision_making.rl.air_hockey_env import TwoMalletAirHockeyEnv
 
 @pytest.mark.parametrize('cls,nq,nu,actions,observations', [
     (Interception1DEnv, 4, 2, 1, 13),
-    (Interception2DEnv, 4, 2, 2, 9),
-    (TwoMalletAirHockeyEnv, 6, 4, 4, 12),
+    (Interception2DEnv, 4, 2, 2, 17),
+    (TwoMalletAirHockeyEnv, 6, 4, 4, 20),
 ])
 def test_variants(cls, nq, nu, actions, observations):
     env = cls()
@@ -59,7 +59,10 @@ def test_two_mallet_action_endpoints_and_zero_sum_rewards():
     env = TwoMalletAirHockeyEnv()
     env.reset()
     _, reward, _, _, info = env.step([-1, -1, 1, 1])
-    assert np.allclose(env.physics.data.ctrl, [.0367, .0367, .6197, 1.3213])
+    assert np.allclose(env.motion.target, env.bounds[:, 0])
+    assert np.allclose(env.physics.data.ctrl[:2], env.motion.state()[0])
+    assert not np.allclose(env.physics.data.ctrl[:2], env.motion.target)
+    assert np.allclose(env.physics.data.ctrl[2:], [.6197, 1.3213])
     assert info['rewards'] == {'robot': reward, 'opponent': -reward}
     # Both parks are behind their respective serve and are non-overlapping.
     env.reset(options={'server': 'opponent'})

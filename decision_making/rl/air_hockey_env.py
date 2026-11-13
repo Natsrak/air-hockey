@@ -9,13 +9,15 @@ import numpy as np
 from gymnasium import spaces
 
 from decision_making.physics.air_hockey_physics import AirHockeyPhysics
+from decision_making.physics.gantry_motion import CubicGantry2D, MotionLimits
 
 
 class AirHockeyEnv(gym.Env):
     metadata = {'render_modes': []}
 
     def __init__(self, max_episode_steps=2000, *, serve_offset=.207645,
-                 serve_x=None, mallet_clearance=.01, frame_skip=10):
+                 serve_x=None, mallet_clearance=.01, frame_skip=10,
+                 limits=MotionLimits()):
         super().__init__()
         if not isinstance(max_episode_steps, int) or max_episode_steps < 1:
             raise ValueError('max_episode_steps must be a positive integer')
@@ -30,6 +32,11 @@ class AirHockeyEnv(gym.Env):
         self.serve_offset = float(serve_offset)
         self.bounds = np.array([model.actuator(f'mallet_{a}_target').ctrlrange
                                 for a in ('x', 'y')])
+        if not self.bounds[0, 0] <= limits.x_min < limits.x_max <= self.bounds[0, 1]:
+            raise ValueError('Requested workspace is outside the XML workspace')
+        self.bounds[0] = [limits.x_min, limits.x_max]
+        self.motion = CubicGantry2D(self.bounds, limits.max_speed, limits.max_acceleration)
+        self.dt = float(model.opt.timestep)
         self.opponent_bounds = np.array([model.actuator(f'opponent_{a}_target').ctrlrange
                                          for a in ('x', 'y')])
         puck_radius = float(model.geom('puck_geom').size[0])
@@ -49,7 +56,7 @@ class AirHockeyEnv(gym.Env):
         self.max_episode_steps = max_episode_steps
         self.frame_skip = frame_skip
         self.action_space = spaces.Box(-1., 1., (4,), dtype=np.float32)
-        self.observation_space = spaces.Box(-np.inf, np.inf, (12,), dtype=np.float32)
+        self.observation_space = spaces.Box(-np.inf, np.inf, (20,), dtype=np.float32)
         self.score = {'robot': 0, 'opponent': 0}
         self.server = 'robot'
         self.steps = 0
@@ -58,9 +65,10 @@ class AirHockeyEnv(gym.Env):
     def _observation(self):
         s = self.physics.get_state()
         return np.array([s[f'{body}_{axis}'] for body in ('puck', 'mallet', 'opponent')
-                         for axis in ('x', 'y', 'vx', 'vy')], dtype=np.float32)
+                         for axis in ('x', 'y', 'vx', 'vy')] + self.motion.observation(), dtype=np.float32)
 
     def _serve(self, player):
+        self.motion.reset(self.park)
         self.server = player
         self.physics.reset(puck_position=self.serve_positions[player],
                            puck_velocity=(0., 0.), mallet_position=self.park,
@@ -87,6 +95,7 @@ class AirHockeyEnv(gym.Env):
         self.physics.reset(puck_position=tuple(position), puck_velocity=tuple(velocity),
                            mallet_position=self.park,
                            opponent_position=self.opponent_park)
+        self.motion.reset(self.park)
         self.score = {'robot': 0, 'opponent': 0}
         self.server, self.steps, self._finished = server, 0, False
         return self._observation(), self._info()
@@ -104,10 +113,12 @@ class AirHockeyEnv(gym.Env):
             raise ValueError('Expected [robot_x, robot_y, opponent_x, opponent_y]')
         bounds = np.concatenate((self.bounds, self.opponent_bounds))
         target = bounds[:, 0]+(np.clip(action, -1, 1)+1)*.5*np.diff(bounds, axis=1)[:, 0]
+        accepted = self.motion.command(target[:2])
         before_y = self.physics.get_state()['puck_y']
         goal = scorer = goal_state = None
         for _ in range(self.frame_skip):
-            state = self.physics.step(mallet_target=tuple(target[:2]),
+            reference, _ = self.motion.advance(self.dt)
+            state = self.physics.step(mallet_target=tuple(reference),
                                       opponent_target=tuple(target[2:]))
             goal = self.physics.check_goal()
             if goal is not None:
@@ -124,6 +135,7 @@ class AirHockeyEnv(gym.Env):
         truncated = self.steps >= self.max_episode_steps
         self._finished = truncated
         info = self._info(goal, scorer, goal_state)
+        info['command_accepted'] = accepted
         info['rewards'] = {'robot': float(reward), 'opponent': -float(reward)}
         return self._observation(), float(reward), False, truncated, info
 

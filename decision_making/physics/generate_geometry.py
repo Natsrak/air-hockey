@@ -2,11 +2,14 @@
 
 Run from any directory: python /path/to/decision_making/physics/generate_geometry.py
 Measurements in table_geometry.json are in mm; MJCF output uses meters.
+Before writing, save a dated copy beside the XML (numbered for repeated runs).
 """
+from datetime import date
 from pathlib import Path
 import argparse
 import json
 import math
+import shutil
 import xml.etree.ElementTree as ET
 
 HERE = Path(__file__).resolve().parent
@@ -100,6 +103,20 @@ def main():
             parser.exit(1, 'XML geometry is stale; run generate_geometry.py\n')
         print('XML geometry matches measurements.')
     else:
+        backup_stem = f'{args.xml.stem}_{date.today().isoformat()}'
+        backup = args.xml.with_name(f'{backup_stem}{args.xml.suffix}')
+        number = 1
+        while True:
+            try:
+                backup_file = backup.open('xb')
+            except FileExistsError:
+                backup = args.xml.with_name(f'{backup_stem}_{number}{args.xml.suffix}')
+                number += 1
+            else:
+                with backup_file, args.xml.open('rb') as source:
+                    shutil.copyfileobj(source, backup_file)
+                break
+        print(f'Saved previous XML to {backup}')
         args.xml.write_text(updated)
         print(f'Updated geometry in {args.xml}')
 

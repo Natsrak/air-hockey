@@ -1,0 +1,39 @@
+{
+  "interface_version": 1,
+  "environment": "interception_1d",
+  "seed": 0,
+  "environment_kwargs": {
+    "frame_skip": 10,
+    "episode_seconds": 3.0
+  },
+  "network": {
+    "hidden_sizes": [
+      32,
+      32
+    ]
+  },
+  "ppo": {
+    "learning_rate": 0.0003,
+    "gamma": 0.99,
+    "gae_lambda": 0.95,
+    "clip_epsilon": 0.2,
+    "rollout_steps": 2048,
+    "update_epochs": 10,
+    "batch_size": 64,
+    "value_loss_coefficient": 0.5,
+    "max_grad_norm": 0.5
+  },
+  "training": {
+    "total_steps": 200000,
+    "evaluate_every_updates": 2,
+    "evaluation_seed_start": 10000,
+    "evaluation_episodes": 20,
+    "checkpoint_every_updates": 2
+  },
+  "early_stopping": {
+    "enabled": true,
+    "target_success_rate": 0.98,
+    "consecutive_evaluations": 5,
+    "minimum_steps": 40000
+  }
+}

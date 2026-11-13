@@ -2,3 +2,5 @@ numpy
 pyserial
 serial
 pytest
+torch
+optuna>=4,<6

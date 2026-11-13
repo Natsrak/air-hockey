@@ -191,6 +191,11 @@
                   solref="0.003 1" solimp="0.98 0.995 0.001"/>
         </body>
 
+        <!-- Both mallets target normal restitution e ~= 0.4 at timestep 0.002 s.
+             Direct solref uses zero stiffness and damping = (1 + e)*0.99/dt = 693
+             for an impulsive bounce; priority=1 prevents averaging with the puck.
+             Head-on simulated impacts at 0.25-1 m/s give e ~= 0.399.
+             Recalibrate if timestep changes; this is not a resting-contact spring. -->
         <!-- Mallet center: full width and robot half (y below midfield), inset by radius. -->
         <body name="mallet" pos="0.3282 0.2 0.012">
             <joint name="mallet_x" class="mallet_joint" type="slide" axis="1 0 0"
@@ -201,7 +206,7 @@
                   size="0.0367 0.012" mass="0.15"
                   rgba="0.9 0.15 0.12 1"
                   friction="0.005 0.001 0.0001"
-                  solref="0.003 1" solimp="0.98 0.995 0.001"/>
+                  priority="1" solref="0 -693" solimp="0.99 0.99 0.001"/>
         </body>
 
         <!-- Opponent workspace mirrors the robot workspace about midfield. -->
@@ -213,7 +218,7 @@
             <geom name="opponent_geom" type="cylinder"
                   size="0.0367 0.012" mass="0.15" rgba="0.15 0.25 0.9 1"
                   friction="0.005 0.001 0.0001"
-                  solref="0.003 1" solimp="0.98 0.995 0.001"/>
+                  priority="1" solref="0 -693" solimp="0.99 0.99 0.001"/>
         </body>
     </worldbody>
 
