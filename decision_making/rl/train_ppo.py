@@ -298,7 +298,8 @@ def collect_rollout(agent, env, observation, episode_return: float,
 
 def save_checkpoint(path: Path, agent, config: dict[str, Any], *,
                     environment_steps: int, update_count: int,
-                    best_success_rate: float, early_stopping_streak: int = 0) -> None:
+                    best_success_rate: float, early_stopping_streak: int = 0,
+                    transfer_provenance: dict | None = None) -> None:
     """Atomically save at an update boundary; simulator state is not included."""
     config = _resolve_config(config)
     if len(agent.buffer):
@@ -310,6 +311,8 @@ def save_checkpoint(path: Path, agent, config: dict[str, Any], *,
         'early_stopping_streak': early_stopping_streak,
         'rng': _capture_rng_state(),
     }
+    if transfer_provenance is not None:
+        payload['transfer_provenance'] = transfer_provenance
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = None
@@ -358,6 +361,8 @@ def load_checkpoint(path: Path, agent, config: dict[str, Any], *,
               ('environment_steps', 'update_count', 'best_success_rate')}
     result['early_stopping_streak'] = (state.get('early_stopping_streak', 0)
                                        if same_early_stopping else 0)
+    if 'transfer_provenance' in state:
+        result['transfer_provenance'] = state['transfer_provenance']
     return result
 
 
@@ -431,6 +436,7 @@ def train(config: dict[str, Any], resume: Path | None = None, *,
     environment_steps, update_count = 0, 0
     best_success_rate = -float('inf')
     episode_return, episode_length = 0.0, 0
+    transfer_provenance = None
     env = evaluation_env = None
     try:
         env = make_env(config)
@@ -445,22 +451,34 @@ def train(config: dict[str, Any], resume: Path | None = None, *,
             update_count = restored['update_count']
             best_success_rate = restored['best_success_rate']
             early_stopping_streak = restored['early_stopping_streak']
+            transfer_provenance = restored.get('transfer_provenance')
         run = create_run_directory(config, output_root=output_root,
                                    device=device, resumed_from=resume)
         print(f'Run directory: {run}', flush=True)
         checkpoints = run / 'checkpoints'
+        if transfer_provenance is not None:
+            (run / 'transfer.json').write_text(json.dumps(transfer_provenance, indent=2) + '\n')
 
         def save(name):
             save_checkpoint(checkpoints / name, agent, config,
                             environment_steps=environment_steps,
                             update_count=update_count,
                             best_success_rate=best_success_rate,
-                            early_stopping_streak=early_stopping_streak)
+                            early_stopping_streak=early_stopping_streak,
+                            transfer_provenance=transfer_provenance)
+
+        # Preserve the evaluated initialization if fine-tuning never improves it.
+        if transfer_provenance is not None and environment_steps == 0:
+            save('best.pt')
 
         evaluation_seeds = range(settings['evaluation_seed_start'],
                                  settings['evaluation_seed_start'] + settings['evaluation_episodes'])
         with (run / 'metrics.csv').open('a', newline='') as stream:
             writer = csv.DictWriter(stream, fieldnames=METRIC_FIELDS)
+            if transfer_provenance is not None and environment_steps == 0:
+                writer.writerow(dict(environment_steps=0, update_count=0,
+                                     **transfer_provenance['evaluation']['transferred_policy']))
+                stream.flush()
             while environment_steps < settings['total_steps']:
                 if (early['enabled'] and environment_steps >= early['minimum_steps']
                         and early_stopping_streak >= early['consecutive_evaluations']):

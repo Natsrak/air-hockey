@@ -129,8 +129,10 @@ return occurred earlier. All episodes count as one evaluated shot.
 
 The supplied config trains for one million environment steps with early
 stopping disabled. This is a starting budget, not a demonstrated convergence
-threshold. Start a fresh run: interception checkpoints have a different input
-size and cannot be resumed as return policies. Existing interception configs
+threshold. Interception checkpoints cannot be resumed directly as return policies.
+Use the [transfer tool](TRANSFER_GUIDE.md) to initialize the return actor from a
+compatible 2D interception checkpoint, adapt its inputs, and evaluate the baseline
+before fine-tuning with a fresh critic and optimizer. Existing interception configs
 and their contact-based rewards remain unchanged as regression benchmarks.
 
 ## 4. Two-mallet match
