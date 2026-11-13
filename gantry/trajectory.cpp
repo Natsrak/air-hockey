@@ -95,6 +95,8 @@ static PlanResult checkPiece(const Piece &pc, const Limits &lim) {
     return PLAN_TOO_FAST;
   if (maxAbsAcc(mA, L) > lim.aMax * LIMIT_TOL || maxAbsAcc(mB, L) > lim.aMax * LIMIT_TOL)
     return PLAN_TOO_HARD;
+  if (maxAbsAcc(mx, L) > lim.axMax * LIMIT_TOL || maxAbsAcc(my, L) > lim.ayMax * LIMIT_TOL)
+    return PLAN_TOO_HARD;
   if (!inRange(mx, L, lim.xMin, lim.xMax) || !inRange(my, L, lim.yMin, lim.yMax))
     return PLAN_OUT_OF_BOUNDS;
   return PLAN_OK;
@@ -102,12 +104,13 @@ static PlanResult checkPiece(const Piece &pc, const Limits &lim) {
 
 // ---------- building pieces
 
-// Straight-line stop from (p, v). The motor moving fastest decelerates at aMax;
-// the other scales with it so the path stays straight. Returns pieces added.
-static int addBrake(Vec2 p, Vec2 v, float t0, float aMax, Piece *pc) {
+// Straight-line stop respecting both motor and Cartesian acceleration limits.
+// All velocity components scale together. Returns pieces added.
+static int addBrake(Vec2 p, Vec2 v, float t0, const Limits &lim, Piece *pc) {
   float vm = fmaxf(fabsf(v.x + v.y), fabsf(v.x - v.y));  // fastest motor
   if (vm < 1e-3f) return 0;
-  float Tb = vm / aMax;
+  float Tb = fmaxf(vm / lim.aMax,
+                   fmaxf(fabsf(v.x) / lim.axMax, fabsf(v.y) / lim.ayMax));
   pc->t0 = t0;
   pc->t1 = t0 + Tb;
   pc->c[0] = p;
@@ -129,7 +132,7 @@ static void setHold(Piece *pc, float t0, Vec2 p) {
 static PlanResult finish(Trajectory *out, Vec2 p, Vec2 v, const Limits &lim) {
   float t = out->n ? out->piece[out->n - 1].t1 : 0;
   out->arriveS = t;
-  if (addBrake(p, v, t, lim.aMax, &out->piece[out->n])) {
+  if (addBrake(p, v, t, lim, &out->piece[out->n])) {
     const Piece &b = out->piece[out->n];
     float Tb = b.t1 - b.t0;
     p = {p.x + v.x * Tb / 2, p.y + v.y * Tb / 2};

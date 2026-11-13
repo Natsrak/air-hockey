@@ -12,13 +12,14 @@ static void demoHelp() {
   Serial.println("g <x> <y>    absolute relative to display origin");
   Serial.println("sq <mm>      square starting here"); Serial.println("d <mm>       both diagonals out and back");
   Serial.println("v <mm/ms>    set motor speed"); Serial.println("a <mm/ms^2>  set motor acceleration");
+  Serial.println("ax <mm/ms^2> set X acceleration (0 < value <= 0.01)");
+  Serial.println("ay <mm/ms^2> set Y acceleration (0 < value <= 0.01)");
   Serial.println("h            HOME (required before motion)"); Serial.println("z            set display origin only; does NOT home");
   Serial.println("p            print position"); Serial.println("l            print six limit switches");
   Serial.println("send anything during a move = stop");
 }
 static bool demoInside(Vec2 p) {
-  return fabsf(p.x-demoOrigin.x)<=LIMIT_X && fabsf(p.y-demoOrigin.y)<=LIMIT_Y &&
-         p.x>=lim.xMin && p.x<=lim.xMax && p.y>=lim.yMin && p.y<=lim.yMax;
+  return p.x>=lim.xMin && p.x<=lim.xMax && p.y>=lim.yMin && p.y<=lim.yMax;
 }
 static void demoService() {
   if (motionLimitTrip() || recoveryFailed) { demoCancel(); return; }
@@ -47,6 +48,15 @@ static void demoLine(char *line) {
   if (!strcmp(cmd,"l")) { cmdSwitches(-1); return; }
   if (!strcmp(cmd,"p")) { Vec2 p=demoPosition(); Serial.print("X = "); Serial.print(p.x-demoOrigin.x); Serial.print(" Y = "); Serial.println(p.y-demoOrigin.y); sendState(time_us_64()); return; }
   if (!strcmp(cmd,"z")) { demoOrigin=demoPosition(); Serial.println("Display origin set; homing reference unchanged"); return; }
+  if (!strcmp(cmd,"ax") || !strcmp(cmd,"ay")) {
+    if (!s1) { reply(-1,"ERROR","missing_acceleration"); return; }
+    char *end=nullptr; float value=strtof(s1,&end);
+    if (end==s1 || *end || s2 || !isfinite(value) || value<=0 || value>0.01f) {
+      reply(-1,"ERROR","axis_acceleration_range_0_to_0.01"); return;
+    }
+    JsonDocument d; d[!strcmp(cmd,"ax")?"ax_mm_ms2":"ay_mm_ms2"]=value;
+    cmdLimits(d,demoId++); return;
+  }
   if (!strcmp(cmd,"v") || !strcmp(cmd,"a")) {
     JsonDocument d; d[!strcmp(cmd,"v")?"v_mm_ms":"a_mm_ms2"]=n1; cmdLimits(d,demoId++); return;
   }
@@ -64,7 +74,7 @@ static void demoLine(char *line) {
   } else { demoHelp(); return; }
   // Validate the entire sequence before moving its first leg.
   for (int i=0;i<demoCount;i++) if (!demoInside(demoTargets[i])) {
-    demoCancel(); reply(-1,"ERROR","outside_demo_or_table_bounds"); return;
+    demoCancel(); reply(-1,"ERROR","outside_table_bounds"); return;
   }
   demoService();
 }

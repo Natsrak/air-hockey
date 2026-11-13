@@ -3,6 +3,7 @@
 //   Windows: pip install ziglang, then
 //            python -m ziglang c++ -std=c++17 -I.. test_trajectory.cpp ../trajectory.cpp -o t.exe && t.exe
 #include <math.h>
+#include <initializer_list>
 #include <stdio.h>
 #include "trajectory.h"
 
@@ -151,6 +152,28 @@ int main() {
     Vec2 ph, vh;
     tr.eval(3, &ph, &vh);
     CHECK(dist(ph, {200, 200}) == 0 && vh.x == 0 && vh.y == 0, "hold");
+  }
+
+  printf("independent Cartesian acceleration limits\n");
+  {
+    Limits axes = LIM; axes.axMax=10000; axes.ayMax=2500;
+    Trajectory x, y;
+    CHECK(planMove({200,200}, ZERO, {300,200}, ZERO, 0, axes, &x)==PLAN_OK, "X plan");
+    CHECK(planMove({200,200}, ZERO, {200,300}, ZERO, 0, axes, &y)==PLAN_OK, "Y plan");
+    CHECK(y.arriveS > x.arriveS*1.98f && y.arriveS < x.arriveS*2.02f, "axis timing");
+    CHECK(planMove({200,200}, ZERO, {200,300}, ZERO, x.arriveS, axes, &tr)==PLAN_TOO_HARD, "Y limit enforced");
+    CHECK(planStop({200,200}, {400,400}, axes, &tr)==PLAN_OK, "axis brake");
+    CHECK(fabsf(tr.endS-0.16f)<1e-5f, "Y controls brake duration");
+    CHECK(planMove({200,200}, ZERO, {300,300}, ZERO, 0, axes, &tr)==PLAN_OK, "diagonal");
+    for (int i=0; i<tr.n-1; ++i) {
+      const Piece &pc=tr.piece[i];
+      for (float t : {0.0f, pc.t1-pc.t0}) {
+        float ax=2*pc.c[2].x+6*pc.c[3].x*t;
+        float ay=2*pc.c[2].y+6*pc.c[3].y*t;
+        CHECK(fabsf(ax)<=axes.axMax*1.002f && fabsf(ay)<=axes.ayMax*1.002f, "axis bounds");
+        CHECK(fabsf(ax+ay)<=axes.aMax*1.002f && fabsf(ax-ay)<=axes.aMax*1.002f, "motor bounds");
+      }
+    }
   }
 
   printf(failures ? "\n%d FAILED\n" : "\nall passed\n", failures);

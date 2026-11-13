@@ -28,13 +28,16 @@ The updated demo requires true homing before motion. Send `h`, wait for DONE, th
 h
 z
 v 1.5
-a 0.007
+ax 0.007
+ay 0.004
 x 10
 x -10
 y 10
 y -10
 ```
 
-All six switches are enabled with the same GPIO map as gantry. Any normal-motion switch press immediately interrupts both STEP outputs, cancels the current move and square/diagonal queue, and attempts HOME once. There is no automatic park or resumption. Expected homing edges stop immediately and debounce while stopped. A homing failure remains stopped. `s` or STOP explicitly aborts recovery. Demo movement also obeys measured physical workspace bounds in addition to the ±400 mm display-relative limits. See gantry/LIMIT_INTERRUPTS.md for recovery details and test limitations.
+All six switches are enabled with the same GPIO map as gantry. Any normal-motion switch press immediately interrupts both STEP outputs, cancels the current move and square/diagonal queue, and attempts HOME once. There is no automatic park or resumption. Expected homing edges stop immediately and debounce while stopped. A homing failure remains stopped. `s` or STOP explicitly aborts recovery. Demo movement obeys the configured physical workspace bounds. There is no origin-relative travel restriction; `z` only changes displayed coordinates. See gantry/LIMIT_INTERRUPTS.md for recovery details and test limitations.
 
 Ctrl+] exits miniterm. To restore interception, turn motor power OFF again and select `--firmware gantry` in the flash/verify commands. Then turn power on and run `bash puckIntercept/run_continuous.sh`. Normal interception startup explicitly parks after successful homing/calibration; limit-triggered recovery itself only homes.
+
+Use `ax <value>` and `ay <value>` while stopped to set independent Cartesian acceleration limits in mm/ms², each greater than zero and at most 0.01 (10000 mm/s²). Both default to 0.005 at boot; settings are not persistent. Accepted replies and JSON CONFIG report both limits. JSON LIMITS accepts `ax_mm_ms2` and `ay_mm_ms2`. `a` still sets the separate motor acceleration ceiling; its demo default is 0.02 so both axes can reach 0.01 together. A lower motor ceiling can further restrict axis acceleration. Homing settings are separate. Commands received during motion stop the move; resend the setting after stopping.
