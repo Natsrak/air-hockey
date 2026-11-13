@@ -67,7 +67,7 @@ def test_transfer_preserves_actions_rescales_time_and_resets_training(source_che
     assert restored['transfer_provenance']['source_environment_steps'] == 1234
     rng = np.random.default_rng(10)
     for time in (0., .7, 2.9):
-        source_obs = rng.normal(size=9).astype(np.float32)
+        source_obs = rng.normal(size=17).astype(np.float32)
         source_obs[8] = time / source_config['environment_kwargs']['episode_seconds']
         target_obs = np.concatenate([source_obs, [1., 1.]]).astype(np.float32)
         target_obs[8] = time / target_config['environment_kwargs']['episode_seconds']
@@ -114,12 +114,12 @@ def test_unsupported_pairs_fail_explicitly(pair):
         select_adapter({'environment': pair[0]}, {'environment': pair[1]})
 
 
-@pytest.mark.parametrize('change', ['planner', 'frame_skip', 'network'])
+@pytest.mark.parametrize('change', ['limits', 'frame_skip', 'network'])
 def test_incompatible_targets_rejected_before_writing(source_checkpoint, tmp_path, change):
     source, _, _ = source_checkpoint
     config = config_for('return_2d')
-    if change == 'planner':
-        config['environment_kwargs']['initial_recovery_seconds'] = [.1, .2]
+    if change == 'limits':
+        config['environment_kwargs']['limits']['max_speed'] = .5
     elif change == 'frame_skip':
         config['environment_kwargs']['frame_skip'] = 20
     else:

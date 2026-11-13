@@ -23,11 +23,12 @@ def small_config():
 
 
 @pytest.mark.parametrize('environment,obs_size,action_size', [
-    ('interception_1d', 13, 1), ('interception_2d', 9, 2), ('return_2d', 11, 2),
+    ('interception_1d', 13, 1), ('interception_2d', 17, 2), ('return_2d', 19, 2),
 ])
 def test_real_environment_update_and_checkpoint(tmp_path, environment, obs_size, action_size):
     config = small_config()
     config['environment'] = environment
+    config['interface_version'] = 1 if environment == 'interception_1d' else 2
     env = make_env(config)
     try:
         agent = PPOAgent(obs_size, action_size, config)

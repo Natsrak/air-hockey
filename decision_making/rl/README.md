@@ -6,9 +6,9 @@ for PPO; pytest for validation. Training commands are documented below.
 | Task | Import | Actions | Observations |
 |---|---|---|---|
 | Fixed-line, one mallet | `interception_env.Interception1DEnv` | 1 | 13 |
-| XY interception, one mallet | `interception_2d_env.Interception2DEnv` | 2 | 9 |
-| XY return drill, one mallet | `return_2d_env.Return2DEnv` | 2 | 11 |
-| XY match, two mallets | `air_hockey_env.TwoMalletAirHockeyEnv` | 4 | 12 |
+| XY interception, one mallet | `interception_2d_env.Interception2DEnv` | 2 | 17 |
+| XY return drill, one mallet | `return_2d_env.Return2DEnv` | 2 | 19 |
+| XY match, two mallets | `air_hockey_env.TwoMalletAirHockeyEnv` | 4 | 20 |
 
 All module paths start with `decision_making.rl`. Existing names `InterceptionEnv`
 and `AirHockeyEnv` remain supported. **AirHockeyEnv now has four actions and twelve
@@ -79,16 +79,18 @@ obs, reward, terminated, truncated, info = env.step([0.0, 0.0])
 env.close()
 ```
 
-Actions are [x_target, y_target], spanning the XML robot workspace. Both axes
+Actions are [x_target, y_target], spanning configured X limits and XML robot Y bounds. Both axes
 move. This task shares the shot sampler, initial pose, rendering, contact reward,
-and timeout with 1D interception. By default it uses position servos directly;
-optional recovery mode uses axis-wise trajectory planners as described below. Miss detection uses the lowest
+and timeout with 1D interception. All modes use a coordinated CoreXY cubic
+trajectory planner before the position servos. Miss detection uses the lowest
 reachable mallet contact line or a conceded goal, NOT current mallet Y. A puck
 behind the mallet may still be recovered. A shot that bounces off the robot end
 outside the goal remains live until contact or timeout.
 
 Observations: [puck x,y,vx,vy, mallet x,y,vx,vy, elapsed/episode_seconds]. The first
-eight values are raw SI units; normalize them for PPO. Info includes outcome,
+eight values are raw SI units; normalize them for PPO. Eight planner values follow:
+`[reference_position, reference_velocity, target, remaining_seconds]` for X then Y.
+Both axes share the same remaining time. Info includes outcome,
 is_success, state and opponent_present=False. There is no opponent body, hidden
 opponent collision, score, or automatic serve. Reset starts another incoming shot.
 
@@ -106,13 +108,12 @@ scoring**, and **-1 for conceding**. A return does not end play. Repeated center
 crossings cannot farm rewards, and a wall rebound without mallet contact does
 not qualify. A return followed by a concession totals -0.75.
 
-The default observation is the nine XY interception components followed by
-`contacted` and `successful_return` flags. These expose the history needed to
-interpret the one-time return reward. Actions remain normalized XY targets.
-Initial recovery can optionally enable the existing axis-wise planners (19
-observations); `continuous=true` is rejected because it would introduce scripted
-recovery. The supplied config uses direct position servos and a mixture of
-direct, left-bank, and right-bank shots with randomized initial mallet X.
+The default observation is the 17 XY interception components followed by
+`contacted` and `successful_return` flags (19 total). Actions remain normalized
+XY targets and always use the shared CoreXY planner. `continuous=true` is
+rejected because it would introduce scripted recovery. The supplied config uses
+a mixture of direct, left-bank, and right-bank shots with randomized mallet X.
+
 
 ```bash
 python -m decision_making.rl.train_ppo --config decision_making/rl/configs/return_2d.json --device cpu
@@ -132,8 +133,8 @@ stopping disabled. This is a starting budget, not a demonstrated convergence
 threshold. Interception checkpoints cannot be resumed directly as return policies.
 Use the [transfer tool](TRANSFER_GUIDE.md) to initialize the return actor from a
 compatible 2D interception checkpoint, adapt its inputs, and evaluate the baseline
-before fine-tuning with a fresh critic and optimizer. Existing interception configs
-and their contact-based rewards remain unchanged as regression benchmarks.
+before fine-tuning with a fresh critic and optimizer. Interception contact-based rewards remain unchanged; XY configurations use
+interface version 2 and require newly trained checkpoints.
 
 ## 4. Two-mallet match
 
@@ -148,10 +149,13 @@ print(info['rewards'])  # robot and opponent, equal and opposite
 ```
 
 Actions: [robot x,y, opponent x,y]. Observations: [puck x,y,vx,vy,
-robot mallet x,y,vx,vy, opponent x,y,vx,vy], in SI units.
+robot mallet x,y,vx,vy, opponent x,y,vx,vy], followed by the eight robot
+planner values described above, in SI units.
 Robot Y limits are 0.0367–0.6423 m; opponent Y limits are mirrored at
-0.7157–1.3213 m. Both X limits are 0.0367–0.6197 m. Both mallets are dynamic,
-collide with the puck, and receive independent position-servo commands.
+0.7157–1.3213 m. Opponent X limits are 0.0367–0.6197 m; robot X defaults to
+0.059864–0.603076 m (configurable through `limits`). Both mallets are dynamic,
+collide with the puck, and receive independent position-servo commands. Robot
+commands follow the CoreXY trajectory; opponent targets are applied directly.
 
 This is a **Gymnasium joint-control interface**, not a PettingZoo multi-agent
 API. The scalar reward is robot-perspective. `info['rewards']` contains the
@@ -195,7 +199,16 @@ documentation, not current measured CONFIG. Bounds constrain references, not
 actual dynamic tracking. There is no serial latency, segment scheduling, missed
 steps, step quantization or feedback correction. Interception servos use nominal
 critical joint damping; match servos use XML settings. These are uncalibrated.
-Neither 2D task has a CoreXY trajectory planner. Geometry, contact, latency and
+All 2D robot tasks use `CubicGantry2D`, an SI-unit approximation of the
+zero-terminal-velocity MOVE path in `gantry/trajectory.cpp`. It uses one arrival
+time for both axes, checks motor A=X+Y and B=X-Y speed/acceleration extrema,
+and checks each axis for boundary overshoot. Rejected commands leave the entire
+previous trajectory running; unchanged targets do not restart it. Position and
+velocity are continuous on preemption, but acceleration and jerk are not bounded
+across handoffs. Python uses stricter numerical bounds than firmware tolerances.
+The defaults remain 1.5 m/s and 7 m/s² per motor, not measured hardware limits.
+Match opponent targets still go directly to its servos; robot planner state resets
+on each serve and is appended to the original 12 match observations (20 total). Geometry, contact, latency and
 motion tracking must be calibrated before sim-to-real claims. See physics README.
 
 ## Validation
@@ -327,20 +340,16 @@ but its further contacts/goals are not scored. This is a repeated-shot drill,
 not a continuous rally: first contact still does not prove a successful save.
 The two-mallet match's serve, goal rewards and control interface are unchanged.
 
-The 1D controller uses its existing cubic motion planner. In 2D, enabling
-continuous mode or nonzero initial recovery also enables independent cubic X/Y
-planners with configured speed/acceleration limits. X uses `limits`; Y uses the
-XML workspace with the same scalar speed/acceleration limits. This is an
-axis-wise approximation, not a calibrated coupled CoreXY motor model. Legacy
-2D single-shot mode still uses direct position-servo targets. No arbitrary
-velocity is injected: initial moving states come from simulated recovery,
-including the actual servo motion and active trajectory references.
+The 1D controller uses its existing cubic motion planner. Every 2D mode uses
+one coordinated XY planner with configured per-motor limits. Initial moving
+states come from simulated recovery, including actual servo motion and planner
+references. No arbitrary velocity is injected.
 
 Continuous observations append `[recovering, seconds_until_launch/shot_seconds,
 shot_age/shot_seconds]`. For 1D this gives 16 components. Planned 2D additionally
 appends `[planned_position, planned_velocity, target, remaining_seconds]` for X,
-then Y, after its original nine components; its sizes are 17 for initial-recovery
-single shots and 20 for continuous mode. The controller fields keep recovery
+then Y, after its original nine components; its sizes are 17 for all
+single-shot modes and 20 for continuous mode. The controller fields keep recovery
 and active trajectories observable. XY planner values remain in SI units.
 
 ### Evaluation
@@ -367,3 +376,14 @@ an infeasible category/range combination reports a sampling error. The existing
 `wall_restitution=1.0` (or a measured normal velocity ratio) for a straight-sidewall
 reflection approximation. That baseline ignores corners, tangential losses and
 solver contact details, so it is not ground truth for these shots.
+
+### XY interface version 2
+
+All supplied `interception_2d` and `return_2d` configurations now require
+`interface_version: 2`. Existing version-1 XY checkpoints must be retrained;
+loading, resuming, or transferring them fails explicitly, including old recovery
+checkpoints whose observation dimensions happen to match. Do not relabel old
+checkpoints as version 2. 1D remains version 1. Actor transfer between new
+non-continuous interception/return runs maps planner inputs and requires matching
+motion limits, workspace, and control periods. Start new output directories for
+training. The match environment has no PPO training adapter in this repository.

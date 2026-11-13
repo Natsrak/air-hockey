@@ -6,7 +6,7 @@ from the repository root, using trusted checkpoints from this project.
 
 ## Interception to returns
 
-Choose `best.pt` from a **direct-servo 2D interception** run, such as a run using
+Choose `best.pt` from a **version-2 planned 2D interception** run, such as a run using
 `interception_2d_banks.json`. Do not use a 1D or continuous-recovery checkpoint.
 
 ```bash
@@ -100,7 +100,7 @@ source time horizon. Those situations are new to the transferred policy.
 
 ## Supported transitions and extension points
 
-Current verified pairs, all using direct XY servo control:
+Current verified pairs, all using the version-2 coordinated CoreXY planner:
 
 | Source | Target |
 |---|---|
@@ -108,10 +108,11 @@ Current verified pairs, all using direct XY servo control:
 | `interception_2d` | `interception_2d` |
 | `return_2d` | `return_2d` |
 
-Bank/direct shot mixtures may differ. Continuous recovery and nonzero initial
-recovery (which enables trajectory planners) are rejected, even when tensor
-shapes happen to match. Unsupported pairs, different hidden architectures, and
-changed control periods fail before creating output artifacts.
+Bank/direct shot mixtures and initial recovery settings may differ. Continuous
+recovery is not supported by this adapter. Legacy version-1 checkpoints are
+rejected and must be retrained; changing their version field is not a migration.
+Unsupported pairs, different hidden architectures, changed motion limits or
+workspaces, and changed control periods fail before creating output artifacts.
 
 To add a future transition:
 

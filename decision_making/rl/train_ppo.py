@@ -64,8 +64,10 @@ def _resolve_config(config: dict[str, Any]) -> dict[str, Any]:
                'network', 'ppo', 'training', 'early_stopping'}
     if set(config) - allowed:
         raise ValueError(f'Unknown configuration keys: {set(config) - allowed}')
-    if type(config.get('interface_version')) is not int or config['interface_version'] != 1:
-        raise ValueError('interface_version must be 1')
+    expected_version = 1 if config.get('environment') == 'interception_1d' else 2
+    if type(config.get('interface_version')) is not int or config['interface_version'] != expected_version:
+        raise ValueError(f'interface_version must be {expected_version}; XY environments now use '
+                         'a coordinated CoreXY planner. Retrain legacy XY checkpoints.')
     if config.get('environment') not in ('interception_1d', 'interception_2d', 'return_2d'):
         raise ValueError('Unsupported environment; choose interception_1d, interception_2d or return_2d')
 

@@ -38,14 +38,16 @@ class ActionField:
     encoding: str = 'normalized_position_target'
 
 
-def direct_xy_interface(config, env):
-    """Version-1 direct-servo XY interfaces; reject planner/recovery variants."""
-    if env.planned_motion or env.continuous:
-        raise ValueError('This adapter requires direct XY servos, not continuous recovery '
-                         'or initial-recovery planners. Use interception_2d/banks as source.')
+def planned_xy_interface(config, env):
+    """Version-2 coordinated XY interfaces; continuous-shot transfer is unsupported."""
+    if config['interface_version'] != 2 or env.continuous:
+        raise ValueError('This adapter requires version-2 non-continuous XY environments')
     fields = [ObservationField(f'{body}_{axis}') for body in ('puck', 'mallet')
               for axis in ('x', 'y', 'vx', 'vy')]
     fields.append(ObservationField('elapsed_seconds', 1 / env.episode_seconds))
+    fields.extend(ObservationField(f'planner_{axis}_{quantity}')
+                  for axis in ('x', 'y')
+                  for quantity in ('position', 'velocity', 'target', 'remaining'))
     if config['environment'] == 'return_2d':
         fields.extend([ObservationField('contacted'), ObservationField('successful_return')])
     actions = [ActionField(f'mallet_{axis}_target', float(bounds[0]), float(bounds[1]))
@@ -55,18 +57,20 @@ def direct_xy_interface(config, env):
     return fields, actions
 
 
-def direct_xy_adapter(source_config, target_config, source_env, target_env):
+def planned_xy_adapter(source_config, target_config, source_env, target_env):
     if source_env.frame_skip != target_env.frame_skip or source_env.dt != target_env.dt:
         raise ValueError('Transfer requires matching control periods (frame_skip and timestep)')
-    return (direct_xy_interface(source_config, source_env),
-            direct_xy_interface(target_config, target_env))
+    if source_env.limits != target_env.limits or not np.array_equal(source_env.bounds, target_env.bounds):
+        raise ValueError('Transfer requires matching trajectory limits and workspace')
+    return (planned_xy_interface(source_config, source_env),
+            planned_xy_interface(target_config, target_env))
 
 
 # Add future transitions only after implementing and testing their interfaces.
 ADAPTERS = {
-    ('interception_2d', 'return_2d'): ('direct_xy_v1', direct_xy_adapter),
-    ('interception_2d', 'interception_2d'): ('direct_xy_v1', direct_xy_adapter),
-    ('return_2d', 'return_2d'): ('direct_xy_v1', direct_xy_adapter),
+    ('interception_2d', 'return_2d'): ('planned_xy_v2', planned_xy_adapter),
+    ('interception_2d', 'interception_2d'): ('planned_xy_v2', planned_xy_adapter),
+    ('return_2d', 'return_2d'): ('planned_xy_v2', planned_xy_adapter),
 }
 
 

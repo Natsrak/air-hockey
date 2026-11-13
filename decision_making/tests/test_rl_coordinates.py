@@ -15,10 +15,11 @@ def test_actions_span_robot_half():
     observation, _ = env.reset(seed=1)
     assert 0 < observation[0] < env.width
     assert 0 < observation[1] < env.length
-    for action, expected in [([-1, -1], [0.0367, 0.0367]),
-                             ([1, 1], [0.6197, 0.6423])]:
+    for action, expected in [([-1, -1], [0.059864, 0.0367]),
+                             ([1, 1], [0.603076, 0.6423])]:
         env.step(action + [0, 0])
-        assert np.allclose(env.physics.data.ctrl[:2], expected)
+        assert np.allclose(env.motion.target, expected)
+        assert np.allclose(env.physics.data.ctrl[:2], env.motion.state()[0])
 
 
 @pytest.mark.parametrize('position,goal', [

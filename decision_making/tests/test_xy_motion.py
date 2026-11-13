@@ -1,0 +1,112 @@
+"""Coupled motor limits, preemption, and firmware parity for robot XY motion."""
+from pathlib import Path
+import shutil
+import subprocess
+
+import numpy as np
+import pytest
+
+from decision_making.physics.gantry_motion import CubicGantry2D
+from decision_making.rl.interception_2d_env import Interception2DEnv
+from decision_making.rl.return_2d_env import Return2DEnv
+from decision_making.rl.air_hockey_env import AirHockeyEnv
+
+
+def test_motor_limits_through_repeated_preemption():
+    motion = CubicGantry2D([[.06, .60], [.04, .64]])
+    rng = np.random.default_rng(82)
+    for _ in range(60):
+        before = motion.state()
+        target = rng.uniform(motion.bounds[:, 0], motion.bounds[:, 1])
+        motion.command(target)
+        np.testing.assert_allclose(motion.state(), before, atol=1e-12)
+        c = motion.coefficients
+        times = np.linspace(0, motion.duration, 101)
+        velocity = c[1]+times[:, None]*(2*c[2]+3*times[:, None]*c[3])
+        acceleration = 2*c[2]+6*times[:, None]*c[3]
+        for values, limit in ((velocity, 1.5), (acceleration, 7.)):
+            motors = values @ np.array([[1, 1], [1, -1]])
+            assert np.max(np.abs(motors)) <= limit+1e-10
+        motion.advance(.02)
+
+
+def test_rejected_and_unchanged_commands_preserve_active_move():
+    motion = CubicGantry2D([[0, 1], [0, 1]])
+    assert motion.command([.8, .9])
+    motion.advance(.03)
+    before = (motion.coefficients.copy(), motion.elapsed, motion.duration)
+    assert motion.command([.8, .9])
+    assert not motion.command([.8, 2])
+    np.testing.assert_array_equal(motion.coefficients, before[0])
+    assert (motion.elapsed, motion.duration) == before[1:]
+    motion.advance(10.)
+    np.testing.assert_allclose(motion.state(), [[.8, .9], [0, 0]])
+
+
+@pytest.mark.parametrize('cls', [Interception2DEnv, Return2DEnv, AirHockeyEnv])
+def test_every_xy_robot_uses_planned_reference_and_resets(cls):
+    env = cls()
+    try:
+        obs, _ = env.reset(seed=4)
+        planner = env.motion if cls is AirHockeyEnv else env.xy_motion
+        start, _ = planner.state()
+        action = np.ones(env.action_space.shape)
+        env.step(action)
+        assert planner.remaining > 0
+        np.testing.assert_allclose(env.physics.data.ctrl[:2], planner.state()[0])
+        assert np.linalg.norm(planner.state()[0]-start) < .01
+        env.reset(seed=4)
+        assert planner.remaining == 0
+        np.testing.assert_allclose(planner.state()[1], [0, 0])
+        if cls is AirHockeyEnv:
+            env.step(action)
+            env._serve('opponent')
+            np.testing.assert_allclose(planner.state()[0], env.park)
+            assert planner.remaining == 0
+    finally:
+        env.close()
+
+
+def test_xy_legacy_config_rejected():
+    from decision_making.rl.train_ppo import DEFAULT_CONFIG, load_config, make_env
+    config = load_config(DEFAULT_CONFIG.with_name('interception_2d.json'))
+    config['interface_version'] = 1
+    with pytest.raises(ValueError, match='Retrain legacy XY'):
+        make_env(config)
+
+
+def test_zero_speed_moves_agree_with_pico_cpp(tmp_path):
+    compiler = shutil.which('c++')
+    if compiler is None:
+        pytest.skip('C++ compiler unavailable')
+    gantry = Path(__file__).resolve().parents[2] / 'gantry'
+    source = tmp_path / 'parity.cpp'
+    source.write_text('''#include "trajectory.h"
+#include <cstdio>
+int main() {
+    Limits lim = {1500, 7000, 60, 600, 40, 640};
+    Vec2 p = {330, 340}, v = {0, 0};
+    Vec2 goals[] = {{550, 550}, {120, 480}, {500, 120}, {330, 340}};
+    Trajectory tr;
+    for (auto goal : goals) {
+        auto result = planMove(p, v, goal, {0, 0}, 0, lim, &tr);
+        if (result != PLAN_OK) return 1;
+        tr.eval(.02, &p, &v);
+        std::printf("%.9g %.9g %.9g %.9g %.9g\\n", tr.endS,
+                    p.x/1000, p.y/1000, v.x/1000, v.y/1000);
+    }
+}''')
+    binary = tmp_path / 'parity'
+    subprocess.run([compiler, '-std=c++11', '-I', str(gantry), str(source),
+                    str(gantry/'trajectory.cpp'), '-o', str(binary)], check=True,
+                   capture_output=True)
+    expected = np.array([[float(v) for v in line.split()] for line in
+                         subprocess.check_output([str(binary)], text=True).splitlines()])
+    motion = CubicGantry2D([[.06, .60], [.04, .64]])
+    actual = []
+    for goal in ([.55, .55], [.12, .48], [.50, .12], [.33, .34]):
+        assert motion.command(goal)
+        p, v = motion.advance(.02)
+        actual.append([motion.duration, *p, *v])
+    # Python uses strict limits; Pico permits 0.1% speed/acceleration float slop.
+    np.testing.assert_allclose(actual, expected, atol=3e-4, rtol=.003)

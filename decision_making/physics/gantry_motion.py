@@ -103,3 +103,115 @@ class CubicGantry1D:
         self.coefficients = self._candidate(x, v, target, hi)
         self.duration, self.elapsed, self.target = hi, 0., float(target)
         return True
+
+
+class CubicGantry2D(CubicGantry1D):
+    """SI approximation of Pico zero-terminal-velocity MOVE, with coupled motors.
+
+    Shared duration, geometric search and preemption match trajectory.cpp.
+    Extrema are checked analytically, with stricter bounds than firmware's
+    floating-point tolerances. No serial latency or step quantization is modeled.
+    Like the firmware, this preserves position/velocity, not acceleration/jerk.
+    """
+    def __init__(self, bounds, max_speed=1.5, max_acceleration=7.):
+        self.bounds = np.array(bounds, dtype=float, copy=True)
+        if (self.bounds.shape != (2, 2) or not np.isfinite(self.bounds).all()
+                or np.any(self.bounds[:, 0] >= self.bounds[:, 1])):
+            raise ValueError('Expected finite ordered XY bounds')
+        self.limits = MotionLimits(*self.bounds[0], max_speed, max_acceleration)
+        self.reset(self.bounds.mean(axis=1))
+
+    def reset(self, position):
+        position = np.asarray(position, dtype=float)
+        if (position.shape != (2,) or not np.isfinite(position).all()
+                or np.any(position < self.bounds[:, 0])
+                or np.any(position > self.bounds[:, 1])):
+            raise ValueError('Initial position outside XY motion limits')
+        self.coefficients = np.zeros((4, 2))
+        self.coefficients[0] = position
+        self.target = position.copy()
+        self.elapsed = self.duration = 0.
+
+    def state(self):
+        if self.remaining <= 0:
+            return self.target.copy(), np.zeros(2)
+        c, t = self.coefficients, self.elapsed
+        return (c[0]+t*(c[1]+t*(c[2]+t*c[3])),
+                c[1]+t*(2*c[2]+3*t*c[3]))
+
+    def _candidate(self, x, v, target, duration):
+        d, t = target-x, duration
+        c = np.array([x, v, (3*d-2*v*t)/t**2, (-2*d+v*t)/t**3])
+        for m in (c[:, 0]+c[:, 1], c[:, 0]-c[:, 1]):
+            times = [0., t]
+            if m[3] != 0:
+                vertex = -m[2]/(3*m[3])
+                if 0 < vertex < t:
+                    times.append(vertex)
+            if max(abs(m[1]+s*(2*m[2]+3*s*m[3])) for s in times) > self.limits.max_speed:
+                return None
+            if max(abs(2*m[2]), abs(2*m[2]+6*t*m[3])) > self.limits.max_acceleration:
+                return None
+        for axis in range(2):
+            a = c[:, axis]
+            times = [0., t]
+            for root in np.roots([3*a[3], 2*a[2], a[1]]):
+                if abs(root.imag) < 1e-10 and 0 < root.real < t:
+                    times.append(float(root.real))
+            positions = [a[0]+s*(a[1]+s*(a[2]+s*a[3])) for s in times]
+            if (min(positions) < self.bounds[axis, 0]-1e-10
+                    or max(positions) > self.bounds[axis, 1]+1e-10):
+                return None
+        return c
+
+    def command(self, target):
+        target = np.asarray(target, dtype=float)
+        if (target.shape != (2,) or not np.isfinite(target).all()
+                or np.any(target < self.bounds[:, 0])
+                or np.any(target > self.bounds[:, 1])):
+            return False
+        if np.max(np.abs(target-self.target)) < 1e-10:
+            return True
+        x, v = self.state()
+        lo, hi = 0., .01
+        while hi <= 5.:
+            if self._candidate(x, v, target, hi) is not None:
+                break
+            lo, hi = hi, hi*1.25
+        else:
+            return False
+        if lo:
+            for _ in range(8):
+                mid = (lo+hi)/2
+                if self._candidate(x, v, target, mid) is None:
+                    lo = mid
+                else:
+                    hi = mid
+        self.coefficients = self._candidate(x, v, target, hi)
+        self.duration, self.elapsed, self.target = hi, 0., target.copy()
+        return True
+
+    def observation(self):
+        position, velocity = self.state()
+        return [value for axis in range(2) for value in
+                (position[axis], velocity[axis], self.target[axis], self.remaining)]
+
+    def axis(self, index):
+        return _AxisView(self, index)
+
+
+class _AxisView:
+    """Read-only per-axis telemetry for the shared XY trajectory."""
+    def __init__(self, motion, index):
+        self.motion, self.index = motion, index
+
+    @property
+    def target(self):
+        return float(self.motion.target[self.index])
+
+    @property
+    def remaining(self):
+        return self.motion.remaining
+
+    def state(self):
+        return tuple(float(value[self.index]) for value in self.motion.state())
