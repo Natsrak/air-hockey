@@ -33,6 +33,7 @@ class Controller:
         self.reference = Reference(initial_state['x_mm']/1000)
         self.state = initial_state
         self.state_at = self.heartbeat_at = clock()
+        self.accepted_at = self.state_at
         self.lock = threading.RLock()
         self.pending = self.queued = self.error = None
         self.closed = threading.Event()
@@ -79,6 +80,17 @@ class Controller:
             self.queued = x
             return True
 
+    def settled_at(self, x, now):
+        """Require telemetry newer than the last acceptance, never a queued MOVE."""
+        with self.lock:
+            mallet, _ = self.snapshot(now)
+            return (self.pending is None and self.queued is None
+                    and abs(self.reference.target-x) < .00001
+                    and self.state_at > self.accepted_at
+                    and self.state.get('moving') is False
+                    and abs(mallet[0]-x) <= .0005
+                    and abs(mallet[2]) <= .00001 and abs(mallet[3]) <= .00001)
+
     def drain_events(self):
         with self.lock:
             events, self.events = self.events, []
@@ -102,6 +114,7 @@ class Controller:
                 if duration > 5.1:
                     raise RuntimeError('Unexpected accepted trajectory duration')
                 self.reference.accept(p['x'], p['sent'], duration)
+                self.accepted_at = now
                 self.events.append(dict(event='accepted', id=p['id'], target_x_m=p['x'],
                                         duration_s=duration, ack_latency_s=now-p['sent']))
                 self.pending = None

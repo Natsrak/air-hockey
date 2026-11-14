@@ -1,4 +1,4 @@
-"""One live 1D policy trial. Default is camera-only: no serial port is opened."""
+"""Live 1D policy trials, optionally continuous. Default is camera-only: no serial port is opened."""
 import argparse
 import json
 from pathlib import Path
@@ -31,15 +31,16 @@ def main():
     parser.add_argument('--source', default='/dev/video0')
     parser.add_argument('--config', type=Path, default=ROOT/'puckTracking/configs/diagnostics.json')
     parser.add_argument('--preview', action='store_true')
-    parser.add_argument('--seconds', type=float, default=60)
+    parser.add_argument('--continuous', action='store_true', help='Center and rearm between shots')
+    parser.add_argument('--seconds', type=float, default=60, help='Session duration; 0 is unlimited with --continuous')
     parser.add_argument('--trigger-y-mm', type=float, default=877.57)
     parser.add_argument('--downsample', type=int, choices=(1, 2, 4, 8), default=2)
     parser.add_argument('--log', type=Path, help='Exclusive-create JSONL log, including observations')
     args = parser.parse_args()
     if args.execute and not args.port:
         parser.error('--execute requires --port')
-    if not np.isfinite([args.seconds, args.trigger_y_mm]).all() or args.seconds <= 0:
-        parser.error('Finite positive --seconds and finite trigger required')
+    if not np.isfinite([args.seconds, args.trigger_y_mm]).all() or args.seconds < 0 or (args.seconds == 0 and not args.continuous):
+        parser.error('Finite positive --seconds (or 0 with --continuous) and finite trigger required')
     policy = Policy(args.policy)
     m = policy.meta
     if not m['defense_y']+.12 < args.trigger_y_mm/1000 < 1.30:
@@ -64,8 +65,11 @@ def main():
     camera = LatestCamera(args.source)
     client = controller = logfile = None
     aborted = False
+    shot_id = completed = 0
 
     def emit(**entry):
+        if args.continuous:
+            entry.update(shot_id=shot_id, completed=completed)
         report(**entry)
         if logfile:
             logfile.write(json.dumps(entry, allow_nan=False)+'\n')
@@ -98,11 +102,11 @@ def main():
                trigger_y_mm=args.trigger_y_mm)
         tracker = PuckTracker()
         start = time.monotonic()
-        shot_start = hold_until = None
+        shot_start = hold_until = centering_since = None
         armed = False
         next_decision = start
         capture, reconnects = camera.cap, camera.reconnects
-        while time.monotonic()-start < args.seconds:
+        while args.seconds == 0 or time.monotonic()-start < args.seconds:
             if controller:
                 controller.heartbeat()
             frame = camera.read(args.downsample)
@@ -115,10 +119,34 @@ def main():
                 raise RuntimeError('Camera changed; recalibration required')
             if now-received > .12:
                 raise RuntimeError('Camera frame too old')
+            # Preview and cancellation remain responsive during hold and centering.
+            if args.preview:
+                cv2.imshow('1D policy - q quits', frame)
+                if cv2.waitKey(1) & 255 in (27, ord('q')):
+                    aborted = True
+                    break
+            if centering_since is not None:
+                if now-centering_since >= 10:
+                    raise RuntimeError('Return to center timed out')
+                if controller:
+                    # A pending policy MOVE may temporarily prevent queuing center.
+                    controller.target(policy.mid)
+                if controller is None or controller.settled_at(policy.mid, now):
+                    tracker = PuckTracker()
+                    shot_start = hold_until = centering_since = None
+                    armed = False
+                    next_decision = now
+                    emit(event='ready_for_next_trial', trigger_y_mm=args.trigger_y_mm)
+                    print('READY FOR NEXT TRIAL: centered; return puck beyond trigger', flush=True)
+                continue
             if hold_until is not None:
                 if now >= hold_until:
+                    completed += 1
                     emit(event='trial_complete', outcome='unmeasured', reason='final_target_hold_finished')
-                    break
+                    if not args.continuous:
+                        break
+                    centering_since = now
+                    emit(event='returning_to_center', target_x_m=policy.mid)
                 continue
             candidates, _ = analyze_red(frame, hsv)
             eligible = []
@@ -137,14 +165,20 @@ def main():
                 if puck[1] >= args.trigger_y_mm/1000+.005:
                     armed = True
                 if shot_start is None and armed and puck[1] <= args.trigger_y_mm/1000 and puck[3] < -.04:
+                    shot_id += 1
                     shot_start = received
                     next_decision = now
                     emit(event='shot_started', monotonic_s=shot_start)
                 if shot_start is not None:
                     elapsed = now-shot_start
                     if elapsed >= m['episode_seconds'] or puck[3] >= 0:
+                        completed += 1
                         emit(event='trial_complete', outcome='unmeasured', reason='horizon_or_outgoing_puck')
-                        break
+                        if not args.continuous:
+                            break
+                        centering_since = now
+                        emit(event='returning_to_center', target_x_m=policy.mid)
+                        continue
                     if puck[1] <= m['defense_y']+.120:
                         hold_until = now+min(.5, (puck[1]-m['defense_y'])/max(.04, -puck[3])+.10)
                         emit(event='holding_final_target', until_monotonic_s=hold_until)
@@ -168,11 +202,6 @@ def main():
                                      frame_age_ms=(now-received)*1000, queued=queued,
                                      decision_lateness_ms=late*1000)
                         emit(**entry)
-            if args.preview:
-                cv2.imshow('1D policy - q quits', frame)
-                if cv2.waitKey(1) & 255 in (27, ord('q')):
-                    aborted = True
-                    break
     except KeyboardInterrupt:
         aborted = True
         raise

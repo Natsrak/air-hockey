@@ -70,9 +70,55 @@ it at least 5 mm beyond that line. Start the puck on the opponent side of this
 trigger. `--trigger-y-mm` can change the trigger, but also changes the policy's
 physical state at episode time zero relative to training.
 
-The process ends after one trial. Re-run for another; this version homes and
-calibrates each time. It does not classify real contact or automatically recover
+Without `--continuous`, the process ends after one trial. Re-run for another;
+single-shot invocations home and calibrate each time. It does not classify real contact or automatically recover
 and launch another shot. All end-of-trial outcomes are labeled **unmeasured**.
+
+## Continuous shots with return to center
+
+Select an exported model from `decision_making/hardware/models`:
+
+```sh
+bash decision_making/hardware/run_continuous.sh interception_1d_banks_size_8.npz
+```
+
+The launcher requires a model argument. Bare filenames resolve in `models`;
+absolute paths and paths containing `/` resolve from your calling directory.
+The model must satisfy the same policy contract as the single-shot runner.
+The launcher works from any directory when invoked using its full path.
+
+It defaults to powered execution on `/dev/ttyACM0`, camera `/dev/video0`, the
+existing Jetson camera configuration, and unlimited duration. Forward additional
+runner options to override these settings, for example:
+
+```sh
+bash decision_making/hardware/run_continuous.sh ./my_policy.npz \
+  --port /dev/ttyACM1 --seconds 600 --preview --log continuous.jsonl
+```
+
+Startup calibrates and homes once. After each shot, the runner preserves the
+final-target hold when applicable, returns to the trained midpoint, and waits
+for fresh stopped telemetry within 0.5 mm before printing `READY FOR NEXT TRIAL`.
+Centering times out after 10 seconds. No homing occurs between shots. Return the
+puck beyond the trigger line, then slide it toward defense after readiness;
+a fresh observation at least 5 mm beyond the trigger is required for each shot.
+Pucks crossing during centering are ignored. Continuous logs include `shot_id`
+and `completed` counts; outcomes remain **unmeasured**, not confirmed blocks.
+
+Ctrl+C, or Q/Escape in the preview, stops the session and releases resources.
+Camera, telemetry, serial, and active-shot tracking faults still abort the entire
+session. A finite `--seconds` limit includes waiting, holding, and centering after
+startup, and stops even if a shot is in progress.
+
+For camera-only continuous operation, use Python directly (omit `--execute`):
+
+```sh
+python3 -m decision_making.hardware.run_policy \
+  decision_making/hardware/models/interception_1d_banks_size_8.npz \
+  --continuous --seconds 0 --config puckIntercept/jetson_camera.json
+```
+
+This uses the stationary virtual mallet; it does not test physical centering.
 
 ## Control and observations
 
@@ -114,7 +160,7 @@ receipt time is not exposure time. There is no unverified latency extrapolation.
 The existing red-puck detector excludes the final 100 mm near the red mallet.
 At 120 mm ahead of the line, this runner stops issuing policy decisions and holds
 the last requested/accepted move until estimated arrival plus 100 ms (at most
-500 ms). It then requests STOP. This deliberate open-loop ending differs from
+500 ms). Single-shot mode then requests STOP; continuous mode returns to center. This deliberate open-loop ending differs from
 training and is a key hardware-test limitation. Earlier tracking loss aborts
 instead of inventing a puck state. Outgoing pucks and the three-second episode
 horizon also end the trial.
