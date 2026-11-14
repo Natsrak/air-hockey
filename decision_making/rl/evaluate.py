@@ -27,13 +27,15 @@ def load_agent(checkpoint_path: Path, device: str = 'cpu'):
     return agent, config
 
 
-def evaluate(agent, env, seeds: Sequence[int], *, reset_options=None) -> dict[str, float]:
+def evaluate(agent, env, seeds: Sequence[int], *, reset_options=None,
+             episode_records=None, observation_callback=None) -> dict[str, float]:
     """Measure deterministic actions on fixed seeds, without buffer writes."""
     if len(seeds) == 0:
         raise ValueError('At least one evaluation seed is required')
     returns, lengths, successes, timeouts = [], [], [], []
     shots = []
     return_results = []
+    match_results = []
     was_training = agent.network.training
     agent.network.eval()
     try:
@@ -41,11 +43,15 @@ def evaluate(agent, env, seeds: Sequence[int], *, reset_options=None) -> dict[st
             observation, _ = env.reset(seed=int(seed), options=reset_options)
             total, length = 0.0, 0
             while True:
+                if observation_callback is not None:
+                    observation_callback(observation.copy())
                 observation, reward, terminated, truncated, info = env.step(
                     agent.predict(observation))
                 total += float(reward)
                 length += 1
                 if terminated or truncated:
+                    if 'elapsed_seconds' in info:
+                        match_results.append(info)
                     returns.append(total)
                     lengths.append(length)
                     successes.append(bool(info.get('is_success', False)))
@@ -53,6 +59,17 @@ def evaluate(agent, env, seeds: Sequence[int], *, reset_options=None) -> dict[st
                     if 'successful_return' in info:
                         return_results.append(info)
                     timeouts.append(bool(truncated and not terminated))
+                    if episode_records is not None:
+                        episode_records.append(dict(
+                            seed=int(seed), shot_type=(reset_options or {}).get('shot_type',
+                                info.get('shot', {}).get('shot_type', 'unknown')),
+                            episode_return=total, length=length,
+                            success=bool(info.get('is_success', False)),
+                            goals_scored=int(info.get('goals_scored', 0)),
+                            goals_conceded=int(info.get('goals_conceded', 0)),
+                            contacted=bool(info.get('contacted', info.get('is_success', False))),
+                            successful_return=bool(info.get('successful_return', False)),
+                            timeout=bool(truncated and not terminated)))
                     break
     finally:
         agent.network.train(was_training)
@@ -76,6 +93,14 @@ def evaluate(agent, env, seeds: Sequence[int], *, reset_options=None) -> dict[st
             goal_scored_rate=sum(r['goals_scored'] for r in return_results) / count,
             goal_conceded_rate=sum(r['goals_conceded'] for r in return_results) / count,
         )
+    if match_results:
+        metrics.update({name + '_rate': sum(r['outcome'] == name for r in match_results) / count
+                        for name in ('win', 'loss', 'draw')})
+        metrics.update(goals_scored=sum(r['goals_scored'] for r in match_results),
+                       goals_conceded=sum(r['goals_conceded'] for r in match_results),
+                       mean_score_difference=sum(r['goals_scored'] - r['goals_conceded']
+                                                 for r in match_results) / count,
+                       timeout_rate=0.)
     for category in sorted({s['shot_type'] for s in shots}):
         group = [s for s in shots if s['shot_type'] == category]
         metrics[f'{category}_success_rate'] = sum(

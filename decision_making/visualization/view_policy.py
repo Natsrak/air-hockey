@@ -101,6 +101,8 @@ def status_text(environment, episode, seed, total, info, paused=False, launch=No
              f"time {info['state']['time']:.2f}s | reward {total:+.2f}",
              f"shot {info.get('shot', {}).get('shot_type', '?')} | "
              f"mode {info.get('controller_mode', '?')} | outcome {info.get('outcome') or '-'}"]
+    if 'elapsed_seconds' in info:
+        lines.append(f"match {info['elapsed_seconds']:.2f}s | score {info['score']} | server {info['server']}")
     if 'successful_return' in info:
         lines.append(f"contact {info['contacted']} | return {info['successful_return']} | "
                      f"goals {info['goals_scored']} | conceded {info['goals_conceded']}")

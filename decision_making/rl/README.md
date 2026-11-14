@@ -397,8 +397,29 @@ continues to require version 3.
 Actor transfer from non-continuous XY interception v3 to return v4 maps the eight
 common sensor inputs and initializes the four goal input columns to zero. Return
 to return maps all twelve inputs. Motion limits, workspace and control periods
-must match. The match environment still has no PPO or self-play adapter.
+must match. The joint-control match has no self-play adapter; `match_2d` supports PPO against a scripted opponent.
 
 Goal switches are planned hardware capability. Simulation supplies equivalent
 distinct goal events now; switch wiring, debouncing, transport and latency remain
 to be integrated. No contact flags or opponent tracking have been restored.
+
+## Scripted-opponent matches
+
+`Match2DEnv` (`match_2d`, interface version 4) provides two robot XY actions
+and the same twelve sensor/goal observations as return training. A deterministic
+opponent defends predicted crossings, approaches stationary pucks, strikes toward
+the robot goal, and recovers. Both mallets use bounded XY motion planners.
+Opponent state is not an actor input. Its speed and acceleration are saved in
+configuration/checkpoints (defaults 1.5 m/s and 7 m/s²).
+
+Matches last 30 seconds by default, with a seeded initial server and subsequent
+serves to the conceding player. Goals reward +1/-1; stalled rallies are not
+respawned. Evaluation reports wins, losses, draws, goals, and score difference;
+success rate means match win rate. A scheduled match ending is not a timeout
+failure. Cross-environment transfer is not supported for this environment.
+
+```sh
+.venv/bin/python -m decision_making.rl.train_ppo --config decision_making/rl/configs/match_2d.json
+.venv/bin/python -m decision_making.rl.evaluate PATH_TO_CHECKPOINT --episodes 100
+.venv/bin/python -m decision_making.visualization.view_policy PATH_TO_CHECKPOINT
+```

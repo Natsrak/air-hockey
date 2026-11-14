@@ -1,0 +1,242 @@
+"""Common-suite evaluation and empirical near-optimal policy pool selection."""
+from __future__ import annotations
+
+import argparse
+import hashlib
+from pathlib import Path
+import shutil
+import tempfile
+
+import numpy as np
+
+from .experiments import checksum, digest, read, write
+
+
+def schedule(suite):
+    count, start = suite['episodes'], suite['seed_start']
+    if type(count) is not int or count < 1 or type(start) is not int or start < 0:
+        raise ValueError('Invalid evaluation seed range')
+    kinds = ('direct', 'left_bank', 'right_bank')
+    weights = np.array([.4, .3, .3])
+    counts = np.floor(weights * count).astype(int)
+    for index in np.argsort(-(weights * count - counts), kind='stable')[:count-sum(counts)]:
+        counts[index] += 1
+    shots = [kind for kind, n in zip(kinds, counts) for _ in range(n)]
+    # Stable interleaving, independent of the candidate and its training RNG.
+    np.random.default_rng(0).shuffle(shots)
+    return [dict(seed=start+i, shot_type=kind) for i, kind in enumerate(shots)]
+
+
+def aggregate(records):
+    def mean(key):
+        return float(np.mean([r[key] for r in records]))
+    return dict(mean_return=mean('episode_return'), success_rate=mean('success'),
+                goal_scored_rate=mean('goals_scored'), goal_conceded_rate=mean('goals_conceded'),
+                timeout_rate=mean('timeout'), contact_rate=mean('contacted'),
+                successful_return_rate=mean('successful_return'), mean_length=mean('length'))
+
+
+def summarize(records, bootstrap_samples=1000):
+    result = aggregate(records)
+    result['by_shot'] = {kind: aggregate([r for r in records if r['shot_type'] == kind])
+                         for kind in sorted({r['shot_type'] for r in records})}
+    # Stratified resampling retains the explicit shot-mixture proportions.
+    rng = np.random.default_rng(0)
+    groups = [[r for r in records if r['shot_type'] == kind] for kind in result['by_shot']]
+    keys = dict(mean_return='episode_return', success_rate='success',
+                goal_conceded_rate='goals_conceded')
+    intervals = {}
+    for metric, key in keys.items():
+        draws = np.zeros(bootstrap_samples)
+        for group in groups:
+            values = np.array([r[key] for r in group], dtype=float)
+            draws += values[rng.integers(len(group), size=(bootstrap_samples, len(group)))].sum(axis=1)
+        intervals[metric] = np.quantile(draws / len(records), [.025, .975]).tolist()
+    result['bootstrap_95_percent_intervals'] = intervals
+    return result
+
+
+def policy_hash(agent):
+    h = hashlib.sha256()
+    # Critic and optimizer differences do not constitute different deployed policies.
+    state = dict(agent.network.actor.state_dict())
+    state['log_std'] = agent.network.log_std
+    for key, tensor in sorted(state.items()):
+        array = tensor.detach().cpu().numpy()
+        h.update(key.encode())
+        h.update(str(array.shape).encode())
+        h.update(str(array.dtype).encode())
+        h.update(array.tobytes())
+    return h.hexdigest()
+
+
+def validate_interface(saved, common):
+    from decision_making.rl.train_ppo import make_env
+    from decision_making.rl.transfer import planned_xy_adapter
+    if saved['environment'] != common['environment'] or saved['interface_version'] != common['interface_version']:
+        raise ValueError('Candidate and suite environment/interface must match')
+    a, b = make_env(saved), make_env(common)
+    try:
+        source, target = planned_xy_adapter(saved, common, a, b)
+        if source != target:
+            raise ValueError('Candidate and suite observation/action semantics differ')
+    finally:
+        a.close()
+        b.close()
+
+
+def evaluate_candidates(candidates, common, suite, root, *, device='cpu',
+                        probe_limit=1024, bootstrap_samples=1000, probes=True):
+    from decision_making.rl.evaluate import load_agent, evaluate
+    from decision_making.rl.train_ppo import make_env, _resolve_config
+    root = Path(root)
+    root.mkdir(parents=True, exist_ok=False)
+    common = _resolve_config(common)
+    episodes = schedule(suite)
+    if probe_limit < 1 or bootstrap_samples < 1:
+        raise ValueError('Probe and bootstrap counts must be positive')
+    ordered = sorted(candidates, key=lambda x: x['id'])
+    if len({x['id'] for x in ordered}) != len(ordered):
+        raise ValueError('Duplicate candidate IDs')
+    write(root / 'suite.json', dict(config=common, schedule=episodes))
+    report, reservoir, seen = [], [], 0
+    rng = np.random.default_rng(0)
+
+    def observe(obs):
+        nonlocal seen
+        seen += 1
+        if len(reservoir) < probe_limit:
+            reservoir.append(obs.copy())
+        else:
+            i = int(rng.integers(seen))
+            if i < probe_limit:
+                reservoir[i] = obs.copy()
+
+    for i, candidate in enumerate(ordered):
+        if checksum(candidate['checkpoint']) != candidate['checkpoint_sha256']:
+            raise ValueError('Candidate checkpoint checksum mismatch')
+        agent, saved = load_agent(Path(candidate['checkpoint']), device=device)
+        validate_interface(saved, common)
+        env = make_env(common)
+        records = []
+        try:
+            for episode in episodes:
+                evaluate(agent, env, [episode['seed']],
+                         reset_options={'shot_type': episode['shot_type']}, episode_records=records,
+                         observation_callback=observe if probes else None)
+        finally:
+            env.close()
+        record_path = root / f'episodes_{i:04d}.json'
+        write(record_path, records)
+        report.append(dict(candidate, policy_sha256=policy_hash(agent),
+                           validation=summarize(records, bootstrap_samples),
+                           episode_records=str(record_path.resolve())))
+    distances = np.zeros((len(report), len(report)))
+    if probes and reservoir:
+        observations = np.asarray(reservoir)
+        np.savez_compressed(root / 'probes.npz', observations=observations)
+        actions = []
+        for candidate in ordered:
+            agent, _ = load_agent(Path(candidate['checkpoint']), device=device)
+            actions.append(np.asarray([agent.predict(obs) for obs in observations]))
+        for i in range(len(actions)):
+            for j in range(i):
+                distances[i, j] = distances[j, i] = float(np.mean((actions[i]-actions[j])**2))
+    result = dict(format_version=1, suite=episodes, config=common,
+                  candidates=report, distances=distances.tolist(),
+                  diversity_metric='mean squared normalized action disagreement',
+                  probe_count=len(reservoir), observations_seen=seen)
+    write(root / 'evaluation.json', result)
+    return result
+
+
+def select_candidates(evaluation, rules):
+    candidates = evaluation['candidates']
+    is_return = evaluation['config']['environment'] == 'return_2d'
+    metric = 'mean_return' if is_return else 'success_rate'
+    score = lambda i: candidates[i]['validation'][metric]
+    eligible = []
+    reasons = {}
+    for i, c in enumerate(candidates):
+        v = c['validation']
+        good = ((v['mean_return'] > rules['min_return'] and
+                 v['goal_conceded_rate'] <= rules['max_conceded_rate']) if is_return else
+                v['success_rate'] >= rules['min_success_rate'])
+        if good:
+            eligible.append(i)
+        else:
+            reasons[c['id']] = 'quality threshold not met'
+    if eligible:
+        best = max(score(i) for i in eligible)
+        near = []
+        for i in eligible:
+            if score(i) >= best-rules['tolerance']:
+                near.append(i)
+            else:
+                reasons[candidates[i]['id']] = 'outside near-optimal tolerance'
+        eligible = sorted(near, key=lambda i: (-score(i), candidates[i]['id']))
+    unique, hashes = [], set()
+    for i in eligible:
+        h = candidates[i]['policy_sha256']
+        if h in hashes:
+            reasons[candidates[i]['id']] = 'duplicate policy weights'
+        else:
+            hashes.add(h)
+            unique.append(i)
+    selected, selections = [], []
+    distances = np.asarray(evaluation['distances'])
+    while unique and len(selected) < rules['max_size']:
+        distance = lambda i: min(float(distances[i, j]) for j in selected) if selected else 0.
+        winner = min(unique, key=lambda i: (-distance(i), -score(i), candidates[i]['id']))
+        selections.append(dict(candidates[winner], selection_reason=(
+            'highest qualifying score' if not selected else 'maximum minimum action disagreement'),
+            min_action_disagreement=distance(winner)))
+        selected.append(winner)
+        unique.remove(winner)
+    for i in unique:
+        reasons[candidates[i]['id']] = 'pool capacity reached'
+    return dict(selected=selections, excluded=reasons,
+                target_met=len(selected) >= rules['min_size'], rules=rules)
+
+
+def export_pool(evaluation, rules, root):
+    root = Path(root).resolve()
+    if root.exists():
+        raise FileExistsError(root)
+    root.parent.mkdir(parents=True, exist_ok=True)
+    staging = Path(tempfile.mkdtemp(prefix='.pool-', dir=root.parent))
+    selection = select_candidates(evaluation, rules)
+    for i, candidate in enumerate(selection['selected']):
+        source = candidate['checkpoint']
+        if checksum(source) != candidate['checkpoint_sha256']:
+            raise ValueError('Candidate changed before pool export')
+        target = root / f'policy_{i:02d}.pt'
+        staged = staging / target.name
+        shutil.copyfile(source, staged)
+        if checksum(staged) != candidate['checkpoint_sha256']:
+            raise ValueError('Candidate changed while copying')
+        candidate['original_checkpoint'] = source
+        candidate['checkpoint'] = str(target.resolve())
+    result = dict(format_version=1, label=(
+        'return-drill candidates for future self-play' if evaluation['config']['environment'] == 'return_2d'
+        else 'interception transfer parents'),
+        evaluation_sha256=digest(evaluation), **selection)
+    write(staging / 'pool.json', result)
+    staging.rename(root)
+    return result
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--candidates', type=Path, required=True)
+    parser.add_argument('--config', type=Path, required=True)
+    parser.add_argument('--suite', type=Path, required=True)
+    parser.add_argument('--output-dir', type=Path, required=True)
+    parser.add_argument('--device', default='cpu')
+    args = parser.parse_args()
+    evaluate_candidates(read(args.candidates)['candidates'], read(args.config), read(args.suite),
+                        args.output_dir, device=args.device)
+
+
+if __name__ == '__main__':
+    main()

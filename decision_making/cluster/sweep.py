@@ -3,14 +3,9 @@ from __future__ import annotations
 
 import argparse
 import copy
-import csv
-import hashlib
 import json
-import math
 import os
 from pathlib import Path
-import subprocess
-import sys
 
 
 def sample_config(trial, base, space):
@@ -37,97 +32,115 @@ def sample_config(trial, base, space):
 
 
 def final_score(run, metric, total_steps):
-    summary = json.loads((run / 'summary.json').read_text())
-    if summary['environment_steps'] != total_steps:
-        raise ValueError('Trial did not finish its training budget')
-    with (run / 'metrics.csv').open() as stream:
-        rows = list(csv.DictReader(stream))
-    if not rows or int(rows[-1]['environment_steps']) != total_steps:
-        raise ValueError('Missing final evaluation')
-    value = float(rows[-1][metric])
-    if not math.isfinite(value):
-        raise ValueError(f'Nonfinite final {metric}')
-    return value
+    from .experiments import final_metrics
+    return final_metrics(run, total_steps)[metric]
+
+
+def run_sweep(base, space, root, *, study_name='ppo', trials=5, total_steps=200000,
+              metric=None, device='cpu', init=None, storage_url=None, journal=None,
+              export_only=False):
+    import optuna
+    from .experiments import (initialization, source_config, code_fingerprint, digest,
+                              run_experiment, write)
+    from decision_making.rl.train_ppo import _resolve_config, validate_device
+    base = _resolve_config(copy.deepcopy(base))
+    init = init or initialization()
+    if init['mode'] == 'transfer':
+        if any(key.startswith('network.') for key in space):
+            raise ValueError('Transfer sweeps inherit architecture; remove network search parameters')
+        base['network'] = source_config(init)['network']
+    base['training']['total_steps'] = total_steps
+    base['early_stopping']['enabled'] = False
+    metric = metric or ('success_rate' if base['environment'].startswith('interception') else 'mean_return')
+    if total_steps < 1 or trials < 1:
+        raise ValueError('trials and total_steps must be positive')
+    contract = dict(base=base, space=space, metric=metric, initialization=init,
+                    code_fingerprint=code_fingerprint(), version=2)
+    name = f'{study_name}-{digest(contract)[:16]}'
+    root = Path(root).expanduser().resolve()
+    root.mkdir(parents=True, exist_ok=True)
+    if storage_url:
+        if journal or storage_url.startswith('sqlite:'):
+            raise ValueError('Use PostgreSQL/MySQL or a journal, not both; SQLite is unsupported')
+        storage = optuna.storages.RDBStorage(storage_url, heartbeat_interval=60, grace_period=180)
+    else:
+        from optuna.storages.journal import JournalFileBackend
+        journal = Path(journal or root / 'journal.log').expanduser().resolve()
+        journal.parent.mkdir(parents=True, exist_ok=True)
+        storage = optuna.storages.JournalStorage(JournalFileBackend(str(journal)))
+    study = optuna.create_study(study_name=name, storage=storage, direction='maximize',
+        load_if_exists=True, sampler=optuna.samplers.TPESampler(constant_liar=True),
+        pruner=optuna.pruners.NopPruner())
+    print(f'Study: {name}', flush=True)
+
+    def objective(trial):
+        config = _resolve_config(sample_config(trial, base, space))
+        trial_root = root / name / f'trial_{trial.number:06d}'
+        trial.set_user_attr('resolved_config', config)
+        trial.set_user_attr('artifact_directory', str(trial_root))
+        trial.set_user_attr('initialization', init)
+        trial.set_user_attr('slurm_job_id', os.environ.get('SLURM_JOB_ID'))
+        result = run_experiment(config, init, trial_root, device)
+        write(trial_root / 'contract.json', contract)
+        for key in ('run_directory', 'checkpoint', 'checkpoint_sha256', 'metrics', 'seed',
+                    'elapsed_seconds', 'target_steps', 'inherited_steps'):
+            trial.set_user_attr(key, result[key])
+        return result['metrics'][metric]
+
+    if not export_only:
+        validate_device(device)
+        study.optimize(objective, n_trials=trials, n_jobs=1, gc_after_trial=True)
+    candidates = []
+    for trial in study.trials:
+        if trial.state != optuna.trial.TrialState.COMPLETE:
+            continue
+        a = trial.user_attrs
+        candidates.append(dict(id=f'{name}:{trial.number}', score=trial.value,
+            config=a['resolved_config'], initialization=a['initialization'],
+            **{k: a[k] for k in ('checkpoint', 'checkpoint_sha256', 'metrics', 'seed',
+                'run_directory', 'elapsed_seconds', 'target_steps', 'inherited_steps')}))
+    write(root / 'candidates.json', dict(format_version=1, study_name=name,
+                                       contract=contract, candidates=candidates))
+    return candidates
 
 
 def main():
+    from .experiments import initialization, read, write, ranked_candidates
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--config', type=Path, default=Path('decision_making/rl/configs/return_2d.json'))
     parser.add_argument('--space', type=Path, default=Path('decision_making/cluster/search_space.json'))
     parser.add_argument('--output-root', type=Path, default=Path('decision_making/runs/sweeps'))
     parser.add_argument('--study-name', default='ppo')
-    parser.add_argument('--storage-url', default=os.environ.get('OPTUNA_STORAGE_URL'),
-                        help='PostgreSQL/MySQL URL for concurrent multi-node workers')
-    parser.add_argument('--journal', type=Path, help='Single-host journal; default under output root')
-    parser.add_argument('--trials', type=int, default=5, help='Additional trials per worker invocation')
+    parser.add_argument('--storage-url', default=os.environ.get('OPTUNA_STORAGE_URL'))
+    parser.add_argument('--journal', type=Path)
+    parser.add_argument('--source-checkpoint', type=Path)
+    parser.add_argument('--reset-exploration', action='store_true')
+    parser.add_argument('--trials', type=int, default=5)
     parser.add_argument('--total-steps', type=int, default=200000)
-    parser.add_argument('--metric', choices=['mean_return', 'success_rate'], default='mean_return')
+    parser.add_argument('--metric', choices=['mean_return', 'success_rate'])
     parser.add_argument('--device', default='cpu')
-    parser.add_argument('--export-best', type=Path, help='Export a completed winner and exit')
+    parser.add_argument('--export-best', type=Path)
+    parser.add_argument('--export-shortlist', type=Path)
+    parser.add_argument('--top-k', type=int, default=3)
     args = parser.parse_args()
-    if args.trials < 1 or args.total_steps < 1:
-        parser.error('trials and total-steps must be positive')
-    if args.storage_url and args.journal:
-        parser.error('choose storage-url or journal, not both')
-    import optuna
-    from decision_making.rl.train_ppo import load_config, _resolve_config, validate_device
-
-    base = load_config(args.config)
-    base['training']['total_steps'] = args.total_steps
-    base['early_stopping']['enabled'] = False
-    space = json.loads(args.space.read_text())
-    # Prevent accidental mixing of tasks, budgets, objectives or search spaces.
-    contract = dict(base=base, space=space, metric=args.metric, version=1)
-    digest = hashlib.sha256(json.dumps(contract, sort_keys=True).encode()).hexdigest()[:16]
-    study_name = f'{args.study_name}-{digest}'
-    root = args.output_root.expanduser().resolve()
-    root.mkdir(parents=True, exist_ok=True)
-    if args.storage_url:
-        if args.storage_url.startswith('sqlite:'):
-            parser.error('Use PostgreSQL/MySQL for multi-node storage, or a single-host journal')
-        storage = optuna.storages.RDBStorage(args.storage_url, heartbeat_interval=60,
-                                            grace_period=180)
-    else:
-        from optuna.storages.journal import JournalFileBackend
-        journal = (args.journal or root / 'journal.log').expanduser().resolve()
-        journal.parent.mkdir(parents=True, exist_ok=True)
-        storage = optuna.storages.JournalStorage(JournalFileBackend(str(journal)))
-    study = optuna.create_study(study_name=study_name, storage=storage,
-        direction='maximize', load_if_exists=True,
-        sampler=optuna.samplers.TPESampler(constant_liar=True),
-        pruner=optuna.pruners.NopPruner())
-    print(f'Study: {study_name}', flush=True)
-    if args.export_best:
-        winner = study.best_trial
-        args.export_best.parent.mkdir(parents=True, exist_ok=True)
-        args.export_best.write_text(json.dumps(winner.user_attrs['resolved_config'], indent=2) + '\n')
-        print(f'Exported trial {winner.number}, {args.metric}={winner.value} to {args.export_best}')
-        return
-    validate_device(args.device)
-
-    def objective(trial):
-        config = _resolve_config(sample_config(trial, base, space))
-        trial_root = root / study_name / f'trial_{trial.number:06d}'
-        trial_root.mkdir(parents=True, exist_ok=False)
-        config_path = trial_root / 'config.json'
-        config_path.write_text(json.dumps(config, indent=2) + '\n')
-        (trial_root / 'contract.json').write_text(json.dumps(contract, indent=2) + '\n')
-        trial.set_user_attr('resolved_config', config)
-        trial.set_user_attr('artifact_directory', str(trial_root))
-        trial.set_user_attr('slurm_job_id', os.environ.get('SLURM_JOB_ID'))
-        command = [sys.executable, '-u', '-m', 'decision_making.rl.train_ppo',
-                   '--config', str(config_path), '--output-root', str(trial_root / 'runs'),
-                   '--device', args.device]
-        with (trial_root / 'training.log').open('w') as log:
-            subprocess.run(command, stdout=log, stderr=subprocess.STDOUT, check=True)
-        runs = list((trial_root / 'runs').iterdir())
-        if len(runs) != 1:
-            raise ValueError('Expected exactly one training run per trial')
-        trial.set_user_attr('run_directory', str(runs[0]))
-        return final_score(runs[0], args.metric, args.total_steps)
-
-    # A failing child marks FAIL and stops this worker so configuration errors are visible.
-    study.optimize(objective, n_trials=args.trials, n_jobs=1, gc_after_trial=True)
+    if args.top_k < 1:
+        parser.error('top-k must be positive')
+    candidates = run_sweep(read(args.config), read(args.space), args.output_root,
+        study_name=args.study_name, trials=args.trials, total_steps=args.total_steps,
+        metric=args.metric, device=args.device,
+        init=initialization(args.source_checkpoint, args.reset_exploration),
+        storage_url=args.storage_url, journal=args.journal,
+        export_only=bool(args.export_best or args.export_shortlist))
+    if args.export_best or args.export_shortlist:
+        if not candidates:
+            parser.error('No completed trials to export')
+        ranked = ranked_candidates(candidates, args.top_k)
+        if args.export_best:
+            write(args.export_best, ranked[0]['config'])
+            # Preserve the trainer-compatible JSON and add required transfer provenance beside it.
+            write(args.export_best.with_suffix('.initialization.json'), ranked[0]['initialization'])
+        if args.export_shortlist:
+            write(args.export_shortlist, dict(format_version=1, candidates=ranked))
 
 
 if __name__ == '__main__':

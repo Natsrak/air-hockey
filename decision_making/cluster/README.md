@@ -171,3 +171,11 @@ Once implemented, invoke `SELF_PLAY_MODULE=decision_making.rl.train_self_play
 sbatch decision_making/cluster/self_play.sbatch ...`. That example module does
 not exist yet. The sweep currently rejects the match environment through the
 trainer's config validation; extending its objective comes after this wrapper.
+
+## Staged transfer campaigns
+
+See [CAMPAIGNS.md](CAMPAIGNS.md) for interception-to-return transfer searches,
+repeated-seed confirmation, common-suite validation, and diverse policy-pool
+export. Start with `campaign prepare --stage pilot`; preparation only prints the
+submission command. Optional dashboard dependencies are in
+`requirements-dashboard.txt`.

@@ -1,0 +1,27 @@
+{
+  "device": "cpu",
+  "pilot_steps": 10000,
+  "search_seed": 0,
+  "confirmation_seeds": [101, 102, 103],
+  "reset_exploration": false,
+  "interception": {
+    "config": "decision_making/rl/configs/interception_2d_banks.json",
+    "space": "decision_making/cluster/search_space.json",
+    "search_trials": 8, "search_steps": 200000, "confirm_steps": 200000, "top_k": 3,
+    "selection": {"min_success_rate": 0.8, "tolerance": 0.05, "max_size": 3, "min_size": 3}
+  },
+  "return": {
+    "config": "decision_making/rl/configs/return_2d.json",
+    "space": "decision_making/cluster/search_space.json",
+    "search_trials": 4, "scratch_trials": 4, "search_steps": 200000,
+    "confirm_steps": 1000000, "top_k": 2, "scratch_top_k": 1,
+    "selection": {"min_return": 0.0, "max_conceded_rate": 0.25, "tolerance": 0.1, "max_size": 5, "min_size": 3}
+  },
+  "evaluation": {
+    "development": {"seed_start": 10000, "episodes": 100},
+    "validation": {"seed_start": 20000, "episodes": 300},
+    "test": {"seed_start": 30000, "episodes": 600},
+    "probe_limit": 1024, "bootstrap_samples": 1000
+  },
+  "slurm": {"partition": "compsci", "cpus": 2, "mem_gb": 8, "time": "1-00:00:00", "concurrency": 1, "account": null, "gres": null}
+}

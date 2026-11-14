@@ -1,0 +1,114 @@
+"""Single-agent timed matches against a deterministic scripted opponent."""
+import math
+import numpy as np
+from gymnasium import spaces
+from .air_hockey_env import AirHockeyEnv
+from decision_making.physics.gantry_motion import CubicGantry2D, MotionLimits
+
+
+class Match2DEnv(AirHockeyEnv):
+    def __init__(self, *, episode_seconds=30., frame_skip=10,
+                 limits=MotionLimits(), opponent_speed=1.5,
+                 opponent_acceleration=7., render_mode=None):
+        if not all(np.isfinite(v) and v > 0 for v in
+                   (episode_seconds, opponent_speed, opponent_acceleration)):
+            raise ValueError('Duration and opponent motion limits must be positive and finite')
+        if render_mode is not None:
+            raise ValueError('Use the policy viewer for rendering')
+        super().__init__(frame_skip=frame_skip, limits=limits)
+        self.episode_seconds = float(episode_seconds)
+        self.max_episode_steps = math.ceil(episode_seconds / (self.dt * frame_skip))
+        self.opponent_motion = CubicGantry2D(self.opponent_bounds, opponent_speed,
+                                            opponent_acceleration)
+        self.action_space = spaces.Box(-1., 1., (2,), dtype=np.float32)
+        self.elapsed = 0.
+        self.controller_mode = 'defend'
+
+    def _serve(self, player):
+        super()._serve(player)
+        self.opponent_motion.reset(self.opponent_park)
+        self.controller_mode = 'defend'
+
+    def reset(self, *, seed=None, options=None):
+        # Seed once before choosing the server; the base reset initializes physics.
+        import gymnasium as gym
+        gym.Env.reset(self, seed=seed)
+        options = dict(options or {})
+        options.setdefault('server', self.np_random.choice(['robot', 'opponent']))
+        self.elapsed = 0.
+        self.controller_mode = 'defend'
+        obs, _ = super().reset(seed=seed, options=options)
+        self.opponent_motion.reset(self.opponent_park)
+        return obs, self._info()
+
+    def _opponent_target(self, s):
+        puck = np.array([s['puck_x'], s['puck_y']])
+        mallet = np.array([s['opponent_x'], s['opponent_y']])
+        radius = float(self.physics.model.geom('puck_geom').size[0])
+        gap = radius + float(self.physics.model.geom('mallet_geom').size[0]) + .01
+        target = np.array(self.opponent_park)
+        if puck[1] < self.length / 2:
+            self.controller_mode = 'recover'
+        elif s['puck_vy'] > .1:
+            self.controller_mode = 'defend'
+            t = max(0., (target[1] - puck[1]) / s['puck_vy'])
+            low, high = radius, self.width - radius
+            span = high - low
+            z = (puck[0] + s['puck_vx'] * t - low) % (2 * span)
+            target[0] = low + (z if z <= span else 2 * span - z)
+        else:
+            direction = np.array([self.center_x, 0.]) - puck
+            direction /= max(np.linalg.norm(direction), 1e-9)
+            behind = puck - direction * gap
+            if self.controller_mode == 'strike' or np.linalg.norm(mallet - behind) < .025:
+                self.controller_mode = 'strike'
+                target = puck + direction * .12
+            else:
+                self.controller_mode = 'approach'
+                target = behind
+        return np.clip(target, self.opponent_bounds[:, 0], self.opponent_bounds[:, 1])
+
+    def _info(self, goal=None, scorer=None, goal_state=None):
+        info = super()._info(goal, scorer, goal_state)
+        difference = self.score['robot'] - self.score['opponent']
+        info.update(state=self.physics.get_state(), elapsed_seconds=self.elapsed,
+                    controller_mode=self.controller_mode, goals_scored=self.score['robot'],
+                    goals_conceded=self.score['opponent'], is_success=difference > 0,
+                    outcome=('win' if difference > 0 else 'loss' if difference < 0 else 'draw')
+                    if self._finished else None)
+        return info
+
+    def step(self, action):
+        if self._finished:
+            raise RuntimeError('Call reset before stepping a new match')
+        action = np.asarray(action, dtype=float)
+        if action.shape != (2,) or not np.isfinite(action).all():
+            raise ValueError('Expected finite robot XY action')
+        target = self.bounds[:, 0] + (np.clip(action, -1, 1) + 1) * .5 * np.diff(self.bounds)[:, 0]
+        accepted = self.motion.command(target)
+        self.opponent_motion.command(self._opponent_target(self.physics.get_state()))
+        self.goal_scored = self.goal_conceded = False
+        goal = scorer = goal_state = None
+        reward = 0.
+        for _ in range(self.frame_skip):
+            robot, _ = self.motion.advance(self.dt)
+            opponent, _ = self.opponent_motion.advance(self.dt)
+            state = self.physics.step(mallet_target=tuple(robot), opponent_target=tuple(opponent))
+            self.elapsed += self.dt
+            goal = self.physics.check_goal()
+            if goal is not None:
+                goal_state = dict(state)
+                scorer = 'opponent' if goal == 'robot' else 'robot'
+                self.score[scorer] += 1
+                self.goal_scored = scorer == 'robot'
+                self.goal_conceded = not self.goal_scored
+                reward = 1. if self.goal_scored else -1.
+                self._serve(goal)
+                break
+            if self.elapsed >= self.episode_seconds - 1e-10:
+                break
+        self.steps += 1
+        self._finished = self.elapsed >= self.episode_seconds - 1e-10
+        info = self._info(goal, scorer, goal_state)
+        info['command_accepted'] = accepted
+        return self._observation(), reward, False, self._finished, info

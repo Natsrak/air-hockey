@@ -39,7 +39,7 @@ from .ppo_agent import PPOAgent
 DEFAULT_CONFIG = Path(__file__).with_name('configs') / 'interception_1d.json'
 RUNS_ROOT = Path(__file__).resolve().parents[1] / 'runs'
 METRIC_FIELDS = (
-    'environment_steps', 'update_count', 'actor_loss', 'critic_loss',
+    'environment_steps', 'update_count', 'win_rate', 'loss_rate', 'draw_rate', 'mean_score_difference', 'actor_loss', 'critic_loss',
     'approx_kl', 'clip_fraction', 'completed_episodes', 'mean_episode_return',
     'mean_episode_length', 'success_rate', 'mean_return', 'mean_length',
     'timeout_rate', 'evaluated_shots', 'contact_rate', 'successful_return_rate',
@@ -66,12 +66,12 @@ def _resolve_config(config: dict[str, Any]) -> dict[str, Any]:
                'network', 'ppo', 'training', 'early_stopping'}
     if set(config) - allowed:
         raise ValueError(f'Unknown configuration keys: {set(config) - allowed}')
-    expected_version = 4 if config.get('environment') == 'return_2d' else 3
+    expected_version = 4 if config.get('environment') in ('return_2d', 'match_2d') else 3
     if (type(config.get('interface_version')) is not int
             or config['interface_version'] != expected_version):
         raise ValueError(f'interface_version must be {expected_version}; observation contract changed. '
                          'Retrain legacy checkpoints.')
-    if config.get('environment') not in ('interception_1d', 'interception_2d', 'return_2d'):
+    if config.get('environment') not in ('interception_1d', 'interception_2d', 'return_2d', 'match_2d'):
         raise ValueError('Unsupported environment; choose interception_1d, interception_2d or return_2d')
 
     def integer(value, label, minimum=1):
@@ -128,6 +128,22 @@ def _resolve_config(config: dict[str, Any]) -> dict[str, Any]:
     integer(early_defaults['minimum_steps'], 'minimum_steps', 0)
     config['early_stopping'] = early_defaults
 
+    if config['environment'] == 'match_2d':
+        defaults = dict(episode_seconds=30., frame_skip=10, limits=asdict(MotionLimits()),
+                        opponent_speed=1.5, opponent_acceleration=7., render_mode=None)
+        kwargs = config.get('environment_kwargs', {})
+        if not isinstance(kwargs, dict) or set(kwargs) - set(defaults):
+            raise ValueError('Invalid match environment_kwargs')
+        defaults.update(kwargs)
+        defaults['limits'] = asdict(MotionLimits(**defaults['limits']))
+        integer(defaults['frame_skip'], 'frame_skip')
+        for key in ('episode_seconds', 'opponent_speed', 'opponent_acceleration'):
+            number(defaults[key], key, strict=True)
+        if defaults['render_mode'] is not None:
+            raise ValueError('Training environments must be headless')
+        config['environment_kwargs'] = defaults
+        return config
+
     defaults = dict(frame_skip=10, episode_seconds=3.0, defense_y=0.207645,
                     render_mode=None, limits=asdict(MotionLimits()),
                     shot_mixture=None, shot_speed_range=[.35, .65],
@@ -177,13 +193,14 @@ def make_env(config: dict[str, Any]):
     from .interception_env import Interception1DEnv
     from .interception_2d_env import Interception2DEnv
     from .return_2d_env import Return2DEnv
+    from .match_2d_env import Match2DEnv
 
     config = _resolve_config(config)
     kwargs = copy.deepcopy(config['environment_kwargs'])
     kwargs['limits'] = MotionLimits(**kwargs['limits'])
     env_class = {'interception_1d': Interception1DEnv,
                  'interception_2d': Interception2DEnv,
-                 'return_2d': Return2DEnv}[config['environment']]
+                 'return_2d': Return2DEnv, 'match_2d': Match2DEnv}[config['environment']]
     return env_class(**kwargs)
 
 def create_run_directory(config: dict[str, Any], *,
@@ -235,7 +252,7 @@ def create_run_directory(config: dict[str, Any], *,
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(data)
             sources[str(relative)] = hashlib.sha256(data).hexdigest()
-    observation_size = 12 if config['environment'] == 'return_2d' else 8
+    observation_size = 12 if config['environment'] in ('return_2d', 'match_2d') else 8
     metadata = {
         'created_utc': timestamp, 'device': str(device),
         'resumed_from': str(Path(resumed_from).resolve()) if resumed_from else None,

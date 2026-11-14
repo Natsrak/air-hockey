@@ -1,0 +1,2 @@
+# Optional viewer; training workers do not need this package.
+optuna-dashboard
