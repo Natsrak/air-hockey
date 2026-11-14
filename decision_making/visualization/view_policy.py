@@ -55,7 +55,48 @@ def list_runs(root: Path) -> None:
         print(f'No runs found in {root}')
 
 
-def status_text(environment, episode, seed, total, info, paused=False):
+def shot_options(args, env, environment):
+    """Resolve CLI shot controls into validated environment reset options."""
+    explicit = args.puck_position is not None or args.puck_velocity is not None
+    rail_parameters = any(value is not None for value in
+                          (args.rail_gap, args.launch_y, args.shot_speed))
+    custom = args.rail is not None or explicit or args.mallet_x is not None or rail_parameters
+    if not custom:
+        return None
+    if environment != 'interception_1d' or env.continuous:
+        raise ValueError('Custom shots require a single-shot interception_1d checkpoint')
+    if args.rail and explicit:
+        raise ValueError('--rail cannot be combined with --puck-position or --puck-velocity')
+    if rail_parameters and not args.rail:
+        raise ValueError('--rail-gap, --launch-y and --shot-speed require --rail')
+    if explicit and (args.puck_position is None or args.puck_velocity is None):
+        raise ValueError('Provide both --puck-position and --puck-velocity')
+    options = {'mallet_x': args.mallet_x if args.mallet_x is not None else
+               (env.limits.x_min + env.limits.x_max) / 2}
+    if args.rail:
+        gap = .005 if args.rail_gap is None else args.rail_gap
+        launch_y = .65 if args.launch_y is None else args.launch_y
+        speed = .5 if args.shot_speed is None else args.shot_speed
+        if not math.isfinite(gap) or gap <= 0:
+            raise ValueError('--rail-gap must be finite and positive')
+        if not math.isfinite(speed) or speed <= 0:
+            raise ValueError('--shot-speed must be finite and positive')
+        table = env.physics.model.geom('table')
+        radius = float(env.physics.model.geom_size[env.puck_geom, 0])
+        left, right = table.pos[0] - table.size[0], table.pos[0] + table.size[0]
+        if gap >= (right - left) / 2 - radius:
+            raise ValueError('--rail-gap must place the puck on the selected half of the table')
+        x = left + radius + gap if args.rail == 'left' else right - radius - gap
+        options.update(puck_position=(float(x), launch_y), puck_velocity=(0., -speed))
+    elif explicit:
+        options.update(puck_position=tuple(args.puck_position),
+                       puck_velocity=tuple(args.puck_velocity))
+    # Reuse the environment's position, velocity and motion-limit validation.
+    env.reset(seed=args.seed_start, options=options)
+    return options
+
+
+def status_text(environment, episode, seed, total, info, paused=False, launch=None):
     lines = [f'{environment} | episode {episode} | seed {seed}',
              f"time {info['state']['time']:.2f}s | reward {total:+.2f}",
              f"shot {info.get('shot', {}).get('shot_type', '?')} | "
@@ -65,16 +106,29 @@ def status_text(environment, episode, seed, total, info, paused=False):
                      f"goals {info['goals_scored']} | conceded {info['goals_conceded']}")
     else:
         lines.append(f"shot counts {info.get('shot_counts', {})}")
+    if launch is not None:
+        lines.append(f"launch position {launch['puck_position']} m | "
+                     f"velocity {launch['puck_velocity']} m/s | mallet x {launch['mallet_x']:.4f} m")
     lines.append(('PAUSED | ' if paused else '') + 'P pause | N next | R replay seed | Q quit')
     return '\n'.join(lines)
 
 
 def play(agent, env, environment, *, viewer=None, episodes=5, seed_start=10000,
-         speed=1., hold_seconds=.75, commands=None):
+         speed=1., hold_seconds=.75, commands=None, reset_options=None):
     """Run identical deterministic policy steps with or without a viewer."""
     commands = commands if commands is not None else SimpleQueue()
     episode, seed = 1, seed_start
-    obs, info = env.reset(seed=seed)
+    def reset(seed):
+        obs, info = env.reset(seed=seed, options=reset_options)
+        launch = None
+        if reset_options is not None:
+            state = info['state']
+            launch = dict(puck_position=(state['puck_x'], state['puck_y']),
+                          puck_velocity=(state['puck_vx'], state['puck_vy']),
+                          mallet_x=state['mallet_x'])
+        return obs, info, launch
+
+    obs, info, launch = reset(seed)
     total, paused, finished = 0., False, False
     hold_until = 0.
     summaries = []
@@ -97,7 +151,7 @@ def play(agent, env, environment, *, viewer=None, episodes=5, seed_start=10000,
                 if episodes and episode >= episodes:
                     break
                 episode, seed = episode + 1, seed + 1
-            obs, info = env.reset(seed=seed)
+            obs, info, launch = reset(seed)
             total, finished = 0., False
         sim_before = env.physics.data.time
         if not paused and not finished:
@@ -105,14 +159,14 @@ def play(agent, env, environment, *, viewer=None, episodes=5, seed_start=10000,
             total += float(reward)
             finished = terminated or truncated
             if finished:
-                summary = status_text(environment, episode, seed, total, info)
+                summary = status_text(environment, episode, seed, total, info, launch=launch)
                 print(summary.rsplit('\n', 1)[0], flush=True)
                 summaries.append({'seed': seed, 'reward': total, 'info': info})
                 hold_until = time.monotonic() + (hold_seconds if viewer else 0.)
         if viewer is not None:
             if hasattr(viewer, 'set_texts'):
                 viewer.set_texts((None, None, status_text(
-                    environment, episode, seed, total, info, paused), ''))
+                    environment, episode, seed, total, info, paused, launch), ''))
             viewer.sync()
             # Preserve the checkpoint's frame_skip and controller dynamics.
             duration = max(0., float(env.physics.data.time)-sim_before) / speed
@@ -134,6 +188,13 @@ def main(argv=None):
     parser.add_argument('--speed', type=float, default=1., help='playback speed, e.g. 0.25 or 2')
     parser.add_argument('--hold-seconds', type=float, default=.75, help='hold each final state before resetting')
     parser.add_argument('--headless', action='store_true', help='run without rendering or real-time delays')
+    parser.add_argument('--rail', choices=('left', 'right'), help='straight shot beside a side rail')
+    parser.add_argument('--rail-gap', type=float, help='puck-edge clearance in meters (default: .005)')
+    parser.add_argument('--launch-y', type=float, help='rail shot starting y in meters (default: .65)')
+    parser.add_argument('--shot-speed', type=float, help='rail shot speed in m/s (default: .5)')
+    parser.add_argument('--puck-position', type=float, nargs=2, metavar=('X', 'Y'))
+    parser.add_argument('--puck-velocity', type=float, nargs=2, metavar=('VX', 'VY'))
+    parser.add_argument('--mallet-x', type=float, help='starting mallet x in meters')
     args = parser.parse_args(argv)
     if args.episodes < 0 or args.seed_start < 0:
         parser.error('episodes and seed-start must be nonnegative')
@@ -161,6 +222,10 @@ def main(argv=None):
     kwargs = dict(episodes=args.episodes, seed_start=args.seed_start, speed=args.speed,
                   hold_seconds=args.hold_seconds)
     try:
+        try:
+            kwargs['reset_options'] = shot_options(args, env, config['environment'])
+        except ValueError as exc:
+            parser.error(str(exc))
         if args.headless:
             play(agent, env, config['environment'], **kwargs)
         else:

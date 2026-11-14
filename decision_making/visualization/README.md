@@ -63,3 +63,49 @@ validation without opening a window:
 As with the evaluation loader, use checkpoints you trust (`torch.load` reads the
 full training checkpoint). A checkpoint is reconstructed with the current local
 environment implementation; it does not execute the run's archived source.
+
+## Reproduce rail-hugging shots
+
+For a single-shot `interception_1d` checkpoint, launch a straight shot beside
+either rail and watch at quarter speed (replace `YOUR_RUN_DIRECTORY`):
+
+```bash
+.venv/bin/mjpython -m decision_making.visualization.view_policy \
+  decision_making/runs/YOUR_RUN_DIRECTORY \
+  --rail left --speed 0.25 --episodes 1 --hold-seconds 5
+
+.venv/bin/mjpython -m decision_making.visualization.view_policy \
+  decision_making/runs/YOUR_RUN_DIRECTORY \
+  --rail right --speed 0.25 --episodes 1 --hold-seconds 5
+```
+
+Rail presets default to 5 mm clearance between the puck edge and rail, launch
+`y=0.65 m`, and velocity `(0, -0.5) m/s`. Adjust with `--rail-gap`, `--launch-y`,
+and `--shot-speed`. Clearance must be positive and keep the puck on the selected
+half of the table. Coordinates use the robot-end bottom-left origin: +x runs
+across the table toward the right rail, and +y points away from the robot.
+
+For an exact launch, provide both position and velocity instead of `--rail`:
+
+```bash
+.venv/bin/mjpython -m decision_making.visualization.view_policy \
+  decision_making/runs/YOUR_RUN_DIRECTORY \
+  --puck-position 0.04 0.65 --puck-velocity 0 -0.5 \
+  --mallet-x 0.33 --speed 0.25
+```
+
+Custom shots start the mallet at the midpoint of its travel unless `--mallet-x`
+is supplied. All values are in meters or meters/second. Rail controls cannot be
+combined with explicit puck coordinates. Custom controls reject continuous and
+non-1D environments; checkpoint physics and controller settings are preserved.
+The overlay and terminal summary include launch position, velocity, mallet x,
+and contact/miss/timeout outcome. **R** repeats the current seed and shot; **N**
+and automatic episode resets retain the specified shot while advancing the seed.
+`--mallet-x` alone sets the paddle start while leaving shot sampling enabled.
+For headless checks, use `.venv/bin/python` and add `--headless --episodes 1`.
+
+These explicit shots bypass the training sampler's requirement that the puck
+cross within the mallet's travel limits. A near-rail miss can therefore expose a
+case absent from sampled evaluation. Playback uses current local simulation
+code; match the checkpoint and environment to the deployed system when comparing
+with real gantry behavior.
