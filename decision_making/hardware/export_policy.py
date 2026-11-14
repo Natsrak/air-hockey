@@ -16,15 +16,15 @@ def export(checkpoint_path, output_path):
     checkpoint = torch.load(io.BytesIO(source), map_location='cpu', weights_only=False)
     config = checkpoint['config']
     kw = config['environment_kwargs']
-    if (checkpoint.get('format_version') != 1 or config.get('interface_version') != 1
+    if (checkpoint.get('format_version') != 1 or config.get('interface_version') != 3
             or config['environment'] != 'interception_1d' or kw.get('continuous', False)
             or any(kw.get('initial_recovery_seconds', [0, 0]))):
         raise ValueError('Only single-shot interception_1d checkpoints are supported')
     env = make_env(config)
     try:
-        if env.observation_space.shape != (13,) or env.action_space.shape != (1,):
+        if env.observation_space.shape != (8,) or env.action_space.shape != (1,):
             raise ValueError('Unexpected environment interface')
-        meta = dict(format_version=1, interface='interception_1d_v1',
+        meta = dict(format_version=1, interface='interception_1d_v3',
                     source_sha256=hashlib.sha256(source).hexdigest(),
                     source_checkpoint=str(checkpoint_path),
                     training_steps=checkpoint['environment_steps'],
@@ -33,7 +33,7 @@ def export(checkpoint_path, output_path):
                     defense_y=env.defense_y, episode_seconds=env.episode_seconds,
                     control_period=env.dt*env.frame_skip, **vars(env.limits))
         observations = []
-        network = ActorCritic(13, 1, tuple(meta['hidden_sizes']))
+        network = ActorCritic(8, 1, tuple(meta['hidden_sizes']))
         network.load_state_dict(checkpoint['agent']['network'])
         network.eval()
         for seed in range(10):

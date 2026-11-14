@@ -21,7 +21,7 @@ def test_contract_and_reset(env):
     env.contacted = env.returned = True
     env.goals_scored = 1
     obs, info = env.reset(seed=12)
-    assert obs.shape == (19,)
+    assert obs.shape == (12,)
     assert not obs[-2:].any()
     assert not info['is_success'] and info['goals_scored'] == 0
     assert info['opponent_present'] is False
@@ -38,7 +38,7 @@ def test_real_contact_does_not_end_or_reward_and_policy_controls_recovery(env):
         if info['contacted']:
             break
     assert info['contacted'] and not info['successful_return']
-    assert obs[-2:].tolist() == [1., 0.]
+    assert obs.shape == (12,)
     before = env.physics.get_state()
     env.step([1., 1.])
     np.testing.assert_array_equal(env.xy_motion.target, env.bounds[:, 1])
@@ -54,7 +54,7 @@ def test_return_requires_contact_and_rewards_only_once(env):
     env.contacted = True
     obs, reward, done, truncated, info = cross()
     assert reward == .25 and not done and not truncated
-    assert info['successful_return'] and obs[-1] == 1
+    assert info['successful_return']
     assert cross()[1] == 0
 
 

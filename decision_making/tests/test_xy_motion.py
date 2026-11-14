@@ -71,7 +71,7 @@ def test_xy_legacy_config_rejected():
     from decision_making.rl.train_ppo import DEFAULT_CONFIG, load_config, make_env
     config = load_config(DEFAULT_CONFIG.with_name('interception_2d.json'))
     config['interface_version'] = 1
-    with pytest.raises(ValueError, match='Retrain legacy XY'):
+    with pytest.raises(ValueError, match='Retrain legacy'):
         make_env(config)
 
 

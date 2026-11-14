@@ -16,9 +16,9 @@ from decision_making.rl.air_hockey_env import TwoMalletAirHockeyEnv
 
 
 @pytest.mark.parametrize('cls,nq,nu,actions,observations', [
-    (Interception1DEnv, 4, 2, 1, 13),
-    (Interception2DEnv, 4, 2, 2, 17),
-    (TwoMalletAirHockeyEnv, 6, 4, 4, 20),
+    (Interception1DEnv, 4, 2, 1, 8),
+    (Interception2DEnv, 4, 2, 2, 8),
+    (TwoMalletAirHockeyEnv, 6, 4, 4, 12),
 ])
 def test_variants(cls, nq, nu, actions, observations):
     env = cls()

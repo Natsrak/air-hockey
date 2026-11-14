@@ -1,0 +1,156 @@
+# Run the trained 1D interception policy
+
+This standalone runner lives entirely in `decision_making`. It reuses existing
+camera calibration, detection, HOME, parking and limit verification helpers.
+It does not require changing or flashing the Pico firmware. The configured
+interrupt/HOME-only safety firmware used by the existing interception runner is
+required. Do not run another camera or serial controller process simultaneously.
+
+`models/interception_1d_banks.npz` is the exported actor from:
+
+```
+decision_making/runs/20261112T200304141957Z_interception_1d_seed0_banks/checkpoints/best.pt
+```
+
+Checkpoint: 143,360 training steps; recorded validation success 100/100 contacts.
+The artifact contains float32 actor weights, the physical observation contract,
+checkpoint SHA-256 and training metadata. It contains no pickle, optimizer or
+critic. The Jetson runtime needs only the existing NumPy, OpenCV and pySerial
+installation, not PyTorch, Gymnasium or MuJoCo. Runtime modules use Python 3.6
+syntax and NumPy operations available in the documented Jetson installation.
+Actual execution on that older installation still needs to be verified.
+
+## Transfer to the existing Jetson checkout
+
+From the Mac repository root, with the current `puckIntercept` deployment already
+installed at `~/air-hockey-intercept`, copy this additional directory:
+
+```sh
+ssh jetson@192.168.55.1 'mkdir -p ~/air-hockey-intercept/decision_making'
+rsync -av --exclude '__pycache__' decision_making/hardware/ \
+  jetson@192.168.55.1:air-hockey-intercept/decision_making/hardware/
+```
+
+The existing `puckIntercept/deploy.py` file list does **not** include these new
+files; the separate transfer above is necessary. No firmware upload is needed
+for this policy. The runner imports helpers from `puckIntercept`, `puckTracking`,
+`trajectory_planning` and `gantry`, so copying just the model is insufficient.
+If using a complete checkout instead, those dependencies are already present.
+The commands below use the camera config supplied by the existing deployment.
+
+On the Jetson, start with camera-only logging:
+
+```sh
+cd ~/air-hockey-intercept
+python3 -m decision_making.hardware.run_policy \
+  decision_making/hardware/models/interception_1d_banks.npz \
+  --config puckIntercept/jetson_camera.json --source /dev/video0 \
+  --seconds 60 --log policy-camera.jsonl
+```
+
+Add `--preview` if the Jetson has a graphical display. Log paths must not already
+exist. Camera-only mode opens no serial port and uses a stationary virtual mallet
+at center; it tests calibration, tracking and inference, not closed-loop motion.
+
+For one powered trial, with the normal physical homing prerequisites satisfied:
+
+```sh
+python3 -m decision_making.hardware.run_policy \
+  decision_making/hardware/models/interception_1d_banks.npz \
+  --config puckIntercept/jetson_camera.json --source /dev/video0 \
+  --execute --port /dev/ttyACM0 --seconds 60 --log policy-powered.jsonl
+```
+
+This command calibrates, homes, verifies workspace, sets the trained limits
+(1500 mm/s and 7000 mm/s² per motor), and parks at X=331.470, Y=207.645 mm.
+It then waits for the puck to cross Y=877.570 mm toward defense, after observing
+it at least 5 mm beyond that line. Start the puck on the opponent side of this
+trigger. `--trigger-y-mm` can change the trigger, but also changes the policy's
+physical state at episode time zero relative to training.
+
+The process ends after one trial. Re-run for another; this version homes and
+calibrates each time. It does not classify real contact or automatically recover
+and launch another shot. All end-of-trial outcomes are labeled **unmeasured**.
+
+## Control and observations
+
+The 13 inputs exactly follow `InterceptionEnv._observation()`:
+
+1. Puck X/Y and VX/VY.
+2. Mallet X/Y and VX/VY.
+3. Planner reference X/VX, accepted target X, remaining trajectory time.
+4. Elapsed time since the shot trigger.
+
+Inputs use the training normalization and SI units. Deterministic inference is
+`tanh(actor(observation))`. The single action maps onto X=59.864–603.076 mm;
+Y stays at 207.645 mm. Observation scaling is never silently changed to match a
+different hardware workspace. A firmware workspace that cannot contain the
+trained segment is rejected.
+
+Decisions target a 20 ms cadence, paced by fresh camera frames without catch-up
+bursts. Logs include actual lateness, frame age, observations, actions and accepted
+move durations. The serial worker streams state at 20 Hz to leave bandwidth for
+MOVE acknowledgements at 115200 baud. At most one MOVE awaits acknowledgement;
+decisions while it is pending do not accumulate a command backlog. Unchanged
+targets within 0.01 mm are suppressed. MOVE uses zero terminal speed and `t_ms=0`;
+the Pico selects the fastest feasible trajectory and can preempt its prior move.
+
+Mallet position comes from firmware step counts; velocity comes from its plan.
+These are not independent measurements of the physical mallet. The host rebuilds
+a cubic reference only after ACCEPTED, using the last accepted reference and
+returned arrival duration. The exact handoff time/polynomial are not streamed,
+so this reference is an approximation. Latency, missed steps and the simulation
+servo dynamics remain sim-to-real differences; the runner does not claim exact
+planner-state reconstruction or exposure-time synchronization.
+
+Velocity uses a short rolling fit, with resets for missing/ambiguous detections,
+nonmonotonic time, large gaps, implausible jumps and large fit residuals. Camera
+receipt time is not exposure time. There is no unverified latency extrapolation.
+
+The existing red-puck detector excludes the final 100 mm near the red mallet.
+At 120 mm ahead of the line, this runner stops issuing policy decisions and holds
+the last requested/accepted move until estimated arrival plus 100 ms (at most
+500 ms). It then requests STOP. This deliberate open-loop ending differs from
+training and is a key hardware-test limitation. Earlier tracking loss aborts
+instead of inventing a puck state. Outgoing pucks and the three-second episode
+horizon also end the trial.
+
+A separate serial worker requests STOP on stale main-loop heartbeat, telemetry,
+or MOVE acknowledgement (120 ms bounds), invalid state, rejected moves or malformed
+serial packets. It retains partial serial lines across short reads. Firmware-owned
+limit recovery is preserved; explicit Ctrl+C requests an operator stop. These
+software checks cannot guarantee a stop during USB/OS failure, and the camera
+watchdog is not a firmware watchdog. Existing firmware limits remain authoritative.
+
+## Export another supported checkpoint
+
+Run this on the development machine with the training dependencies:
+
+```sh
+.venv/bin/python -m decision_making.hardware.export_policy \
+  decision_making/runs/RUN/checkpoints/best.pt \
+  decision_making/hardware/models/another_policy.npz
+```
+
+Only version-1 single-shot `interception_1d` policies without recovery warmup are
+accepted. Continuous/recovery and 2D policies are rejected. The exporter reads the
+trusted PyTorch checkpoint once, constructs the local environment contract,
+checks NumPy/PyTorch action equivalence on ten simulated rollouts, and exclusively
+creates the output after validation. Existing artifacts are never overwritten.
+Local environment source must still match the checkpoint's observation semantics.
+
+## Local verification
+
+```sh
+.venv/bin/python -m pytest decision_making/tests/test_hardware_policy.py \
+  decision_making/tests/test_interception.py \
+  decision_making/tests/test_rl_coordinates.py \
+  decision_making/tests/test_robust_interception.py -q
+```
+
+The bundled actor matched PyTorch within 1.2e-7 over 475 rollout observations.
+A separate NumPy-policy replay achieved 100 contacts in 100 evaluation shots
+(seeds 10000–10099) using the current local simulation. See
+`models/validation.json` for the replay and development-machine timing result.
+This is simulation evidence only. No Jetson transfer, camera test, powered move
+or physical interception has been performed as part of this implementation.

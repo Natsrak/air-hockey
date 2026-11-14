@@ -23,12 +23,12 @@ def small_config():
 
 
 @pytest.mark.parametrize('environment,obs_size,action_size', [
-    ('interception_1d', 13, 1), ('interception_2d', 17, 2), ('return_2d', 19, 2),
+    ('interception_1d', 8, 1), ('interception_2d', 8, 2), ('return_2d', 12, 2),
 ])
 def test_real_environment_update_and_checkpoint(tmp_path, environment, obs_size, action_size):
     config = small_config()
     config['environment'] = environment
-    config['interface_version'] = 1 if environment == 'interception_1d' else 2
+    config['interface_version'] = 4 if environment == 'return_2d' else 3
     env = make_env(config)
     try:
         agent = PPOAgent(obs_size, action_size, config)
@@ -234,14 +234,14 @@ def test_early_stopping_warmup_reset_and_checkpoint(tmp_path, monkeypatch):
     # Changing the stopping rule is permitted and resets accumulated evidence.
     changed = copy.deepcopy(config)
     changed['early_stopping']['enabled'] = False
-    agent = PPOAgent(13, 1, changed)
+    agent = PPOAgent(8, 1, changed)
     restored = load_checkpoint(checkpoint, agent, changed)
     assert restored['early_stopping_streak'] == 0
 
 
 def test_legacy_checkpoint_can_enable_early_stopping(tmp_path):
     config = small_config()
-    agent = PPOAgent(13, 1, config)
+    agent = PPOAgent(8, 1, config)
     path = tmp_path / 'old.pt'
     save_checkpoint(path, agent, config, environment_steps=0, update_count=0,
                     best_success_rate=0.)
@@ -266,7 +266,7 @@ def test_invalid_early_stopping(tmp_path, early):
         load_config(path)
 
 
-@pytest.mark.parametrize('dimension,size', [('1d', 16), ('2d', 20)])
+@pytest.mark.parametrize('dimension,size', [('1d', 8), ('2d', 8)])
 def test_recovery_training_config_and_checkpoint(tmp_path, dimension, size):
     from decision_making.rl.train_ppo import train
     from decision_making.rl.evaluate import load_agent

@@ -66,10 +66,11 @@ def _resolve_config(config: dict[str, Any]) -> dict[str, Any]:
                'network', 'ppo', 'training', 'early_stopping'}
     if set(config) - allowed:
         raise ValueError(f'Unknown configuration keys: {set(config) - allowed}')
-    expected_version = 1 if config.get('environment') == 'interception_1d' else 2
-    if type(config.get('interface_version')) is not int or config['interface_version'] != expected_version:
-        raise ValueError(f'interface_version must be {expected_version}; XY environments now use '
-                         'a coordinated CoreXY planner. Retrain legacy XY checkpoints.')
+    expected_version = 4 if config.get('environment') == 'return_2d' else 3
+    if (type(config.get('interface_version')) is not int
+            or config['interface_version'] != expected_version):
+        raise ValueError(f'interface_version must be {expected_version}; observation contract changed. '
+                         'Retrain legacy checkpoints.')
     if config.get('environment') not in ('interception_1d', 'interception_2d', 'return_2d'):
         raise ValueError('Unsupported environment; choose interception_1d, interception_2d or return_2d')
 
@@ -222,7 +223,7 @@ def create_run_directory(config: dict[str, Any], *,
             versions[package] = None
     # Snapshot source/XML as well: git diff does not capture untracked files.
     sources = {}
-    for folder in ('rl', 'physics'):
+    for folder in ('rl', 'physics', 'hardware'):
         for source in sorted((repo / 'decision_making' / folder).rglob('*')):
             if source.is_relative_to(output_root):
                 continue
@@ -234,13 +235,7 @@ def create_run_directory(config: dict[str, Any], *,
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(data)
             sources[str(relative)] = hashlib.sha256(data).hexdigest()
-    kwargs = config['environment_kwargs']
-    if config['environment'] == 'interception_1d':
-        observation_size = 13 + 3 * kwargs['continuous']
-    else:
-        planned = kwargs['continuous'] or kwargs['initial_recovery_seconds'][1] > 0
-        observation_size = (9 + 8 * planned + 3 * kwargs['continuous']
-                            + 2 * (config['environment'] == 'return_2d'))
+    observation_size = 12 if config['environment'] == 'return_2d' else 8
     metadata = {
         'created_utc': timestamp, 'device': str(device),
         'resumed_from': str(Path(resumed_from).resolve()) if resumed_from else None,

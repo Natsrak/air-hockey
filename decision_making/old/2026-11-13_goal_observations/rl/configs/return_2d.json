@@ -1,0 +1,53 @@
+{
+  "interface_version": 3,
+  "environment": "return_2d",
+  "seed": 0,
+  "environment_kwargs": {
+    "frame_skip": 10,
+    "episode_seconds": 6.0,
+    "shot_mixture": {
+      "direct": 0.4,
+      "left_bank": 0.3,
+      "right_bank": 0.3
+    },
+    "shot_speed_range": [
+      0.6,
+      1.4
+    ],
+    "launch_y_range": [
+      0.75,
+      1.15
+    ],
+    "randomize_mallet": true
+  },
+  "network": {
+    "hidden_sizes": [
+      32,
+      32
+    ]
+  },
+  "ppo": {
+    "learning_rate": 0.0003,
+    "gamma": 0.99,
+    "gae_lambda": 0.95,
+    "clip_epsilon": 0.2,
+    "rollout_steps": 2048,
+    "update_epochs": 10,
+    "batch_size": 64,
+    "value_loss_coefficient": 0.5,
+    "max_grad_norm": 0.5
+  },
+  "training": {
+    "total_steps": 1000000,
+    "evaluate_every_updates": 5,
+    "evaluation_seed_start": 10000,
+    "evaluation_episodes": 100,
+    "checkpoint_every_updates": 25
+  },
+  "early_stopping": {
+    "enabled": false,
+    "target_success_rate": 0.98,
+    "consecutive_evaluations": 5,
+    "minimum_steps": 40000
+  }
+}

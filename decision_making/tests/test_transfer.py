@@ -53,7 +53,7 @@ def source_checkpoint(tmp_path):
     return checkpoint, agent, config
 
 
-def test_transfer_preserves_actions_rescales_time_and_resets_training(source_checkpoint, tmp_path):
+def test_transfer_preserves_sensor_actions_and_resets_training(source_checkpoint, tmp_path):
     path, source, source_config = source_checkpoint
     original = path.read_bytes()
     target_config = config_for('return_2d')
@@ -66,22 +66,20 @@ def test_transfer_preserves_actions_rescales_time_and_resets_training(source_che
     restored = load_checkpoint(output, target, target_config)
     assert restored['transfer_provenance']['source_environment_steps'] == 1234
     rng = np.random.default_rng(10)
-    for time in (0., .7, 2.9):
-        source_obs = rng.normal(size=17).astype(np.float32)
-        source_obs[8] = time / source_config['environment_kwargs']['episode_seconds']
-        target_obs = np.concatenate([source_obs, [1., 1.]]).astype(np.float32)
-        target_obs[8] = time / target_config['environment_kwargs']['episode_seconds']
-        np.testing.assert_allclose(source.predict(source_obs), target.predict(target_obs), atol=1e-7)
+    for _ in range(3):
+        observation = rng.normal(size=8).astype(np.float32)
+        np.testing.assert_allclose(source.predict(observation), target.predict(np.concatenate((observation, [1., 0., 3., 2.])).astype(np.float32)), atol=1e-7)
     torch.manual_seed(target_config['seed'])
     fresh = agent_for(target_config)
     for key, value in fresh.network.critic.state_dict().items():
         torch.testing.assert_close(value, target.network.critic.state_dict()[key], rtol=0, atol=0)
-    assert not target.network.actor[0].weight[:, -2:].any()
     assert path.read_bytes() == original
     report = json.loads((output.parent / 'transfer.json').read_text())
     assert report['source_sha256'] == hashlib.sha256(original).hexdigest()
-    assert report['zero_initialized_inputs'] == ['contacted', 'successful_return']
-    assert report['observation_mapping'][8]['multiplier'] == 2
+    assert report['zero_initialized_inputs'] == ['goal_scored', 'goal_conceded',
+                                                'goals_scored_total', 'goals_conceded_total']
+    assert not target.network.actor[0].weight[:, -4:].any()
+    assert all(m['multiplier'] == 1 for m in report['observation_mapping'])
     assert 'fresh_policy' in report['evaluation']
     assert report['evaluation']['episodes'] == 2
     with pytest.raises(FileExistsError):

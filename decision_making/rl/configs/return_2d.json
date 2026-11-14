@@ -1,5 +1,5 @@
 {
-  "interface_version": 2,
+  "interface_version": 4,
   "environment": "return_2d",
   "seed": 0,
   "environment_kwargs": {

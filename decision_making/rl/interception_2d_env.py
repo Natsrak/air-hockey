@@ -3,6 +3,7 @@ import numpy as np
 from gymnasium import spaces
 
 from decision_making.physics.gantry_motion import CubicGantry2D
+from decision_making.hardware.observations import encode_observation
 from decision_making.rl.interception_env import InterceptionEnv
 
 
@@ -18,19 +19,11 @@ class Interception2DEnv(InterceptionEnv):
                                        self.limits.max_acceleration)
         self.motion, self.y_motion = self.xy_motion.axis(0), self.xy_motion.axis(1)
         self.action_space = spaces.Box(-1., 1., (2,), dtype=np.float32)
-        size = 17 + (3 if self.continuous else 0)
+        size = 8
         self.observation_space = spaces.Box(-np.inf, np.inf, (size,), dtype=np.float32)
 
     def _observation(self):
-        s = self.physics.get_state()
-        planner = []
-        if self.planned_motion:
-            for motion in (self.motion, self.y_motion):
-                planner.extend([*motion.state(), motion.target, motion.remaining])
-        return np.array([s[f'{body}_{axis}'] for body in ('puck', 'mallet')
-                         for axis in ('x', 'y', 'vx', 'vy')]
-                        + [s['time']/self.episode_seconds] + planner
-                        + self._controller_observation(), dtype=np.float32)
+        return encode_observation(*self._sensor_values())
 
     def _info(self, accepted=True):
         info = super()._info(accepted)

@@ -9,14 +9,15 @@ import numpy as np
 from decision_making.physics.air_hockey_physics import AirHockeyPhysics
 from decision_making.physics.gantry_motion import CubicGantry1D, MotionLimits
 from .shot_sampler import ShotSampler, interval
+from decision_making.hardware.observations import encode_observation, PositionHistory
 
 
 class InterceptionEnv(gym.Env):
     """Single or repeated incoming shots, one horizontal target per decision.
 
     Success means any puck–mallet contact, not necessarily a successful return.
-    Y is servo-held, not mechanically locked. All eight physical state components
-    are observed, together with the controller's reference state and time.
+    Y is servo-held, not mechanically locked. Observations contain camera-derived
+    puck kinematics and controller telemetry, never physical mallet ground truth.
     """
     metadata = {'render_modes': ['human']}
 
@@ -79,36 +80,25 @@ class InterceptionEnv(gym.Env):
             mass = float(model.body('mallet').mass[0]) + model.dof_armature[dof]
             model.dof_damping[dof] = 2*np.sqrt(500.*mass)
         self.action_space = spaces.Box(-1., 1., (1,), dtype=np.float32)
-        self.observation_space = spaces.Box(-np.inf, np.inf, (16 if self.continuous else 13,), dtype=np.float32)
+        self.observation_space = spaces.Box(-np.inf, np.inf, (8,), dtype=np.float32)
+        self.puck_history = PositionHistory()
         self.outcome = None
 
-    def _observation(self):
+    def _sensor_values(self):
         s = self.physics.get_state()
-        mid = (self.limits.x_min+self.limits.x_max)/2
-        half = (self.limits.x_max-self.limits.x_min)/2
-        x_ref, v_ref = self.motion.state()
-        # Fixed scaling; no learned normalization state needed for deployment.
-        return np.array([
-            (s['puck_x']-mid)/half, (s['puck_y']-self.defense_y)/1.358,
-            s['puck_vx']/self.limits.max_speed, s['puck_vy']/self.limits.max_speed,
-            (s['mallet_x']-mid)/half, (s['mallet_y']-self.defense_y)/1.358,
-            s['mallet_vx']/self.limits.max_speed, s['mallet_vy']/self.limits.max_speed,
-            (x_ref-mid)/half, v_ref/self.limits.max_speed,
-            (self.motion.target-mid)/half, self.motion.remaining/5.,
-            s['time']/self.episode_seconds,
-        ] + self._controller_observation(), dtype=np.float32)
+        puck = self.puck_history.observe(s['time'], (s['puck_x'], s['puck_y']))
+        x, vx = self.motion.state()
+        y, vy = self.y_motion.state() if hasattr(self, 'y_motion') else (self.defense_y, 0.)
+        # Ideal step-count position and planned velocity, not MuJoCo servo state.
+        return puck, (x, y, vx, vy)
+
+    def _observation(self):
+        return encode_observation(*self._sensor_values(), limits=vars(self.limits),
+                                  defense_y=self.defense_y)
 
     def _contact(self):
         return any({c.geom1, c.geom2} == {self.puck_geom, self.mallet_geom}
                    and c.dist <= 0 for c in self.physics.data.contact)
-
-    def _controller_observation(self):
-        if not self.continuous:
-            return []
-        now = self.physics.data.time
-        return [float(self.mode == 'recover'),
-                max(0., self.next_shot_at-now)/self.shot_seconds,
-                max(0., now-self.shot_started)/self.shot_seconds]
 
     def _info(self, accepted=True):
         s = self.physics.get_state()
@@ -197,6 +187,7 @@ class InterceptionEnv(gym.Env):
                 self._advance()
             self.physics.data.time = 0.
             self._spawn_puck(position, velocity)
+        self.puck_history = PositionHistory()
         self.next_shot_at = self.shot_started = 0.
         self.outcome, self._finished = None, False
         return self._observation(), self._info()
@@ -242,6 +233,7 @@ class InterceptionEnv(gym.Env):
             options = {'shot_type': self._shot_type_override} if self._shot_type_override else {}
             position, velocity = self._sample_shot(options)
             self._spawn_puck(position, velocity)
+            self.puck_history = PositionHistory()
             self.mode, self.outcome = 'intercept', None
             self.shot_started = float(self.physics.data.time)
         self._finished = terminated or truncated

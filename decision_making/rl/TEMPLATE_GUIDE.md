@@ -21,8 +21,10 @@ Suggested order:
 Configs are example starting points, not tuned hyperparameters. Their schema is
 shared: environment + environment_kwargs, network, ppo, and training sections.
 Use `make_env()` for construction in both training and evaluation.
-The 1D environment has 13 scaled observations; 2D has 9 observations, mostly SI
-units. If you introduce observation normalization, apply it consistently during
+All environments share eight sensor observations: scaled for 1D and SI units
+for XY. Interception retains interface version 3; return uses version 4 with
+four appended goal-event/score features (12 inputs). Match also has 12 inputs.
+See OBSERVATION_AUDIT.md. If you introduce observation normalization, apply it consistently during
 collection/evaluation and checkpoint its state. Begin with 1D.
 
 Training-state flow:

@@ -14,7 +14,7 @@ from decision_making.hardware.policy import Policy, Reference, PuckTracker
 from decision_making.hardware.controller import Controller, validate_state
 from decision_making.hardware.run_policy import verify_workspace
 
-META = dict(format_version=1, interface='interception_1d_v1', hidden_sizes=[32, 32],
+META = dict(format_version=1, interface='interception_1d_v3', hidden_sizes=[32, 32],
             x_min=.059864, x_max=.603076, max_speed=1.5, max_acceleration=7.,
             defense_y=.207645, episode_seconds=3., control_period=.02)
 
@@ -23,7 +23,7 @@ META = dict(format_version=1, interface='interception_1d_v1', hidden_sizes=[32, 
 def policy(tmp_path):
     rng = np.random.RandomState(2)
     arrays = dict(metadata=np.array(json.dumps(META)))
-    for i, (ni, no) in enumerate(zip([13, 32, 32], [32, 32, 1])):
+    for i, (ni, no) in enumerate(zip([8, 32, 32], [32, 32, 1])):
         arrays['w'+str(i)] = rng.normal(0, .1, (no, ni)).astype(np.float32)
         arrays['b'+str(i)] = rng.normal(0, .1, no).astype(np.float32)
     path = tmp_path/'policy.npz'
@@ -40,7 +40,7 @@ def state(**updates):
 
 def test_numpy_actor_matches_torch(policy):
     torch = pytest.importorskip('torch')
-    for observation in np.random.RandomState(3).normal(size=(100, 13)):
+    for observation in np.random.RandomState(3).normal(size=(100, 8)):
         expected = torch.tensor(observation, dtype=torch.float32)
         for w, b in policy.layers:
             expected = torch.tanh(torch.tensor(w) @ expected+torch.tensor(b))
@@ -48,7 +48,7 @@ def test_numpy_actor_matches_torch(policy):
     assert policy.target(-1) == pytest.approx(META['x_min'])
     assert policy.target(1) == pytest.approx(META['x_max'])
     with pytest.raises(ValueError):
-        policy.predict([float('nan')]*13)
+        policy.predict([float('nan')]*8)
 
 
 def test_observation_matches_training_during_preemption(policy):
@@ -59,10 +59,8 @@ def test_observation_matches_training_during_preemption(policy):
         expected, _ = env.reset(seed=21)
         for action in [0.8, -.8, .5, -.3, 0.]:
             s = env.physics.get_state()
-            actual = policy.observation(
-                [s[k] for k in ('puck_x', 'puck_y', 'puck_vx', 'puck_vy')],
-                [s[k] for k in ('mallet_x', 'mallet_y', 'mallet_vx', 'mallet_vy')],
-                (*env.motion.state(), env.motion.target, env.motion.remaining), s['time'])
+            puck, mallet = env._sensor_values()
+            actual = policy.observation(puck, mallet, None, s['time'])
             np.testing.assert_array_equal(actual, expected)
             expected, _, _, _, _ = env.step([action])
     finally:
@@ -212,7 +210,7 @@ def test_export_round_trip_and_unsupported_checkpoint(tmp_path):
     from decision_making.rl.networks import ActorCritic
     from decision_making.rl.train_ppo import _resolve_config
     config = _resolve_config(json.loads((Path(__file__).parents[1]/'rl/configs/interception_1d_banks.json').read_text()))
-    network = ActorCritic(13, 1)
+    network = ActorCritic(8, 1)
     source, destination = tmp_path/'source.pt', tmp_path/'actor.npz'
     checkpoint = dict(format_version=1, config=config, agent=dict(network=network.state_dict()),
                       environment_steps=0, best_success_rate=0.)

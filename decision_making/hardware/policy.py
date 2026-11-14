@@ -2,17 +2,18 @@
 import json
 import math
 import numpy as np
+from decision_making.hardware.observations import encode_observation
 
 
 class Policy:
     def __init__(self, path):
         with np.load(str(path), allow_pickle=False) as data:
             self.meta = json.loads(str(data['metadata'].item()))
-            if self.meta.get('format_version') != 1 or self.meta.get('interface') != 'interception_1d_v1':
+            if self.meta.get('format_version') != 1 or self.meta.get('interface') != 'interception_1d_v3':
                 raise ValueError('Unsupported policy artifact')
             self.layers = [(data['w'+str(i)].copy(), data['b'+str(i)].copy())
                            for i in range(len(self.meta['hidden_sizes'])+1)]
-        sizes = [13]+self.meta['hidden_sizes']+[1]
+        sizes = [8]+self.meta['hidden_sizes']+[1]
         for (w, b), ni, no in zip(self.layers, sizes, sizes[1:]):
             if w.shape != (no, ni) or b.shape != (no,) or not np.isfinite(w).all() or not np.isfinite(b).all():
                 raise ValueError('Invalid actor weights')
@@ -26,8 +27,8 @@ class Policy:
 
     def predict(self, observation):
         x = np.asarray(observation, dtype=np.float32)
-        if x.shape != (13,) or not np.isfinite(x).all():
-            raise ValueError('Expected 13 finite observations')
+        if x.shape != (8,) or not np.isfinite(x).all():
+            raise ValueError('Expected 8 finite observations')
         for w, b in self.layers:
             x = np.tanh(np.dot(w, x)+b)
         return float(x[0])
@@ -38,19 +39,8 @@ class Policy:
         return self.mid+self.half*action
 
     def observation(self, puck, mallet, reference, elapsed):
-        """SI units: puck/mallet=(x,y,vx,vy), reference=(x,v,target,remaining)."""
-        px, py, pvx, pvy = puck
-        mx, my, mvx, mvy = mallet
-        rx, rv, target, remaining = reference
-        m, mid, half = self.meta, self.mid, self.half
-        speed, y = m['max_speed'], m['defense_y']
-        out = np.array([(px-mid)/half, (py-y)/1.358, pvx/speed, pvy/speed,
-                        (mx-mid)/half, (my-y)/1.358, mvx/speed, mvy/speed,
-                        (rx-mid)/half, rv/speed, (target-mid)/half, remaining/5.,
-                        elapsed/m['episode_seconds']], dtype=np.float32)
-        if not np.isfinite(out).all() or elapsed < 0 or remaining < 0:
-            raise ValueError('Invalid physical observation')
-        return out
+        """Encode camera/telemetry only; legacy reference/time arguments are ignored."""
+        return encode_observation(puck, mallet, self.meta, self.meta['defense_y'])
 
 
 class Reference:

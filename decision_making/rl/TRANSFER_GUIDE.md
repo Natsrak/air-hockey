@@ -6,7 +6,7 @@ from the repository root, using trusted checkpoints from this project.
 
 ## Interception to returns
 
-Choose `best.pt` from a **version-2 planned 2D interception** run, such as a run using
+Choose `best.pt` from a **version-3 sensor 2D interception** run, such as a run using
 `interception_2d_banks.json`. Do not use a 1D or continuous-recovery checkpoint.
 
 ```bash
@@ -75,9 +75,11 @@ metrics separately. Later ordinary resumes retain provenance and training state.
 ## What the mapping preserves
 
 The verified adapter names the eight physical observations (`puck_x`, `puck_y`,
-velocities, and the corresponding mallet state), elapsed physical time, and the
+estimated velocities, and robot telemetry), and the
 two XY position-target actions. Action names, order, target bounds and control
-period must match. The two new return-history flags initially have zero weights.
+period must match. Return v4 appends scored/conceded event flags and cumulative
+scored/conceded counts; interception-to-return initializes their four weight
+columns to zero. Contact-history flags and episode clocks are not inputs.
 
 For observations encoded as `obs = scale * physical_value + offset`, the adapter
 computes the source observation from its target counterpart:
@@ -88,9 +90,8 @@ source_obs = (source_scale / target_scale) * target_obs
 ```
 
 It incorporates this transform into the actor's first-layer weights and bias.
-For a three-second interception horizon and six-second return horizon, the
-elapsed-time input column is multiplied by **2**, preserving the actor's output
-at the same physical time. Later layers and biases are copied. Inputs are mapped
+The current sensor contracts have identical scaling, so horizon changes do not
+change the input mapping. Later layers and biases are copied. Inputs are mapped
 by name rather than position. Missing source inputs fail instead of being silently
 dropped. Added target inputs have zero initial influence but remain trainable.
 
@@ -100,7 +101,8 @@ source time horizon. Those situations are new to the transferred policy.
 
 ## Supported transitions and extension points
 
-Current verified pairs, all using the version-2 coordinated CoreXY planner:
+Current verified pairs use coordinated CoreXY motion, with interception sensor
+interface v3 and return goal interface v4:
 
 | Source | Target |
 |---|---|
@@ -109,7 +111,7 @@ Current verified pairs, all using the version-2 coordinated CoreXY planner:
 | `return_2d` | `return_2d` |
 
 Bank/direct shot mixtures and initial recovery settings may differ. Continuous
-recovery is not supported by this adapter. Legacy version-1 checkpoints are
+recovery is not supported by this adapter. Legacy version-1/version-2 checkpoints and version-3 return checkpoints are
 rejected and must be retrained; changing their version field is not a migration.
 Unsupported pairs, different hidden architectures, changed motion limits or
 workspaces, and changed control periods fail before creating output artifacts.

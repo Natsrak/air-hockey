@@ -1,6 +1,7 @@
 """Single-mallet return drill: play each incoming puck until a goal or horizon."""
 import numpy as np
 from gymnasium import spaces
+from decision_making.hardware.observations import encode_goal_features
 
 from .interception_2d_env import Interception2DEnv
 
@@ -18,16 +19,15 @@ class Return2DEnv(Interception2DEnv):
             raise ValueError('return_2d does not support automatic continuous-shot recovery')
         self.contacted = self.returned = False
         self.goals_scored = self.goals_conceded = 0
+        self.goal_scored = self.goal_conceded = False
         kwargs.setdefault('episode_seconds', 6.)
         super().__init__(**kwargs)
         self.return_y = float(self.physics.model.geom('table').pos[1])
-        # History flags make the one-time reward and contact requirement observable.
-        size = self.observation_space.shape[0] + 2
-        self.observation_space = spaces.Box(-np.inf, np.inf, (size,), dtype=np.float32)
+        self.observation_space = spaces.Box(-np.inf, np.inf, (12,), dtype=np.float32)
 
     def _observation(self):
-        return np.concatenate((super()._observation(),
-                               np.array([self.contacted, self.returned], dtype=np.float32)))
+        return np.concatenate((super()._observation(), encode_goal_features(
+            self.goal_scored, self.goal_conceded, self.goals_scored, self.goals_conceded)))
 
     def _info(self, accepted=True):
         info = super()._info(accepted)
@@ -39,6 +39,7 @@ class Return2DEnv(Interception2DEnv):
     def reset(self, *, seed=None, options=None):
         self.contacted = self.returned = False
         self.goals_scored = self.goals_conceded = 0
+        self.goal_scored = self.goal_conceded = False
         return super().reset(seed=seed, options=options)
 
     def step(self, action):
@@ -47,6 +48,7 @@ class Return2DEnv(Interception2DEnv):
         action = np.asarray(action, dtype=float)
         if action.shape != self.action_space.shape or not np.isfinite(action).all():
             raise ValueError(f'Expected finite action with shape {self.action_space.shape}')
+        self.goal_scored = self.goal_conceded = False
         accepted = self._command(self._action_target(np.clip(action, -1., 1.)))
         reward = 0.
         terminated = truncated = False
@@ -61,10 +63,12 @@ class Return2DEnv(Interception2DEnv):
                 reward += .25
             goal = self.physics.check_goal()
             if goal is not None:
-                self.goals_scored = int(goal == 'opponent')
-                self.goals_conceded = int(goal == 'robot')
-                reward += self.goals_scored - self.goals_conceded
-                self.outcome = 'goal_scored' if self.goals_scored else 'goal_conceded'
+                self.goal_scored = goal == 'opponent'
+                self.goal_conceded = goal == 'robot'
+                self.goals_scored += int(self.goal_scored)
+                self.goals_conceded += int(self.goal_conceded)
+                reward += int(self.goal_scored) - int(self.goal_conceded)
+                self.outcome = 'goal_scored' if self.goal_scored else 'goal_conceded'
                 terminated = True
             elif state['time'] >= self.episode_seconds - 1e-10:
                 self.outcome = 'timeout'

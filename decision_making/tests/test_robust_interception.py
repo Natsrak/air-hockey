@@ -28,7 +28,7 @@ def test_verified_shot_categories(kind):
         env.close()
 
 
-@pytest.mark.parametrize('cls,size', [(InterceptionEnv, 16), (Interception2DEnv, 20)])
+@pytest.mark.parametrize('cls,size', [(InterceptionEnv, 8), (Interception2DEnv, 8)])
 def test_continuous_contract(cls, size):
     env = cls(continuous=True, episode_seconds=2., randomize_mallet=True,
               initial_recovery_seconds=(.1, .3))
@@ -132,6 +132,8 @@ def test_rebound_baseline_reflects_instead_of_clipping():
     try:
         observation, _ = env.reset(options={'puck_position': (.5, .707645),
                                            'puck_velocity': (.5, -.5)})
+        # Predictor unit test supplies an already fitted camera velocity.
+        observation[2:4] = np.array([.5, -.5])/env.limits.max_speed
         old = analytical_action(observation, env)
         bank = analytical_action(observation, env, wall_restitution=1.)
         assert old[0] == 1

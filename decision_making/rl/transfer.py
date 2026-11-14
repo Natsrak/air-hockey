@@ -17,6 +17,7 @@ import numpy as np
 import torch
 
 from .evaluate import evaluate
+from decision_making.hardware.observations import GOAL_FIELDS
 from .ppo_agent import PPOAgent
 from .train_ppo import (_capture_rng_state, _resolve_config, _restore_rng_state,
                         load_config, make_env, save_checkpoint)
@@ -39,17 +40,14 @@ class ActionField:
 
 
 def planned_xy_interface(config, env):
-    """Version-2 coordinated XY interfaces; continuous-shot transfer is unsupported."""
-    if config['interface_version'] != 2 or env.continuous:
-        raise ValueError('This adapter requires version-2 non-continuous XY environments')
+    """Sensor XY v3 and goal-aware return v4; continuous transfer unsupported."""
+    expected_version = 4 if config['environment'] == 'return_2d' else 3
+    if config['interface_version'] != expected_version or env.continuous:
+        raise ValueError('This adapter requires non-continuous interception v3 or return v4')
     fields = [ObservationField(f'{body}_{axis}') for body in ('puck', 'mallet')
               for axis in ('x', 'y', 'vx', 'vy')]
-    fields.append(ObservationField('elapsed_seconds', 1 / env.episode_seconds))
-    fields.extend(ObservationField(f'planner_{axis}_{quantity}')
-                  for axis in ('x', 'y')
-                  for quantity in ('position', 'velocity', 'target', 'remaining'))
     if config['environment'] == 'return_2d':
-        fields.extend([ObservationField('contacted'), ObservationField('successful_return')])
+        fields.extend(ObservationField(name) for name in GOAL_FIELDS)
     actions = [ActionField(f'mallet_{axis}_target', float(bounds[0]), float(bounds[1]))
                for axis, bounds in zip(('x', 'y'), env.bounds)]
     if len(fields) != env.observation_space.shape[0] or len(actions) != env.action_space.shape[0]:
@@ -68,9 +66,9 @@ def planned_xy_adapter(source_config, target_config, source_env, target_env):
 
 # Add future transitions only after implementing and testing their interfaces.
 ADAPTERS = {
-    ('interception_2d', 'return_2d'): ('planned_xy_v2', planned_xy_adapter),
-    ('interception_2d', 'interception_2d'): ('planned_xy_v2', planned_xy_adapter),
-    ('return_2d', 'return_2d'): ('planned_xy_v2', planned_xy_adapter),
+    ('interception_2d', 'return_2d'): ('sensor_xy_v3_to_goal_v4', planned_xy_adapter),
+    ('interception_2d', 'interception_2d'): ('sensor_xy_v3', planned_xy_adapter),
+    ('return_2d', 'return_2d'): ('goal_xy_v4', planned_xy_adapter),
 }
 
 

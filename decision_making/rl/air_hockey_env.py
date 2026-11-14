@@ -10,6 +10,7 @@ from gymnasium import spaces
 
 from decision_making.physics.air_hockey_physics import AirHockeyPhysics
 from decision_making.physics.gantry_motion import CubicGantry2D, MotionLimits
+from decision_making.hardware.observations import encode_observation, PositionHistory, encode_goal_features
 
 
 class AirHockeyEnv(gym.Env):
@@ -56,18 +57,25 @@ class AirHockeyEnv(gym.Env):
         self.max_episode_steps = max_episode_steps
         self.frame_skip = frame_skip
         self.action_space = spaces.Box(-1., 1., (4,), dtype=np.float32)
-        self.observation_space = spaces.Box(-np.inf, np.inf, (20,), dtype=np.float32)
+        self.observation_space = spaces.Box(-np.inf, np.inf, (12,), dtype=np.float32)
+        self.puck_history = PositionHistory()
         self.score = {'robot': 0, 'opponent': 0}
+        self.goal_scored = self.goal_conceded = False
         self.server = 'robot'
         self.steps = 0
         self._finished = True
 
     def _observation(self):
         s = self.physics.get_state()
-        return np.array([s[f'{body}_{axis}'] for body in ('puck', 'mallet', 'opponent')
-                         for axis in ('x', 'y', 'vx', 'vy')] + self.motion.observation(), dtype=np.float32)
+        puck = self.puck_history.observe(s['time'], (s['puck_x'], s['puck_y']))
+        x, vx = self.motion.axis(0).state()
+        y, vy = self.motion.axis(1).state()
+        return np.concatenate((encode_observation(puck, (x, y, vx, vy)),
+                               encode_goal_features(self.goal_scored, self.goal_conceded,
+                                                    self.score['robot'], self.score['opponent'])))
 
     def _serve(self, player):
+        self.puck_history = PositionHistory()
         self.motion.reset(self.park)
         self.server = player
         self.physics.reset(puck_position=self.serve_positions[player],
@@ -96,7 +104,9 @@ class AirHockeyEnv(gym.Env):
                            mallet_position=self.park,
                            opponent_position=self.opponent_park)
         self.motion.reset(self.park)
+        self.puck_history = PositionHistory()
         self.score = {'robot': 0, 'opponent': 0}
+        self.goal_scored = self.goal_conceded = False
         self.server, self.steps, self._finished = server, 0, False
         return self._observation(), self._info()
 
@@ -111,6 +121,7 @@ class AirHockeyEnv(gym.Env):
         action = np.asarray(action, dtype=float)
         if action.shape != (4,) or not np.isfinite(action).all():
             raise ValueError('Expected [robot_x, robot_y, opponent_x, opponent_y]')
+        self.goal_scored = self.goal_conceded = False
         bounds = np.concatenate((self.bounds, self.opponent_bounds))
         target = bounds[:, 0]+(np.clip(action, -1, 1)+1)*.5*np.diff(bounds, axis=1)[:, 0]
         accepted = self.motion.command(target[:2])
@@ -128,6 +139,8 @@ class AirHockeyEnv(gym.Env):
         reward = 2.*(state['puck_y']-before_y)
         if goal is not None:
             scorer = 'opponent' if goal == 'robot' else 'robot'
+            self.goal_scored = scorer == 'robot'
+            self.goal_conceded = scorer == 'opponent'
             self.score[scorer] += 1
             reward += 10. if scorer == 'robot' else -10.
             self._serve(goal)  # The player whose goal was crossed receives puck.

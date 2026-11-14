@@ -1,3 +1,5 @@
+> Observation contract updated 2026-11-13: interception uses eight sensor inputs; return and match add four goal-event/score inputs. See [observation audit](OBSERVATION_AUDIT.md) for sources, limitations, and migration.
+
 # RL environments
 
 Run from the repository root. Dependencies: numpy, mujoco, gymnasium, and torch
@@ -5,10 +7,10 @@ for PPO; pytest for validation. Training commands are documented below.
 
 | Task | Import | Actions | Observations |
 |---|---|---|---|
-| Fixed-line, one mallet | `interception_env.Interception1DEnv` | 1 | 13 |
-| XY interception, one mallet | `interception_2d_env.Interception2DEnv` | 2 | 17 |
-| XY return drill, one mallet | `return_2d_env.Return2DEnv` | 2 | 19 |
-| XY match, two mallets | `air_hockey_env.TwoMalletAirHockeyEnv` | 4 | 20 |
+| Fixed-line, one mallet | `interception_env.Interception1DEnv` | 1 | 8 |
+| XY interception, one mallet | `interception_2d_env.Interception2DEnv` | 2 | 8 |
+| XY return drill, one mallet | `return_2d_env.Return2DEnv` | 2 | 12 |
+| XY match, two mallets | `air_hockey_env.TwoMalletAirHockeyEnv` | 4 | 12 |
 
 All module paths start with `decision_making.rl`. Existing names `InterceptionEnv`
 and `AirHockeyEnv` remain supported. **AirHockeyEnv now has four actions and twelve
@@ -57,11 +59,7 @@ Observation components (float32, scaled but not clipped):
 | 4 | mallet x | (x-workspace midpoint)/halfwidth |
 | 5 | mallet y | (y-defense_y)/1.358 |
 | 6–7 | mallet vx, vy | / max_speed |
-| 8 | planned x | (x-workspace midpoint)/halfwidth |
-| 9 | planned vx | / max_speed |
-| 10 | active target x | (x-workspace midpoint)/halfwidth |
-| 11 | trajectory time remaining | / 5 s |
-| 12 | elapsed episode time | / episode_seconds |
+
 
 The analytical baseline uses policy observations and defaults to a constant-velocity,
 no-bounce crossing. An optional straight-wall reflection approximation is described below. Info exposes outcome, success, command acceptance, physical
@@ -87,10 +85,9 @@ reachable mallet contact line or a conceded goal, NOT current mallet Y. A puck
 behind the mallet may still be recovered. A shot that bounces off the robot end
 outside the goal remains live until contact or timeout.
 
-Observations: [puck x,y,vx,vy, mallet x,y,vx,vy, elapsed/episode_seconds]. The first
-eight values are raw SI units; normalize them for PPO. Eight planner values follow:
-`[reference_position, reference_velocity, target, remaining_seconds]` for X then Y.
-Both axes share the same remaining time. Info includes outcome,
+Observations: [puck x,y,estimated vx,vy, robot telemetry x,y,planned vx,vy],
+in SI units. Puck velocity comes from successive sampled positions. Robot state
+comes from the simulated controller, not the physical servo. Info includes outcome,
 is_success, state and opponent_present=False. There is no opponent body, hidden
 opponent collision, score, or automatic serve. Reset starts another incoming shot.
 
@@ -108,8 +105,11 @@ scoring**, and **-1 for conceding**. A return does not end play. Repeated center
 crossings cannot farm rewards, and a wall rebound without mallet contact does
 not qualify. A return followed by a concession totals -0.75.
 
-The default observation is the 17 XY interception components followed by
-`contacted` and `successful_return` flags (19 total). Actions remain normalized
+The observation contains the eight XY sensor values plus
+`[goal_scored, goal_conceded, goals_scored_total, goals_conceded_total]` (12 total).
+Goal events use the robot perspective; totals are unscaled counts since reset.
+The goal is included in the terminal observation. Contact and
+return flags are reward bookkeeping available only in `info`. Actions remain normalized
 XY targets and always use the shared CoreXY planner. `continuous=true` is
 rejected because it would introduce scripted recovery. The supplied config uses
 a mixture of direct, left-bank, and right-bank shots with randomized mallet X.
@@ -133,8 +133,8 @@ stopping disabled. This is a starting budget, not a demonstrated convergence
 threshold. Interception checkpoints cannot be resumed directly as return policies.
 Use the [transfer tool](TRANSFER_GUIDE.md) to initialize the return actor from a
 compatible 2D interception checkpoint, adapt its inputs, and evaluate the baseline
-before fine-tuning with a fresh critic and optimizer. Interception contact-based rewards remain unchanged; XY configurations use
-interface version 2 and require newly trained checkpoints.
+before fine-tuning with a fresh critic and optimizer. Interception contact-based rewards remain unchanged; interception uses
+interface version 3 and return uses version 4. Older return checkpoints require retraining.
 
 ## 4. Two-mallet match
 
@@ -148,9 +148,10 @@ obs, robot_reward, terminated, truncated, info = env.step([0., -0.5, 0., 0.5])
 print(info['rewards'])  # robot and opponent, equal and opposite
 ```
 
-Actions: [robot x,y, opponent x,y]. Observations: [puck x,y,vx,vy,
-robot mallet x,y,vx,vy, opponent x,y,vx,vy], followed by the eight robot
-planner values described above, in SI units.
+Actions: [robot x,y, opponent x,y]. Observations contain the same eight robot-side
+sensor values as XY interception, followed by the same four goal features as return
+(12 total). Opponent state is hidden because the current
+camera runtime does not track the opponent. This is partial observation.
 Robot Y limits are 0.0367–0.6423 m; opponent Y limits are mirrored at
 0.7157–1.3213 m. Opponent X limits are 0.0367–0.6197 m; robot X defaults to
 0.059864–0.603076 m (configurable through `limits`). Both mallets are dynamic,
@@ -174,7 +175,8 @@ When the whole puck crosses a goal mouth, scorer gets +10 and conceder -10.
 Robot reward also includes 2 times physical puck-Y displacement; opponent reward
 is its negative. The conceder serves next: both mallets reset to their parks and
 the puck resets stationary on that side. Scores persist. Respawn displacement
-is excluded from reward. Observation is the new serve; info preserves goal_state,
+is excluded from reward. Observation contains the new serve plus the latest goal event and updated scores.
+Event flags clear on the next step; scores persist until match reset. Info preserves goal_state,
 goal (conceding end), scorer, server, and score. No goal terminates the match.
 `max_episode_steps` truncates it; there is no score-based terminal condition.
 
@@ -208,7 +210,7 @@ velocity are continuous on preemption, but acceleration and jerk are not bounded
 across handoffs. Python uses stricter numerical bounds than firmware tolerances.
 The defaults remain 1.5 m/s and 7 m/s² per motor, not measured hardware limits.
 Match opponent targets still go directly to its servos; robot planner state resets
-on each serve and is appended to the original 12 match observations (20 total). Geometry, contact, latency and
+on each serve. Only its position/velocity telemetry proxy enters observations. Geometry, contact, latency and
 motion tracking must be calibrated before sim-to-real claims. See physics README.
 
 ## Validation
@@ -355,12 +357,9 @@ one coordinated XY planner with configured per-motor limits. Initial moving
 states come from simulated recovery, including actual servo motion and planner
 references. No arbitrary velocity is injected.
 
-Continuous observations append `[recovering, seconds_until_launch/shot_seconds,
-shot_age/shot_seconds]`. For 1D this gives 16 components. Planned 2D additionally
-appends `[planned_position, planned_velocity, target, remaining_seconds]` for X,
-then Y, after its original nine components; its sizes are 17 for all
-single-shot modes and 20 for continuous mode. The controller fields keep recovery
-and active trajectories observable. XY planner values remain in SI units.
+Continuous mode also uses eight sensor values. Recovery mode, future launch
+time, shot age, and exact trajectory parameters are not actor inputs. Automatic
+recovery remains a scripted training drill; it is not a deployed rally controller.
 
 ### Evaluation
 
@@ -387,13 +386,19 @@ an infeasible category/range combination reports a sampling error. The existing
 reflection approximation. That baseline ignores corners, tangential losses and
 solver contact details, so it is not ground truth for these shots.
 
-### XY interface version 2
+### Observation interface versions
 
-All supplied `interception_2d` and `return_2d` configurations now require
-`interface_version: 2`. Existing version-1 XY checkpoints must be retrained;
-loading, resuming, or transferring them fails explicitly, including old recovery
-checkpoints whose observation dimensions happen to match. Do not relabel old
-checkpoints as version 2. 1D remains version 1. Actor transfer between new
-non-continuous interception/return runs maps planner inputs and requires matching
-motion limits, workspace, and control periods. Start new output directories for
-training. The match environment has no PPO training adapter in this repository.
+Interception configurations retain `interface_version: 3` and eight inputs.
+Return uses `interface_version: 4` and twelve inputs; version-3 return checkpoints
+must be retrained. Do not relabel incompatible checkpoints. Loading, resume and
+transfer enforce the version for each environment. The unchanged 1D exporter
+continues to require version 3.
+
+Actor transfer from non-continuous XY interception v3 to return v4 maps the eight
+common sensor inputs and initializes the four goal input columns to zero. Return
+to return maps all twelve inputs. Motion limits, workspace and control periods
+must match. The match environment still has no PPO or self-play adapter.
+
+Goal switches are planned hardware capability. Simulation supplies equivalent
+distinct goal events now; switch wiring, debouncing, transport and latency remain
+to be integrated. No contact flags or opponent tracking have been restored.

@@ -1,5 +1,5 @@
 {
-  "interface_version": 1,
+  "interface_version": 3,
   "environment": "interception_1d",
   "seed": 0,
   "environment_kwargs": {

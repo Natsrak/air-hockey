@@ -1,0 +1,167 @@
+"""Single-owner serial loop for repeated targets; no simulation dependencies."""
+import json
+import math
+import threading
+import time
+from decision_making.hardware.policy import Reference
+
+
+def validate_state(state, meta):
+    if (state.get('homed') is not True or state.get('position_source') != 'switch_homing'
+            or state.get('homing', False) or state.get('faults', 0) or state.get('limits', 0)
+            or state.get('recovery_failed', False)
+            or state.get('limit_recovery_phase') in ('settling', 'homing')):
+        raise RuntimeError('Unsafe controller state: '+str(state))
+    values = [state[k] for k in ('x_mm', 'y_mm', 'vx_mm_ms', 'vy_mm_ms')]
+    if not all(type(v) in (int, float) and math.isfinite(v) for v in values):
+        raise RuntimeError('Invalid controller position/velocity')
+    x, y = values[0]/1000, values[1]/1000
+    if not meta['x_min']-.0001 <= x <= meta['x_max']+.0001 or abs(y-meta['defense_y']) > .002:
+        raise RuntimeError('Gantry outside trained defensive segment')
+    return (x, y, values[2], values[3])  # mm/ms is numerically m/s
+
+
+class Controller:
+    """All runtime serial reads/writes belong to this worker after startup.
+
+    At most one outstanding MOVE. Watchdog runs even if the camera/main thread
+    blocks. USB/OS failures can still prevent STOP; this is not a hardware watchdog.
+    """
+    def __init__(self, client, meta, initial_state, timeout=.12, clock=time.monotonic):
+        self.client, self.meta, self.clock, self.timeout = client, meta, clock, timeout
+        validate_state(initial_state, meta)
+        self.reference = Reference(initial_state['x_mm']/1000)
+        self.state = initial_state
+        self.state_at = self.heartbeat_at = clock()
+        self.lock = threading.RLock()
+        self.pending = self.queued = self.error = None
+        self.closed = threading.Event()
+        self.thread = None
+        self.force_stop = False
+        self.events = []
+        self.receive_buffer = b''
+
+    def _send(self, packet):
+        self.client.ser.write((json.dumps(packet, allow_nan=False)+'\n').encode('utf-8'))
+        self.client.ser.flush()
+
+    def start(self):
+        self.client.ser.timeout = .005
+        self.thread = threading.Thread(target=self._run, daemon=True)
+        self.thread.start()
+
+    def heartbeat(self):
+        with self.lock:
+            self.check()
+            self.heartbeat_at = self.clock()
+
+    def check(self):
+        if self.error:
+            raise RuntimeError(self.error)
+
+    def snapshot(self, now):
+        with self.lock:
+            self.check()
+            if now-self.state_at > self.timeout:
+                raise RuntimeError('Stale controller telemetry')
+            return validate_state(self.state, self.meta), self.reference.state(now)
+
+    def target(self, x):
+        with self.lock:
+            self.check()
+            if not math.isfinite(x) or not self.meta['x_min'] <= x <= self.meta['x_max']:
+                raise ValueError('Target outside trained workspace')
+            if self.pending is not None or self.queued is not None:
+                return False
+            # Do not repeatedly restart an unchanged target (wire resolution 0.01 mm).
+            if abs(x-self.reference.target) < .00001:
+                return False
+            self.queued = x
+            return True
+
+    def drain_events(self):
+        with self.lock:
+            events, self.events = self.events, []
+            return events
+
+    def _receive(self, message, now):
+        self.client.observe_response(message)
+        if not isinstance(message, dict):
+            return
+        if self.client.safety_recovery_active:
+            raise RuntimeError('Firmware owns limit recovery; trial stopped')
+        if message.get('status') == 'ERROR' or message.get('event') == 'limit_recovery_failed':
+            raise RuntimeError('Firmware rejected command: '+str(message))
+        if message.get('type') == 'state':
+            validate_state(message, self.meta)
+            self.state, self.state_at = message, now
+        if self.pending is not None and message.get('id') == self.pending['id']:
+            if message.get('status') == 'ACCEPTED':
+                p = self.pending
+                duration = message['t_ms']/1000.
+                if duration > 5.1:
+                    raise RuntimeError('Unexpected accepted trajectory duration')
+                self.reference.accept(p['x'], p['sent'], duration)
+                self.events.append(dict(event='accepted', id=p['id'], target_x_m=p['x'],
+                                        duration_s=duration, ack_latency_s=now-p['sent']))
+                self.pending = None
+            elif message.get('status') in ('DONE', 'PREEMPTED'):
+                raise RuntimeError('MOVE completed/preempted before acceptance')
+
+    def _service(self, now):
+        if now-self.heartbeat_at > self.timeout:
+            raise RuntimeError('Policy/camera watchdog expired')
+        if now-self.state_at > self.timeout:
+            raise RuntimeError('Controller telemetry watchdog expired')
+        if self.pending is not None and now-self.pending['sent'] > self.timeout:
+            raise RuntimeError('MOVE acknowledgement timed out; no retry')
+        if self.queued is not None and self.pending is None:
+            x, self.queued = self.queued, None
+            ident = self.client.next_id
+            self.client.next_id += 1
+            self.pending = dict(id=ident, x=x, sent=now)
+            self._send(dict(id=ident, cmd='MOVE', x_mm=x*1000,
+                            y_mm=self.meta['defense_y']*1000, v_mm_ms=0, t_ms=0))
+
+    def _run(self):
+        try:
+            # No synchronous query consumer remains; streaming cannot steal replies.
+            # Leave 115200-baud bandwidth for MOVE acknowledgements as well as
+            # verbose safety telemetry. Policy decisions still run at 50 Hz.
+            self._send(dict(cmd='STREAM', hz=20))
+            while not self.closed.is_set():
+                line = self.client.ser.readline()
+                now = self.clock()
+                with self.lock:
+                    if line:
+                        # A short serial timeout can split one JSON line across
+                        # reads. Never discard the partial prefix.
+                        self.receive_buffer += line
+                        if len(self.receive_buffer) > 16384:
+                            raise RuntimeError('Unbounded serial frame')
+                        while b'\n' in self.receive_buffer:
+                            packet, self.receive_buffer = self.receive_buffer.split(b'\n', 1)
+                            try:
+                                message = json.loads(packet.decode('utf-8'))
+                            except (ValueError, UnicodeDecodeError):
+                                raise RuntimeError('Malformed serial telemetry')
+                            self._receive(message, now)
+                    if not self.closed.is_set():
+                        self._service(now)
+        except Exception as error:
+            with self.lock:
+                self.error = str(error)
+        finally:
+            try:
+                self.client.stop(force=self.force_stop)
+            except Exception as error:
+                with self.lock:
+                    self.error = (self.error or '')+'; STOP failed: '+str(error)
+
+    def close(self, force=False):
+        self.force_stop = force
+        self.closed.set()
+        if self.thread:
+            self.thread.join(timeout=2)
+            if self.thread.is_alive():
+                raise RuntimeError('Serial worker did not stop; USB write may be blocked')

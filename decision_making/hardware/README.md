@@ -6,7 +6,9 @@ It does not require changing or flashing the Pico firmware. The configured
 interrupt/HOME-only safety firmware used by the existing interception runner is
 required. Do not run another camera or serial controller process simultaneously.
 
-`models/interception_1d_banks.npz` is the exported actor from:
+**The bundled `models/interception_1d_banks.npz` is a legacy version-1 actor and
+is rejected by the current runner. Retrain with the version-3 configs and export
+a new artifact before running the commands below.** Its historical source was:
 
 ```
 decision_making/runs/20261112T200304141957Z_interception_1d_seed0_banks/checkpoints/best.pt
@@ -74,12 +76,14 @@ and launch another shot. All end-of-trial outcomes are labeled **unmeasured**.
 
 ## Control and observations
 
-The 13 inputs exactly follow `InterceptionEnv._observation()`:
+The eight inputs use the shared sensor encoder and follow `InterceptionEnv._observation()`:
 
-1. Puck X/Y and VX/VY.
-2. Mallet X/Y and VX/VY.
-3. Planner reference X/VX, accepted target X, remaining trajectory time.
-4. Elapsed time since the shot trigger.
+1. Camera puck X/Y and fitted VX/VY.
+2. Step-count mallet X/Y and planned VX/VY from Pico telemetry.
+
+No physical mallet feedback, exact planner polynomial, contact flags, or shot
+clocks are supplied. The host reference remains command bookkeeping only.
+See [observation audit](../rl/OBSERVATION_AUDIT.md) for remaining sensor-model gaps.
 
 Inputs use the training normalization and SI units. Deterministic inference is
 `tanh(actor(observation))`. The single action maps onto X=59.864–603.076 mm;
