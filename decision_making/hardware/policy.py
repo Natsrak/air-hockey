@@ -71,6 +71,28 @@ class Reference:
         self.target, self.started, self.duration = target, sent_at, duration
 
 
+class PuckCoast:
+    """Bridge short tracking gaps without treating predictions as measurements."""
+    def __init__(self, seconds=.12):
+        self.seconds = seconds
+        self.last = None
+        self.observed_at = None
+
+    def update(self, timestamp, measured):
+        if measured is not None:
+            self.last = np.asarray(measured, dtype=float).copy()
+            self.observed_at = timestamp
+            return self.last.copy(), 0.
+        if self.last is None:
+            return None, None
+        age = timestamp-self.observed_at
+        if age <= 0 or age > self.seconds:
+            return None, age
+        predicted = self.last.copy()
+        predicted[:2] += predicted[2:]*age
+        return predicted, age
+
+
 class PuckTracker:
     """Short rolling velocity fit. Invalid/ambiguous observations clear history."""
     def __init__(self, window=.04, max_gap=.12):

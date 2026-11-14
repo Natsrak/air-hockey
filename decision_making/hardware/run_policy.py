@@ -8,7 +8,7 @@ import numpy as np
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT/'puckTracking'), str(ROOT)]
-from decision_making.hardware.policy import Policy, PuckTracker
+from decision_making.hardware.policy import Policy, PuckTracker, PuckCoast
 from decision_making.hardware.controller import Controller
 
 
@@ -35,8 +35,12 @@ def main():
     parser.add_argument('--seconds', type=float, default=60, help='Session duration; 0 is unlimited with --continuous')
     parser.add_argument('--trigger-y-mm', type=float, default=877.57)
     parser.add_argument('--downsample', type=int, choices=(1, 2, 4, 8), default=2)
+    parser.add_argument('--tracking-grace-ms', type=float, default=120,
+                        help='Constant-velocity bridge for tracking gaps, 0-120 ms (default 120)')
     parser.add_argument('--log', type=Path, help='Exclusive-create JSONL log, including observations')
     args = parser.parse_args()
+    if not np.isfinite(args.tracking_grace_ms) or not 0 <= args.tracking_grace_ms <= 120:
+        parser.error('--tracking-grace-ms must be between 0 and 120')
     if args.execute and not args.port:
         parser.error('--execute requires --port')
     if not np.isfinite([args.seconds, args.trigger_y_mm]).all() or args.seconds < 0 or (args.seconds == 0 and not args.continuous):
@@ -79,16 +83,21 @@ def main():
         if args.log:
             logfile = args.log.open('x')
         camera.open()
+        if args.execute:
+            client = SerialGantry(port=args.port)
+            client.next_id = 100
+            disable_stream(client)
+            print('HOMING: paddle will remain in the home corner for calibration', flush=True)
+            home(client.ser, home=True)
+            _, settings, _ = homed_session(client, {})
+            verify_workspace(m, settings['workspace_mm'])
         print('CALIBRATING: keep puck stationary and all five blue dots visible', flush=True)
         profile = auto_calibrate(camera, measurements, 60)
         matrix = tracking_matrix(np.asarray(profile['matrix']), args.downsample)
         hsv = detector_settings(vision['hsv'], args.downsample)
         expected_size = [(n+args.downsample-1)//args.downsample for n in profile['image_size']]
         if args.execute:
-            client = SerialGantry(port=args.port)
-            client.next_id = 100
-            disable_stream(client)
-            home(client.ser, home=True)
+            # Recheck reference and workspace after the calibration wait, before motion.
             _, settings, _ = homed_session(client, {})
             verify_workspace(m, settings['workspace_mm'])
             set_motion_limits(client, query, m['max_speed']*1000, m['max_acceleration']*1000)
@@ -101,6 +110,7 @@ def main():
         emit(event='ready', policy=m, calibration=profile, execute=args.execute,
                trigger_y_mm=args.trigger_y_mm)
         tracker = PuckTracker()
+        coast = PuckCoast(args.tracking_grace_ms/1000.)
         start = time.monotonic()
         shot_start = hold_until = centering_since = None
         armed = False
@@ -133,6 +143,7 @@ def main():
                     controller.target(policy.mid)
                 if controller is None or controller.settled_at(policy.mid, now):
                     tracker = PuckTracker()
+                    coast = PuckCoast(args.tracking_grace_ms/1000.)
                     shot_start = hold_until = centering_since = None
                     armed = False
                     next_decision = now
@@ -156,11 +167,18 @@ def main():
                     if 0 <= xy[0] <= measurements['table']['width_mm']/1000 and m['defense_y']+.100 < xy[1] <= measurements['table']['length_mm']/1000:
                         eligible.append(xy)
             puck = tracker.update(received, eligible[0] if len(eligible) == 1 else None)
+            measured_puck = puck
+            estimated, tracking_age = coast.update(received, measured_puck)
+            if shot_start is not None and puck is None:
+                puck = estimated
+                if puck is not None and not (0 <= puck[0] <= measurements['table']['width_mm']/1000
+                                            and 0 <= puck[1] <= measurements['table']['length_mm']/1000):
+                    puck = None
             now = time.monotonic()
             if now-received > .12:
                 raise RuntimeError('Puck observation became stale during processing')
             if shot_start is not None and puck is None:
-                raise RuntimeError('Lost/ambiguous puck or unreliable velocity during trial')
+                raise RuntimeError('Lost/ambiguous puck or unreliable velocity during trial; tracking grace expired or prediction outside table')
             if puck is not None:
                 if puck[1] >= args.trigger_y_mm/1000+.005:
                     armed = True
@@ -198,6 +216,8 @@ def main():
                         target = policy.target(action)
                         queued = controller.target(target) if controller else False
                         entry = dict(event='decision', monotonic_s=now, elapsed_s=elapsed,
+                                     puck_extrapolated=measured_puck is None,
+                                     tracking_age_ms=tracking_age*1000,
                                      observation=observation.tolist(), action=action, target_x_m=target,
                                      frame_age_ms=(now-received)*1000, queued=queued,
                                      decision_lateness_ms=late*1000)

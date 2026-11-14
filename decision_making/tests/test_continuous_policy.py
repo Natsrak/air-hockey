@@ -42,8 +42,11 @@ def simulate(monkeypatch, capsys, pucks, extra=(), settle=True, interrupt=False,
     clock = [0.]
     def module(name, **attrs):
         monkeypatch.setitem(sys.modules, name, types.SimpleNamespace(**attrs))
-    def home(*a, **kw): counts['home'] += 1
+    def home(*a, **kw):
+        assert counts['calibration'] == 0
+        counts['home'] += 1
     def calibrate(*a):
+        assert counts['home'] == 1
         counts['calibration'] += 1
         return dict(matrix=np.eye(3).tolist(), image_size=[4, 4])
     class Camera:
@@ -62,7 +65,8 @@ def simulate(monkeypatch, capsys, pucks, extra=(), settle=True, interrupt=False,
     class Gantry:
         ser = None
         def __init__(self, **kw): pass
-        def move_and_wait(self, *a, **kw): pass
+        def move_and_wait(self, *a, **kw):
+            assert counts['home'] == counts['calibration'] == 1
         def close(self): counts['closed'] += 1
     class Control:
         def __init__(self, *a): pass
@@ -147,6 +151,34 @@ def test_tracking_loss_aborts(monkeypatch, capsys):
     assert 'Lost/ambiguous puck' in str(error)
     assert events[-1]['event'] == 'trial_aborted'
     assert counts['closed'] == 1
+
+
+def test_short_tracking_gap_recovers(monkeypatch, capsys):
+    _, events, error = simulate(monkeypatch, capsys,
+        [ABOVE, CROSS, None, None, CROSS, OUT])
+    assert error is None
+    decisions = [e for e in events if e['event'] == 'decision']
+    assert any(e['puck_extrapolated'] for e in decisions)
+    assert any(e['event'] == 'trial_complete' for e in events)
+
+
+def test_coast_expires_without_extending_prediction_deadline():
+    from decision_making.hardware.policy import PuckCoast
+    coast = PuckCoast(.12)
+    coast.update(1., [.3, .8, .1, -1.])
+    predicted, age = coast.update(1.06, None)
+    assert predicted == pytest.approx([.306, .74, .1, -1.])
+    assert age == pytest.approx(.06)
+    assert coast.update(1.121, None)[0] is None
+    assert coast.update(.9, None)[0] is None
+    measured = [.31, .7, .2, -.9]
+    assert coast.update(1.14, measured)[0] == pytest.approx(measured)
+
+
+def test_zero_grace_preserves_immediate_abort(monkeypatch, capsys):
+    _, _, error = simulate(monkeypatch, capsys, [ABOVE, CROSS, None],
+                           extra=['--tracking-grace-ms', '0'])
+    assert 'Lost/ambiguous puck' in str(error)
 
 
 @pytest.mark.parametrize('interrupt,quit_at', [(True, None), (False, 5)])

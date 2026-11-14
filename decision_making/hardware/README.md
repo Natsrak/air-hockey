@@ -63,7 +63,9 @@ python3 -m decision_making.hardware.run_policy \
   --execute --port /dev/ttyACM0 --seconds 60 --log policy-powered.jsonl
 ```
 
-This command calibrates, homes, verifies workspace, sets the trained limits
+This command homes first and leaves the paddle stationary in the home corner
+while calibrating, keeping it away from the blue dots. It rechecks the homing
+reference and workspace after calibration, then sets the trained limits
 (1500 mm/s and 7000 mm/s² per motor), and parks at X=331.470, Y=207.645 mm.
 It then waits for the puck to cross Y=877.570 mm toward defense, after observing
 it at least 5 mm beyond that line. Start the puck on the opponent side of this
@@ -153,6 +155,14 @@ so this reference is an approximation. Latency, missed steps and the simulation
 servo dynamics remain sim-to-real differences; the runner does not claim exact
 planner-state reconstruction or exposure-time synchronization.
 
+During an active trial, missing/ambiguous detections or a rejected velocity fit
+are bridged with constant-velocity extrapolation for up to 120 ms from the last
+valid tracked state. Set `--tracking-grace-ms 0` to disable, or choose a smaller
+value up to 120. Predictions never extend the grace deadline, enter the velocity
+fit, or start a shot. Out-of-table predictions and longer gaps abort. Decision
+logs include `puck_extrapolated` and `tracking_age_ms`. This approximation does
+not model unseen bounces or contact; camera and motor watchdogs remain active.
+
 Velocity uses a short rolling fit, with resets for missing/ambiguous detections,
 nonmonotonic time, large gaps, implausible jumps and large fit residuals. Camera
 receipt time is not exposure time. There is no unverified latency extrapolation.
@@ -161,8 +171,8 @@ The existing red-puck detector excludes the final 100 mm near the red mallet.
 At 120 mm ahead of the line, this runner stops issuing policy decisions and holds
 the last requested/accepted move until estimated arrival plus 100 ms (at most
 500 ms). Single-shot mode then requests STOP; continuous mode returns to center. This deliberate open-loop ending differs from
-training and is a key hardware-test limitation. Earlier tracking loss aborts
-instead of inventing a puck state. Outgoing pucks and the three-second episode
+training and is a key hardware-test limitation. Earlier tracking loss beyond
+the configured grace period aborts. Outgoing pucks and the three-second episode
 horizon also end the trial.
 
 A separate serial worker requests STOP on stale main-loop heartbeat, telemetry,
