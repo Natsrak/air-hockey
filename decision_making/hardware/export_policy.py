@@ -17,14 +17,15 @@ def export(checkpoint_path, output_path):
     config = checkpoint['config']
     kw = config['environment_kwargs']
     if (checkpoint.get('format_version') != 1 or config.get('interface_version') != 3
-            or config['environment'] != 'interception_1d' or kw.get('continuous', False)
+            or config['environment'] not in ('interception_1d', 'interception_2d') or kw.get('continuous', False)
             or any(kw.get('initial_recovery_seconds', [0, 0]))):
-        raise ValueError('Only single-shot interception_1d checkpoints are supported')
+        raise ValueError('Only single-shot interception_1d/interception_2d checkpoints are supported')
     env = make_env(config)
     try:
-        if env.observation_space.shape != (8,) or env.action_space.shape != (1,):
+        action_size = 2 if config['environment'] == 'interception_2d' else 1
+        if env.observation_space.shape != (8,) or env.action_space.shape != (action_size,):
             raise ValueError('Unexpected environment interface')
-        meta = dict(format_version=1, interface='interception_1d_v3',
+        meta = dict(format_version=1, interface=config['environment']+'_v3',
                     source_sha256=hashlib.sha256(source).hexdigest(),
                     source_checkpoint=str(checkpoint_path),
                     training_steps=checkpoint['environment_steps'],
@@ -32,8 +33,11 @@ def export(checkpoint_path, output_path):
                     hidden_sizes=config['network']['hidden_sizes'],
                     defense_y=env.defense_y, episode_seconds=env.episode_seconds,
                     control_period=env.dt*env.frame_skip, **vars(env.limits))
+        if action_size == 2:
+            meta.update(y_min=float(env.bounds[1, 0]), y_max=float(env.bounds[1, 1]),
+                        contact_radius=float(env.contact_radius))
         observations = []
-        network = ActorCritic(8, 1, tuple(meta['hidden_sizes']))
+        network = ActorCritic(8, action_size, tuple(meta['hidden_sizes']))
         network.load_state_dict(checkpoint['agent']['network'])
         network.eval()
         for seed in range(10):
@@ -56,8 +60,8 @@ def export(checkpoint_path, output_path):
             np.savez(str(temporary), **arrays)
             policy = Policy(temporary)
             with torch.no_grad():
-                expected = torch.tanh(network.actor(torch.tensor(np.array(observations)))).numpy()[:, 0]
-            actual = np.array([policy.predict(obs) for obs in observations])
+                expected = torch.tanh(network.actor(torch.tensor(np.array(observations)))).numpy()
+            actual = np.array([policy.predict(obs) for obs in observations]).reshape(-1, action_size)
             error = float(np.max(np.abs(actual-expected)))
             if error > 2e-6:
                 raise ValueError('NumPy/PyTorch mismatch: '+str(error))

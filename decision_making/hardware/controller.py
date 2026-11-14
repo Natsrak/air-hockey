@@ -16,7 +16,7 @@ def validate_state(state, meta):
     if not all(type(v) in (int, float) and math.isfinite(v) for v in values):
         raise RuntimeError('Invalid controller position/velocity')
     x, y = values[0]/1000, values[1]/1000
-    if not meta['x_min']-.0001 <= x <= meta['x_max']+.0001 or abs(y-meta['defense_y']) > .002:
+    if not meta['x_min']-.0001 <= x <= meta['x_max']+.0001 or (not meta['y_min']-.0001 <= y <= meta['y_max']+.0001 if meta.get('interface') == 'interception_2d_v3' else abs(y-meta['defense_y']) > .002):
         raise RuntimeError('Gantry outside trained defensive segment')
     return (x, y, values[2], values[3])  # mm/ms is numerically m/s
 
@@ -31,6 +31,8 @@ class Controller:
         self.client, self.meta, self.clock, self.timeout = client, meta, clock, timeout
         validate_state(initial_state, meta)
         self.reference = Reference(initial_state['x_mm']/1000)
+        self.is_2d = meta.get('interface') == 'interception_2d_v3'
+        self.y_reference = Reference(initial_state['y_mm']/1000)
         self.state = initial_state
         self.state_at = self.heartbeat_at = clock()
         self.accepted_at = self.state_at
@@ -68,6 +70,11 @@ class Controller:
             return validate_state(self.state, self.meta), self.reference.state(now)
 
     def target(self, x):
+        y = self.meta['defense_y']
+        if self.is_2d:
+            x, y = x
+            if not math.isfinite(y) or not self.meta['y_min'] <= y <= self.meta['y_max']:
+                raise ValueError('Target outside trained workspace')
         with self.lock:
             self.check()
             if not math.isfinite(x) or not self.meta['x_min'] <= x <= self.meta['x_max']:
@@ -75,13 +82,16 @@ class Controller:
             if self.pending is not None or self.queued is not None:
                 return False
             # Do not repeatedly restart an unchanged target (wire resolution 0.01 mm).
-            if abs(x-self.reference.target) < .00001:
+            if abs(x-self.reference.target) < .00001 and abs(y-self.y_reference.target) < .00001:
                 return False
-            self.queued = x
+            self.queued = (x, y) if self.is_2d else x
             return True
 
     def settled_at(self, x, now):
         """Require telemetry newer than the last acceptance, never a queued MOVE."""
+        y = self.meta['defense_y']
+        if self.is_2d:
+            x, y = x
         with self.lock:
             mallet, _ = self.snapshot(now)
             return (self.pending is None and self.queued is None
@@ -89,6 +99,8 @@ class Controller:
                     and self.state_at > self.accepted_at
                     and self.state.get('moving') is False
                     and abs(mallet[0]-x) <= .0005
+                    and abs(mallet[1]-y) <= .0005
+                    and abs(self.y_reference.target-y) < .00001
                     and abs(mallet[2]) <= .00001 and abs(mallet[3]) <= .00001)
 
     def drain_events(self):
@@ -114,8 +126,10 @@ class Controller:
                 if duration > 5.1:
                     raise RuntimeError('Unexpected accepted trajectory duration')
                 self.reference.accept(p['x'], p['sent'], duration)
+                self.y_reference.accept(p.get('y', self.meta['defense_y']), p['sent'], duration)
                 self.accepted_at = now
                 self.events.append(dict(event='accepted', id=p['id'], target_x_m=p['x'],
+                                        target_y_m=p.get('y', self.meta['defense_y']),
                                         duration_s=duration, ack_latency_s=now-p['sent']))
                 self.pending = None
             elif message.get('status') in ('DONE', 'PREEMPTED'):
@@ -130,11 +144,14 @@ class Controller:
             raise RuntimeError('MOVE acknowledgement timed out; no retry')
         if self.queued is not None and self.pending is None:
             x, self.queued = self.queued, None
+            y = self.meta['defense_y']
+            if self.is_2d:
+                x, y = x
             ident = self.client.next_id
             self.client.next_id += 1
-            self.pending = dict(id=ident, x=x, sent=now)
+            self.pending = dict(id=ident, x=x, y=y, sent=now)
             self._send(dict(id=ident, cmd='MOVE', x_mm=x*1000,
-                            y_mm=self.meta['defense_y']*1000, v_mm_ms=0, t_ms=0))
+                            y_mm=y*1000, v_mm_ms=0, t_ms=0))
 
     def _run(self):
         try:

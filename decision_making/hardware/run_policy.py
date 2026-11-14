@@ -1,4 +1,4 @@
-"""Live 1D policy trials, optionally continuous. Default is camera-only: no serial port is opened."""
+"""Live interception policy trials, optionally continuous. Default is camera-only: no serial port is opened."""
 import argparse
 import json
 from pathlib import Path
@@ -17,6 +17,9 @@ def report(**fields):
 
 
 def verify_workspace(meta, workspace):
+    if meta.get('interface') == 'interception_2d_v3':
+        if workspace['ymin'] > meta['y_min']*1000+.1 or workspace['ymax'] < meta['y_max']*1000-.1:
+            raise ValueError('Firmware workspace does not contain trained XY bounds')
     if (workspace['xmin'] > meta['x_min']*1000+.1
             or workspace['xmax'] < meta['x_max']*1000-.1
             or not workspace['ymin'] <= meta['defense_y']*1000 <= workspace['ymax']):
@@ -47,6 +50,7 @@ def main():
         parser.error('Finite positive --seconds (or 0 with --continuous) and finite trigger required')
     policy = Policy(args.policy)
     m = policy.meta
+    center = [policy.mid, m['defense_y']] if policy.is_2d else policy.mid
     if not m['defense_y']+.12 < args.trigger_y_mm/1000 < 1.30:
         parser.error('Trigger must be ahead of exclusion zone and inside table')
 
@@ -131,7 +135,7 @@ def main():
                 raise RuntimeError('Camera frame too old')
             # Preview and cancellation remain responsive during hold and centering.
             if args.preview:
-                cv2.imshow('1D policy - q quits', frame)
+                cv2.imshow(('2D' if policy.is_2d else '1D')+' policy - q quits', frame)
                 if cv2.waitKey(1) & 255 in (27, ord('q')):
                     aborted = True
                     break
@@ -140,8 +144,8 @@ def main():
                     raise RuntimeError('Return to center timed out')
                 if controller:
                     # A pending policy MOVE may temporarily prevent queuing center.
-                    controller.target(policy.mid)
-                if controller is None or controller.settled_at(policy.mid, now):
+                    controller.target(center)
+                if controller is None or controller.settled_at(center, now):
                     tracker = PuckTracker()
                     coast = PuckCoast(args.tracking_grace_ms/1000.)
                     shot_start = hold_until = centering_since = None
@@ -164,7 +168,7 @@ def main():
             for candidate in candidates:
                 if candidate['accepted']:
                     xy = project(matrix, [[candidate['x_px'], candidate['y_px']]])[0]/1000
-                    if 0 <= xy[0] <= measurements['table']['width_mm']/1000 and m['defense_y']+.100 < xy[1] <= measurements['table']['length_mm']/1000:
+                    if 0 <= xy[0] <= measurements['table']['width_mm']/1000 and (0 if policy.is_2d else m['defense_y']+.100) < xy[1] <= measurements['table']['length_mm']/1000:
                         eligible.append(xy)
             puck = tracker.update(received, eligible[0] if len(eligible) == 1 else None)
             measured_puck = puck
@@ -189,15 +193,16 @@ def main():
                     emit(event='shot_started', monotonic_s=shot_start)
                 if shot_start is not None:
                     elapsed = now-shot_start
-                    if elapsed >= m['episode_seconds'] or puck[3] >= 0:
+                    if (elapsed >= m['episode_seconds'] or puck[3] >= 0
+                            or (policy.is_2d and puck[1] < m['y_min']-m['contact_radius'])):
                         completed += 1
-                        emit(event='trial_complete', outcome='unmeasured', reason='horizon_or_outgoing_puck')
+                        emit(event='trial_complete', outcome='unmeasured', reason=('behind_workspace' if policy.is_2d and puck[1] < m['y_min']-m['contact_radius'] else 'horizon_or_outgoing_puck'))
                         if not args.continuous:
                             break
                         centering_since = now
                         emit(event='returning_to_center', target_x_m=policy.mid)
                         continue
-                    if puck[1] <= m['defense_y']+.120:
+                    if not policy.is_2d and puck[1] <= m['defense_y']+.120:
                         hold_until = now+min(.5, (puck[1]-m['defense_y'])/max(.04, -puck[3])+.10)
                         emit(event='holding_final_target', until_monotonic_s=hold_until)
                         continue
@@ -218,9 +223,11 @@ def main():
                         entry = dict(event='decision', monotonic_s=now, elapsed_s=elapsed,
                                      puck_extrapolated=measured_puck is None,
                                      tracking_age_ms=tracking_age*1000,
-                                     observation=observation.tolist(), action=action, target_x_m=target,
+                                     observation=observation.tolist(), action=action, target_x_m=target[0] if policy.is_2d else target,
                                      frame_age_ms=(now-received)*1000, queued=queued,
                                      decision_lateness_ms=late*1000)
+                        if policy.is_2d:
+                            entry['target_y_m'] = target[1]
                         emit(**entry)
     except KeyboardInterrupt:
         aborted = True

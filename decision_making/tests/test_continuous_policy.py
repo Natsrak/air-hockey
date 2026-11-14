@@ -37,7 +37,7 @@ def test_center_requires_fresh_stopped_telemetry_and_empty_queue():
         c.settled_at(mid, 11)
 
 
-def simulate(monkeypatch, capsys, pucks, extra=(), settle=True, interrupt=False, quit_at=None, continuous=True, stale_camera=False):
+def simulate(monkeypatch, capsys, pucks, extra=(), settle=True, interrupt=False, quit_at=None, continuous=True, stale_camera=False, two_d=False):
     counts = dict(home=0, calibration=0, center=0, closed=0, camera_closed=0, frames=0)
     clock = [0.]
     def module(name, **attrs):
@@ -75,18 +75,21 @@ def simulate(monkeypatch, capsys, pucks, extra=(), settle=True, interrupt=False,
         def check(self): pass
         def drain_events(self): return []
         def target(self, x):
-            if x == .33147: counts['center'] += 1
+            if x == ([.33147, .207645] if two_d else .33147): counts['center'] += 1
             return True
         def settled_at(self, *a): return settle
         def snapshot(self, *a): return ((.33147, .207645, 0, 0), None)
         def close(self, force=False): counts['force'] = force
     class Policy:
+        is_2d = two_d
         meta = dict(META)
+        if two_d:
+            meta.update(interface='interception_2d_v3', y_min=.08, y_max=.6, contact_radius=.05)
         mid = .33147
         def __init__(self, *a): pass
         def observation(self, *a): return np.zeros(8)
-        def predict(self, *a): return .5
-        def target(self, *a): return .45
+        def predict(self, *a): return [.5, -.5] if two_d else .5
+        def target(self, *a): return [.45, .3] if two_d else .45
     samples = iter(pucks)
     class Tracker:
         def update(self, *a): return next(samples, None)
@@ -231,3 +234,17 @@ def test_zero_duration_requires_continuous(monkeypatch):
     with pytest.raises(SystemExit) as exc:
         runner.main()
     assert exc.value.code == 2
+
+
+@pytest.mark.parametrize('ending', [OUT, [.3, .02, 0, -1]])
+def test_2d_repeated_trials(monkeypatch, capsys, ending):
+    counts, events, error = simulate(monkeypatch, capsys,
+        [ABOVE, CROSS, NEAR, ending, ABOVE, CROSS, ending], two_d=True)
+    assert error is None
+    assert counts['center'] == 2
+    assert counts['home'] == counts['calibration'] == 1
+    assert not any(e['event'] == 'holding_final_target' for e in events)
+    decisions = [e for e in events if e['event'] == 'decision']
+    assert any(e['observation'] == [0]*8 for e in decisions)
+    assert all(e['target_y_m'] == .3 and len(e['action']) == 2 for e in decisions)
+    assert len([e for e in events if e['event'] == 'trial_complete']) == 2

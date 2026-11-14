@@ -1,4 +1,4 @@
-"""NumPy-only 1D policy and observation contract; Python 3.6 compatible."""
+"""NumPy-only interception policy and observation contract; Python 3.6 compatible."""
 import json
 import math
 import numpy as np
@@ -9,11 +9,12 @@ class Policy:
     def __init__(self, path):
         with np.load(str(path), allow_pickle=False) as data:
             self.meta = json.loads(str(data['metadata'].item()))
-            if self.meta.get('format_version') != 1 or self.meta.get('interface') != 'interception_1d_v3':
+            if self.meta.get('format_version') != 1 or self.meta.get('interface') not in ('interception_1d_v3', 'interception_2d_v3'):
                 raise ValueError('Unsupported policy artifact')
             self.layers = [(data['w'+str(i)].copy(), data['b'+str(i)].copy())
                            for i in range(len(self.meta['hidden_sizes'])+1)]
-        sizes = [8]+self.meta['hidden_sizes']+[1]
+        self.is_2d = self.meta['interface'] == 'interception_2d_v3'
+        sizes = [8]+self.meta['hidden_sizes']+[2 if self.is_2d else 1]
         for (w, b), ni, no in zip(self.layers, sizes, sizes[1:]):
             if w.shape != (no, ni) or b.shape != (no,) or not np.isfinite(w).all() or not np.isfinite(b).all():
                 raise ValueError('Invalid actor weights')
@@ -22,6 +23,12 @@ class Policy:
                                 'defense_y', 'episode_seconds', 'control_period')]
         if not np.isfinite(values).all() or m['x_min'] >= m['x_max'] or min(values[2:]) <= 0:
             raise ValueError('Invalid policy geometry/timing')
+        if self.is_2d:
+            extra = [m[k] for k in ('y_min', 'y_max', 'contact_radius')]
+            if (not np.isfinite(extra).all() or m['y_min'] >= m['y_max']
+                    or not m['y_min'] <= m['defense_y'] <= m['y_max']
+                    or m['contact_radius'] <= 0):
+                raise ValueError('Invalid XY geometry')
         self.mid = (m['x_min']+m['x_max'])/2
         self.half = (m['x_max']-m['x_min'])/2
 
@@ -31,16 +38,23 @@ class Policy:
             raise ValueError('Expected 8 finite observations')
         for w, b in self.layers:
             x = np.tanh(np.dot(w, x)+b)
-        return float(x[0])
+        return x.tolist() if self.is_2d else float(x[0])
 
     def target(self, action):
+        if self.is_2d:
+            a = np.asarray(action, dtype=float)
+            if a.shape != (2,) or not np.isfinite(a).all() or np.any(np.abs(a) > 1):
+                raise ValueError('Expected two actions in [-1, 1]')
+            low = np.array([self.meta['x_min'], self.meta['y_min']])
+            high = np.array([self.meta['x_max'], self.meta['y_max']])
+            return (low+(a+1)*.5*(high-low)).tolist()
         if not math.isfinite(action) or not -1 <= action <= 1:
             raise ValueError('Action outside [-1, 1]')
         return self.mid+self.half*action
 
     def observation(self, puck, mallet, reference, elapsed):
         """Encode camera/telemetry only; legacy reference/time arguments are ignored."""
-        return encode_observation(puck, mallet, self.meta, self.meta['defense_y'])
+        return encode_observation(puck, mallet, None if self.is_2d else self.meta, self.meta['defense_y'])
 
 
 class Reference:

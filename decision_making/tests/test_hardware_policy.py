@@ -203,14 +203,15 @@ def test_serial_partial_lines_are_reassembled():
     assert not c.receive_buffer
 
 
-def test_export_round_trip_and_unsupported_checkpoint(tmp_path):
+@pytest.mark.parametrize('environment,actions', [('interception_1d_banks', 1), ('interception_2d', 2)])
+def test_export_round_trip_and_unsupported_checkpoint(tmp_path, environment, actions):
     torch = pytest.importorskip('torch')
     pytest.importorskip('mujoco')
     from decision_making.hardware.export_policy import export
     from decision_making.rl.networks import ActorCritic
     from decision_making.rl.train_ppo import _resolve_config
-    config = _resolve_config(json.loads((Path(__file__).parents[1]/'rl/configs/interception_1d_banks.json').read_text()))
-    network = ActorCritic(8, 1)
+    config = _resolve_config(json.loads((Path(__file__).parents[1]/('rl/configs/'+environment+'.json')).read_text()))
+    network = ActorCritic(8, actions)
     source, destination = tmp_path/'source.pt', tmp_path/'actor.npz'
     checkpoint = dict(format_version=1, config=config, agent=dict(network=network.state_dict()),
                       environment_steps=0, best_success_rate=0.)
@@ -227,3 +228,49 @@ def test_export_round_trip_and_unsupported_checkpoint(tmp_path):
     with pytest.raises(ValueError, match='single-shot'):
         export(source, tmp_path/'unsupported.npz')
     assert not (tmp_path/'unsupported.npz').exists()
+
+
+def test_xy_controller_bounds_and_settling():
+    meta = dict(META, interface='interception_2d_v3', y_min=.08, y_max=.6)
+    client = Client()
+    c = Controller(client, meta, state(), clock=lambda: 10)
+    assert c.target([.4, .4])
+    c._service(10)
+    assert client.ser.writes[-1]['y_mm'] == 400
+    assert not c.target([.3, .3])
+    c._receive(dict(id=10, status='ACCEPTED', t_ms=500), 10.01)
+    assert c.y_reference.state(10.5)[0] == .4
+    c._receive(state(x_mm=400, y_mm=401, vx_mm_ms=0, moving=False), 10.02)
+    assert not c.settled_at([.4, .4], 10.02)
+    c._receive(state(x_mm=400, y_mm=400, vx_mm_ms=0, moving=False), 10.03)
+    assert c.settled_at([.4, .4], 10.03)
+    with pytest.raises(ValueError):
+        c.target([.4, .7])
+    with pytest.raises(RuntimeError):
+        validate_state(state(y_mm=700), meta)
+    with pytest.raises(RuntimeError, match='Stale'):
+        c.snapshot(11)
+    with pytest.raises(ValueError):
+        verify_workspace(meta, dict(xmin=0, xmax=700, ymin=0, ymax=500))
+
+
+def test_xy_policy_units_and_actions(tmp_path):
+    meta = dict(META, interface='interception_2d_v3', y_min=.08, y_max=.6, contact_radius=.05)
+    arrays = dict(metadata=np.array(json.dumps(meta)))
+    for i, (ni, no) in enumerate(zip([8, 32, 32], [32, 32, 2])):
+        arrays['w'+str(i)] = np.zeros((no, ni), dtype=np.float32)
+        arrays['b'+str(i)] = np.zeros(no, dtype=np.float32)
+    path = tmp_path/'xy.npz'
+    np.savez(str(path), **arrays)
+    p = Policy(path)
+    assert p.predict(np.zeros(8)) == [0, 0]
+    assert p.target([-1, 1]) == pytest.approx([meta['x_min'], .6])
+    np.testing.assert_array_equal(p.observation([1, 2, 3, 4], [5, 6, 7, 8], None, 0), range(1, 9))
+    for invalid in ([1], [0, float('nan')], [0, 2]):
+        with pytest.raises(ValueError):
+            p.target(invalid)
+    meta['y_max'] = .01
+    arrays['metadata'] = np.array(json.dumps(meta))
+    np.savez(str(path), **arrays)
+    with pytest.raises(ValueError):
+        Policy(path)

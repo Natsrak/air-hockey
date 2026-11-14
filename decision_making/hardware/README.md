@@ -1,4 +1,4 @@
-# Run the trained 1D interception policy
+# Run trained interception policies
 
 This standalone runner lives entirely in `decision_making`. It reuses existing
 camera calibration, detection, HOME, parking and limit verification helpers.
@@ -192,8 +192,9 @@ Run this on the development machine with the training dependencies:
   decision_making/hardware/models/another_policy.npz
 ```
 
-Only version-1 single-shot `interception_1d` policies without recovery warmup are
-accepted. Continuous/recovery and 2D policies are rejected. The exporter reads the
+Version-3 single-shot `interception_1d` and `interception_2d` policies without recovery
+warmup are accepted (checkpoint format version 1). Continuous/recovery training
+configurations are rejected. The exporter reads the
 trusted PyTorch checkpoint once, constructs the local environment contract,
 checks NumPy/PyTorch action equivalence on ten simulated rollouts, and exclusively
 creates the output after validation. Existing artifacts are never overwritten.
@@ -214,3 +215,30 @@ A separate NumPy-policy replay achieved 100 contacts in 100 evaluation shots
 `models/validation.json` for the replay and development-machine timing result.
 This is simulation evidence only. No Jetson transfer, camera test, powered move
 or physical interception has been performed as part of this implementation.
+
+## 2D continuous interception
+
+Export a version-3 single-shot 2D checkpoint, then run it with the same launcher:
+
+```sh
+.venv/bin/python -m decision_making.hardware.export_policy   decision_making/runs/RUN/checkpoints/best.pt   decision_making/hardware/models/interception_2d.npz
+bash decision_making/hardware/run_continuous.sh interception_2d.npz
+```
+
+The artifact selects the interface automatically. 2D uses eight unscaled SI
+inputs: puck x/y/vx/vy, then mallet x/y/vx/vy, and produces two normalized
+actions mapped to the exported XY workspace. No goal fields or GPIO inputs
+are used. Export validates both outputs against PyTorch within 2e-6.
+
+Startup homes and calibrates once, checks the complete trained XY workspace
+against firmware limits, and parks at the X midpoint and defense Y. Repeated
+trials use the existing trigger/rearming procedure. Unlike 1D, tracking covers
+the table and policy decisions continue past the defensive-line hold threshold.
+An outgoing puck, episode timeout, or puck behind y_min minus contact_radius
+ends the trial. Outcomes remain unmeasured. The runner recenters both axes and
+requires fresh stopped telemetry within 0.5 mm before rearming.
+
+Decision logs include both action components and target_x_m/target_y_m.
+Existing watchdogs and tracking failures abort the session. Camera-only mode
+still uses a stationary virtual mallet. Local mocked tests and simulated export
+parity do not constitute Jetson or powered hardware validation.
