@@ -138,11 +138,36 @@ def demo_info(port):
     raise RuntimeError('No corexy_pico help response')
 
 
+def scoreboard_info(port, timeout=3):
+    import serial
+    import sys
+    sys.path.insert(0, str(ROOT/'scoreboard'))
+    from scoreboard import parse_score
+    with serial.Serial(port, 115200, timeout=.1, write_timeout=1) as connection:
+        connection.reset_input_buffer()
+        # Listen to periodic reports; never send a reset command.
+        deadline = time.monotonic()+timeout
+        while time.monotonic() < deadline:
+            try:
+                opponent, robot, gp26, gp27 = parse_score(connection.read_until(b'\n', 256).decode('ascii'))
+            except (ValueError, UnicodeDecodeError):
+                continue
+            return dict(firmware='scoreboard', opponent=opponent, robot=robot,
+                        gp26_adc=gp26, gp27_adc=gp27)
+    raise TimeoutError('No valid SCORE response from scoreboard firmware')
+
+
+def firmware_info(port, firmware):
+    if firmware == 'scoreboard':
+        return scoreboard_info(port)
+    return configuration(port, timeout=2) if firmware == 'gantry' else demo_info(port)
+
+
 def flash(requested, firmware='gantry', sudo_mount=False):
     import serial
-    if firmware not in ('gantry', 'corexy_pico'):
+    if firmware not in ('gantry', 'corexy_pico', 'scoreboard'):
         raise ValueError('Unknown firmware')
-    metadata = json.loads((ROOT/('firmware/build.json' if firmware == 'gantry' else 'firmware/corexy_pico.build.json')).read_text())
+    metadata = json.loads((ROOT/('firmware/build.json' if firmware == 'gantry' else 'firmware/'+firmware+'.build.json')).read_text())
     binary = ROOT/('firmware/'+firmware+'.ino.uf2')
     data = checked_binary(binary, metadata)
     # A blank/crashed board may already be in BOOTSEL, with no serial port.
@@ -161,7 +186,7 @@ def flash(requested, firmware='gantry', sudo_mount=False):
     if volume is None:
         raise RuntimeError('No RPI-RP2 volume. Hold BOOTSEL while reconnecting the Pico to Jetson, then retry flash.')
     # Boot ROM checks UF2 and reboots automatically after receiving all blocks.
-    with (volume/'gantry.uf2').open('wb') as output:
+    with (volume/(firmware+'.uf2')).open('wb') as output:
         output.write(data)
         output.flush()
         os.fsync(output.fileno())
@@ -171,7 +196,7 @@ def flash(requested, firmware='gantry', sudo_mount=False):
     while time.monotonic() < deadline:
         try:
             port = select_port(requested)
-            config = configuration(port, timeout=2) if firmware == 'gantry' else demo_info(port)
+            config = firmware_info(port, firmware)
             break
         except (RuntimeError, OSError, TimeoutError, serial.SerialException) as error:
             last_error = str(error)
@@ -190,6 +215,8 @@ def flash(requested, firmware='gantry', sudo_mount=False):
     report['firmware'] = firmware
     if firmware == 'corexy_pico':
         report['result'] = 'flashed_and_demo_help_verified'
+    if firmware == 'scoreboard':
+        report['result'] = 'flashed_and_score_verified'
     (ROOT/'flash_receipt.json').write_text(json.dumps(report, indent=2)+'\n')
     return report
 
@@ -202,14 +229,17 @@ def verify_running(requested, firmware):
         if info.get('homing_config') != metadata['homing_config'] or info.get('homing_enabled') is not True or info.get('motor_pulldowns') is not True or info.get('limit_interrupt') is not True or info.get('limit_recovery')!='home_only' or info.get('limit_safety_revision',0)<2:
             raise RuntimeError('Running gantry configuration does not match the prepared image')
     else:
-        info = demo_info(select_port(requested))
+        info = firmware_info(select_port(requested), firmware)
     report = dict(verified_utc=datetime.now(timezone.utc).isoformat(), firmware=firmware,
                   firmware_config=info, result='running_firmware_verified_after_reconnect')
     (ROOT/'flash_receipt.json').write_text(json.dumps(report,indent=2)+'\n')
     return report
 
 
-def inspect(requested):
+def inspect(requested, firmware='gantry'):
+    if firmware == 'scoreboard':
+        port = select_port(requested)
+        return dict(port=port, firmware_config=scoreboard_info(port))
     import cv2
     import numpy
     import serial
@@ -226,13 +256,13 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('action', choices=['inventory', 'inspect', 'flash', 'verify'])
     parser.add_argument('--port', default='auto')
-    parser.add_argument('--firmware', choices=['gantry', 'corexy_pico'], default='gantry')
+    parser.add_argument('--firmware', choices=['gantry', 'corexy_pico', 'scoreboard'], default='gantry')
     parser.add_argument('--motor-power-off', action='store_true')
     parser.add_argument('--sudo-mount', action='store_true', help='Allow sudo -n only to mount the identified BOOTSEL volume; run sudo -v first in the same terminal')
     args = parser.parse_args()
     if args.action == 'flash' and not args.motor_power_off:
         parser.error('gantry/MOTOR_PULLDOWNS.md requires motor supply OFF; pass --motor-power-off only after switching it off')
-    result = inventory() if args.action == 'inventory' else inspect(args.port) if args.action == 'inspect' else verify_running(args.port,args.firmware) if args.action == 'verify' else flash(args.port, args.firmware, args.sudo_mount)
+    result = inventory() if args.action == 'inventory' else inspect(args.port, args.firmware) if args.action == 'inspect' else verify_running(args.port,args.firmware) if args.action == 'verify' else flash(args.port, args.firmware, args.sudo_mount)
     print(json.dumps(result, indent=2, allow_nan=False))
 
 

@@ -22,7 +22,7 @@ python3 puckIntercept/deploy.py build
 python3 puckIntercept/deploy.py deploy --host jetson@192.168.55.1
 ```
 
-The host defaults to the USB Jetson address already used by `physicsStudy/sync_jetson.py`. Override it if your connection differs. `--key PATH` and `--known-hosts PATH` support existing SSH credentials. SSH uses batch mode and normal host-key checking; establish trusted SSH access first if this is a new host. The scripts do not store passwords or private keys.
+The host defaults to the USB Jetson address already used by `physicsStudy/sync_jetson.py`. Override it if your connection differs. `--key PATH` and `--known-hosts PATH` support existing SSH credentials. SSH defaults to batch mode; pass `--ssh-password` to allow password prompts when key-based login is not configured. Transfer and verification use separate connections and may each prompt. Normal host-key checking remains enabled; establish trusted SSH access first if this is a new host. The scripts do not store passwords or private keys.
 
 `build` uses the local Arduino CLI, Earle Philhower `rp2040:rp2040` board package, and ArduinoJson. It regenerates the homing header **inside the staging tree**, leaving existing development files untouched, and compiles for `rp2040:rp2040:rpipicow`. On this Mac it finds Arduino IDE's bundled CLI. Pass `--arduino-cli PATH` to override. Build artifacts record the source hashes and homing digest. Deploy refuses stale or missing firmware binaries. Firmware compilation stays on the Mac; the Jetson does the actual USB flashing, so no ARM Arduino toolchain is required there.
 
@@ -119,3 +119,15 @@ sudo mount -o uid=$(id -u),gid=$(id -g) /dev/disk/by-label/RPI-RP2 /mnt/pico
 The uploader discovers the mounted volume by label, validates INFO_UF2.TXT, and writes there. Reboot makes that USB disk disappear. The old mount can remain stale until manually unmounted before another upload; always identify the newly connected RPI-RP2 volume by label.
 
 The Jetson system clock was observed to be incorrect during verification. Use the Mac-side receipt's `verified_utc` for the flash verification time; the Pico/Jetson-side `flashed_utc` is based on the Jetson clock. Interception deadlines use monotonic time and do not depend on wall-clock synchronization.
+
+## Standalone scoreboard firmware
+
+The same build/deploy tools accept `--firmware scoreboard`. See
+[scoreboard setup](../scoreboard/README.md) for the complete sequence. Build and
+deploy on the Mac with that option, then use the Jetson runtime's
+`flash --firmware scoreboard --port auto --motor-power-off --sudo-mount` after
+`sudo -v`. Scoreboard verification listens for a valid `SCORE,1,...` report,
+without sending motor commands or resetting scores. `verify` and `inspect` also
+accept `--firmware scoreboard`; inspection requires no camera libraries.
+The display and firmware are transferred to `~/air-hockey-intercept/scoreboard`.
+This replaces the selected Pico's motor firmware and runs only score detection.

@@ -16,6 +16,7 @@ ROOT = Path(__file__).resolve().parents[1]
 MIRROR = ROOT/'puckIntercept/jetson'
 TREE = MIRROR/'rootfs'
 FILES = [
+    'scoreboard/scoreboard.py', 'scoreboard/README.md', 'scoreboard/requirements.txt',
     'puckIntercept/intercept.py', 'puckIntercept/predictor.py', 'puckIntercept/jetson_runtime.py',
     'puckIntercept/camera.py', 'puckIntercept/run_once.sh',
     'puckIntercept/run_continuous.sh',
@@ -105,6 +106,12 @@ def stage(check_binaries=True):
                     '--settings',str(TREE/'gantry/homing_settings.json'),
                     '--output',str(diagnostic/'switch_inputs_generated.h')],check=True)
     module.prepare(TREE/'corexy_pico',ROOT,TREE/'gantry')
+    scoreboard = TREE/'scoreboard'
+    shutil.copy2(ROOT/'scoreboard/pico_scoreboard/pico_scoreboard.ino', scoreboard/'scoreboard.ino')
+    shutil.copy2(ROOT/'scoreboard/pico_scoreboard/goal_detector.h', scoreboard/'goal_detector.h')
+    scoreboard_metadata = TREE/'firmware/scoreboard.build.json'
+    if check_binaries and scoreboard_metadata.exists() and json.loads(scoreboard_metadata.read_text())['source_sha256'] != firmware_hashes('scoreboard'):
+        raise RuntimeError('Scoreboard source changed: run build --firmware scoreboard before deploy')
     # Never deploy an old binary after staging newer source.
     metadata = TREE/'firmware/build.json'
     if check_binaries and metadata.exists():
@@ -143,13 +150,13 @@ def build(cli, firmware='gantry'):
                         '--output-dir', str(output), str(sketch)], check=True)
         uf2 = output/(firmware+'.ino.uf2')
         if not uf2.is_file():
-            raise RuntimeError('Compiler did not produce gantry.ino.uf2')
+            raise RuntimeError('Compiler did not produce '+firmware+'.ino.uf2')
         destination = TREE/'firmware'
         destination.mkdir(parents=True, exist_ok=True)
         shutil.copy2(uf2, destination/uf2.name)
-        if firmware == 'corexy_pico':
-            save(destination/'corexy_pico.build.json', dict(built_utc=stamp(), fqbn=fqbn,
-                 uf2_sha256=sha(uf2), source_sha256=firmware_hashes('corexy_pico')))
+        if firmware != 'gantry':
+            save(destination/(firmware+'.build.json'), dict(built_utc=stamp(), fqbn=fqbn,
+                 uf2_sha256=sha(uf2), source_sha256=firmware_hashes(firmware)))
             write_manifest()
             return
         settings = json.loads((sketch/'homing_settings.json').read_text())
@@ -162,7 +169,8 @@ def build(cli, firmware='gantry'):
 def ssh_args(args):
     if not re.fullmatch(r'[A-Za-z0-9_][A-Za-z0-9_.@-]*', args.host):
         raise ValueError('Use a simple user@hostname or IP')
-    command = ['ssh', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=10']
+    batch_mode = 'no' if getattr(args, 'ssh_password', False) else 'yes'
+    command = ['ssh', '-o', 'BatchMode='+batch_mode, '-o', 'ConnectTimeout=10']
     if args.key:
         command += ['-i', str(args.key)]
     if args.known_hosts:
@@ -188,7 +196,7 @@ def inventory(args):
 
 def deploy(args):
     stage()
-    if not (TREE/'firmware/build.json').is_file():
+    if not (TREE/('firmware/build.json' if args.firmware == 'gantry' else 'firmware/'+args.firmware+'.build.json')).is_file():
         raise RuntimeError('Run build first; deployment requires a compiled UF2')
     manifest = json.loads((MIRROR/'manifest.json').read_text())
     with tempfile.NamedTemporaryFile(mode='w') as listing:
@@ -208,21 +216,23 @@ def deploy(args):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action', choices=['stage', 'build', 'deploy', 'setup', 'inspect', 'flash', 'fetch'])
+    parser.add_argument('action', choices=['stage', 'build', 'deploy', 'setup', 'inspect', 'flash', 'verify', 'fetch'])
     parser.add_argument('--host', default='jetson@192.168.55.1')
     parser.add_argument('--key', type=Path)
     parser.add_argument('--known-hosts', type=Path)
+    parser.add_argument('--ssh-password', action='store_true',
+                        help='Allow SSH password prompts instead of requiring key-based login')
     parser.add_argument('--arduino-cli', default=shutil.which('arduino-cli') or
                         '/Applications/Arduino IDE.app/Contents/Resources/app/lib/backend/resources/arduino-cli')
     parser.add_argument('--port', default='auto')
-    parser.add_argument('--firmware', choices=['gantry', 'corexy_pico'], default='gantry')
+    parser.add_argument('--firmware', choices=['gantry', 'corexy_pico', 'scoreboard'], default='gantry')
     parser.add_argument('--motor-power-off', action='store_true', help='Confirm motor supply is OFF before flash')
     args = parser.parse_args()
     if args.action == 'stage':
         stage()
     elif args.action == 'build':
         # Remove no files: stage refuses stale binaries; build explicitly refreshes sources first.
-        old = TREE/('firmware/corexy_pico.build.json' if args.firmware == 'corexy_pico' else 'firmware/build.json')
+        old = TREE/('firmware/build.json' if args.firmware == 'gantry' else 'firmware/'+args.firmware+'.build.json')
         backup = old.read_text() if old.exists() else None
         if old.exists():
             old.unlink()
@@ -239,7 +249,9 @@ def main():
         print(remote(args, ['bash', REMOTE+'/puckIntercept/setup_jetson.sh']))
     elif args.action == 'inspect':
         print(json.dumps(inventory(args), indent=2))
-        print(runtime(args, 'inspect', '--port', args.port))
+        print(runtime(args, 'inspect', '--port', args.port, '--firmware', args.firmware))
+    elif args.action == 'verify':
+        print(runtime(args, 'verify', '--port', args.port, '--firmware', args.firmware))
     elif args.action == 'flash':
         if not args.motor_power_off:
             parser.error('Flash requires --motor-power-off: gantry/MOTOR_PULLDOWNS.md requires motor power OFF')

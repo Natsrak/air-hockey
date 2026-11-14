@@ -94,13 +94,15 @@ def main():
             disable_stream(client)
             home_job = pool.submit(home, client.ser, home=True)
         camera.open()
+        if home_job:
+            print('HOMING: waiting for home corner before calibration', flush=True)
+            home_job.result()
         print('CALIBRATING: keep all five blue dots visible and puck stationary', flush=True)
         profile = auto_calibrate(camera, measurements, 60)
         matrix = np.asarray(profile['matrix'])
         full_matrix = matrix.copy()
         (Path(__file__).parent/'last_calibration.json').write_text(json.dumps(profile, indent=2)+'\n')
         if home_job:
-            home_job.result()
             initial, settings, config = homed_session(client, {})
             workspace = settings['workspace_mm']
             for x in (top[0], bottom[0]):
