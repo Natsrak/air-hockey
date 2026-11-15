@@ -193,3 +193,122 @@ The batch evaluator is also available independently:
 
 A candidate manifest contains a `candidates` list as exported by a sweep; a suite
 contains `seed_start` and `episodes`. All checkpoint loads assume trusted files.
+
+## Extend completed training without terminal Python blocks
+
+Use a separate checkout containing these updated tools while older jobs run.
+Do not upload code changes into a checkout used by active jobs. New workflows
+record the current code fingerprint and the upstream campaign's identity; they
+never change or bypass the old campaign's frozen fingerprint. Checkpoint resume
+still requires the trainer's current configuration/interface compatibility.
+
+An extension restores the actor, critic, optimizer, RNG and counters. It starts a
+fresh simulator episode, as ordinary trainer resume does. A transfer copies an
+actor into a new task with fresh training state. These are distinct operations.
+
+From the repository root, prepare an extension of explicitly selected completed
+training tasks (indices refer to the source stage, not Optuna trial numbers):
+
+```bash
+.venv/bin/python -m decision_making.cluster.campaign extend \
+  --from-root /absolute/path/to/campaign_cpu2 \
+  --from-stage interception-confirm --tasks 0 1 2 3 4 5 \
+  --total-steps 1000000 \
+  --root decision_making/runs/extension_1m \
+  --cpus 2 --mem-gb 8 --time 1-00:00:00 --concurrency 2
+```
+
+Run the printed sbatch command once. The budget is **total steps**, including the
+checkpoint's previous steps. Only that budget changes; seed, hyperparameters,
+environment and early-stopping settings remain intact. A checkpoint whose existing
+early-stopping condition is satisfied may stop immediately rather than advance.
+This command deliberately does not disable that condition silently.
+
+Defaults for extensions/imported runs are CPU, two CPUs, 8 GB, one day, `compsci`,
+and concurrency one. New preparation commands accept `--cpus`, `--mem-gb`,
+`--time`, `--partition`, and `--concurrency`; resolved settings are frozen.
+Identical repeated creation is safe, but different settings require a new root.
+
+Monitor and collect:
+
+```bash
+.venv/bin/python -m decision_making.cluster.campaign status \
+  --root decision_making/runs/extension_1m
+.venv/bin/python -m decision_making.cluster.campaign collect \
+  --root decision_making/runs/extension_1m --stage extension
+```
+
+`newly_trained_steps` counts only the extension's work; `target_steps` and
+`final_steps` describe cumulative completed training. Inherited transfer steps
+remain a separate quantity. Existing older result records default to zero starting
+steps when collecting costs. Failed attempts remain in their original directories;
+`--retry` starts the extension again from its frozen source checkpoint, not from
+an unfinished attempt.
+
+Evaluate and select using the original common validation suite and thresholds:
+
+```bash
+.venv/bin/python -m decision_making.cluster.campaign prepare \
+  --root decision_making/runs/extension_1m --stage validation
+# Submit the printed command, wait, then:
+.venv/bin/python -m decision_making.cluster.campaign collect \
+  --root decision_making/runs/extension_1m --stage validation
+.venv/bin/python -m decision_making.cluster.campaign prepare \
+  --root decision_making/runs/extension_1m --stage selection
+# Submit the printed command, wait, then:
+.venv/bin/python -m decision_making.cluster.campaign collect \
+  --root decision_making/runs/extension_1m --stage selection
+.venv/bin/python -m decision_making.cluster.campaign report \
+  --root decision_making/runs/extension_1m
+```
+
+The selection collection prints the new `pool` path. Report includes task status,
+seeds, cumulative/new steps, development metrics, validation results by shot type,
+and exclusion reasons. No final-test seeds are used in this extension workflow.
+Both interception and return extensions are supported; they export appropriately
+labeled separate pools. Repeated extensions can use `--from-stage extension` on
+an earlier extension root.
+
+## Import the standalone jobs previously launched
+
+After **all** standalone jobs finish, import the exact `task_N/config.json`,
+`source.json`, and `runs/` layout produced by the earlier terminal script:
+
+```bash
+.venv/bin/python -m decision_making.cluster.campaign import-runs \
+  --directory /absolute/path/to/interception_extension_1m \
+  --from-root /absolute/path/to/campaign_cpu2 \
+  --root decision_making/runs/imported_extension_1m
+```
+
+This creates a new managed root with a collected `extension` stage; it does not
+retrain, move, or modify the original runs. Follow the validation/selection commands
+above using `imported_extension_1m`. The importer rejects incomplete runs, multiple
+run directories in one task, changed source checkpoints, changed settings, and
+resume metadata pointing to the wrong source. Keep the original source and result
+directories accessible because imported manifests reference them.
+
+## Start return training from a newly exported interception pool
+
+```bash
+.venv/bin/python -m decision_making.cluster.campaign from-pool \
+  --pool /absolute/path/from/selection/collection/pool.json \
+  --config decision_making/cluster/campaign.json \
+  --root decision_making/runs/return_campaign_01
+```
+
+This verifies a nonempty interception pool and the return transfer interfaces,
+copies parent checkpoints and provenance into `imported_parents/`, and prints the
+first `return-search` submission command. Once prepared, downstream execution uses
+the local parent copies. The manifest explicitly identifies imported parents;
+it does not pretend interception tasks ran in the new campaign. Fewer than three
+qualified parents are allowed, with the upstream unmet target reported.
+
+Continue normal prepare → submit → collect for `return-search`, `return-confirm`,
+`pool`, and `test`. The scratch comparison remains included. Never point this
+command at a return pool: it currently supports interception-to-return handoff only.
+
+`from-pool` honors the device and resources in its supplied campaign configuration;
+explicit resource flags override those values before freezing. Extensions and
+standalone imports use the CPU defaults described above. Imported standalone task
+indices preserve their numeric `task_N` identifiers.

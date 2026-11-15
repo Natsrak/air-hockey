@@ -75,18 +75,92 @@ def final_metrics(run, total_steps):
     return result
 
 
+def checkpoint_state(path, expected_hash=None):
+    import io
+    import torch
+    data = Path(path).read_bytes()
+    if expected_hash is not None and hashlib.sha256(data).hexdigest() != expected_hash:
+        raise ValueError('Checkpoint checksum mismatch')
+    state = torch.load(io.BytesIO(data), map_location='cpu', weights_only=False)
+    if state.get('format_version') != 1:
+        raise ValueError('Unsupported checkpoint format')
+    return state
+
+
+def resume_configuration(state, total_steps):
+    from decision_making.rl.train_ppo import _resolve_config
+    config = _resolve_config(state['config'])
+    if (type(total_steps) is not int or total_steps <= state['environment_steps']
+            or total_steps < config['training']['total_steps']):
+        raise ValueError('New total_steps must exceed completed steps and not decrease the original budget')
+    config['training']['total_steps'] = total_steps
+    return config
+
+
+def result_from_run(run, config, init, elapsed=None):
+    from decision_making.rl.train_ppo import _resolve_config
+    run = Path(run).resolve()
+    checkpoint = run / 'checkpoints/latest.pt'
+    state = checkpoint_state(checkpoint)
+    summary = read(run / 'summary.json')
+    if _resolve_config(state['config']) != _resolve_config(config) or _resolve_config(read(run / 'config.json')) != _resolve_config(config):
+        raise ValueError('Run/checkpoint configuration mismatch')
+    if any(state[k] != summary[k] for k in ('environment_steps', 'update_count')):
+        raise ValueError('Run/checkpoint counters mismatch')
+    starting = 0
+    if init['mode'] == 'resume':
+        source = checkpoint_state(init['source'], init['source_sha256'])
+        if resume_configuration(source, config['training']['total_steps']) != _resolve_config(config):
+            raise ValueError('Resume changed configuration')
+        metadata = read(run / 'metadata.json')
+        if Path(metadata.get('resumed_from') or '').resolve() != Path(init['source']).resolve():
+            raise ValueError('Resume provenance does not match source checkpoint')
+        if state.get('transfer_provenance') != source.get('transfer_provenance'):
+            raise ValueError('Resume transfer lineage differs from source checkpoint')
+        starting = source['environment_steps']
+        if state['update_count'] < source['update_count']:
+            raise ValueError('Resume update count decreased')
+    finished = state['environment_steps']
+    # Early stopping is preserved for extensions; a normally saved early stop is complete.
+    if finished != config['training']['total_steps']:
+        if init['mode'] != 'resume' or summary['stop_reason'] != 'target_success_rate_reached':
+            raise ValueError('Run did not finish its training budget')
+    if summary.get('session_environment_steps', finished-starting) != finished-starting:
+        raise ValueError('Resume session step count mismatch')
+    if finished == starting and init['mode'] == 'resume':
+        metrics = copy.deepcopy(init['source_candidate']['metrics'])
+    else:
+        metrics = final_metrics(run, finished)
+    inherited = 0
+    item = state.get('transfer_provenance')
+    while item:
+        inherited += item['source_environment_steps']
+        item = item.get('parent_transfer')
+    return dict(format_version=2, config=config, initialization=init, run_directory=str(run),
+        checkpoint=str(checkpoint), checkpoint_sha256=checksum(checkpoint), metrics=metrics,
+        seed=config['seed'], elapsed_seconds=elapsed if elapsed is not None else summary['elapsed_seconds'],
+        target_steps=finished, starting_steps=starting, final_steps=finished,
+        newly_trained_steps=finished-starting, inherited_steps=inherited,
+        slurm_job_id=os.environ.get('SLURM_JOB_ID'))
+
+
 def run_experiment(config, init, root, device='cpu'):
-    """Fresh run or fresh transfer initialization; never resume a sweep trial."""
+    """Execute scratch, transfer, or explicit checkpoint-preserving resume."""
     from decision_making.rl.train_ppo import _resolve_config
     root = Path(root).resolve()
     root.mkdir(parents=True, exist_ok=False)
     config = _resolve_config(copy.deepcopy(config))
-    config['early_stopping']['enabled'] = False
+    if init['mode'] != 'resume':
+        config['early_stopping']['enabled'] = False
+    else:
+        state = checkpoint_state(init['source'], init['source_sha256'])
+        if resume_configuration(state, config['training']['total_steps']) != config:
+            raise ValueError('Resume may change only total_steps')
     if init['mode'] == 'transfer':
         config['network'] = source_config(init)['network']
     write(root / 'config.json', config)
     started = time.monotonic()
-    resume = None
+    resume = Path(init['source']) if init['mode'] == 'resume' else None
     with (root / 'training.log').open('w') as log:
         if init['mode'] == 'transfer':
             command = [sys.executable, '-u', '-m', 'decision_making.rl.transfer',
@@ -111,20 +185,7 @@ def run_experiment(config, init, root, device='cpu'):
     if len(runs) != 1:
         raise ValueError('Expected one training run')
     run = runs[0]
-    metrics = final_metrics(run, config['training']['total_steps'])
-    checkpoint = run / 'checkpoints/latest.pt'
-    # Ancestor steps follow the actual checkpoint lineage, not all search expenditure.
-    inherited_steps = 0
-    if init['mode'] == 'transfer':
-        item = read(root / 'initialization/transfer.json')
-        while item:
-            inherited_steps += item['source_environment_steps']
-            item = item.get('parent_transfer')
-    result = dict(config=config, initialization=init, run_directory=str(run),
-                  checkpoint=str(checkpoint), checkpoint_sha256=checksum(checkpoint),
-                  metrics=metrics, seed=config['seed'], elapsed_seconds=time.monotonic()-started,
-                  target_steps=config['training']['total_steps'], inherited_steps=inherited_steps,
-                  slurm_job_id=os.environ.get('SLURM_JOB_ID'))
+    result = result_from_run(run, config, init, time.monotonic()-started)
     write(root / 'result.json', result)
     return result
 

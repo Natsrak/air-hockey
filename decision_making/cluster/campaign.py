@@ -21,6 +21,7 @@ from .experiments import (REPO, checksum, code_fingerprint, digest, initializati
 STAGES = ('pilot', 'interception-search', 'interception-confirm', 'parents',
           'return-search', 'return-confirm', 'pool', 'test')
 DEPENDENCIES = dict(zip(STAGES[1:], STAGES[:-1]))
+EXTRA_STAGES = ('extension', 'validation', 'selection')
 
 
 def resolve_campaign(path):
@@ -88,7 +89,24 @@ def stage_result(root, stage):
 
 
 def build_tasks(c, root, stage):
-    previous = stage_result(root, DEPENDENCIES[stage]) if stage in DEPENDENCIES else None
+    workflow = c.get('workflow', {})
+    if workflow.get('type') == 'extension':
+        if stage == 'validation':
+            previous = stage_result(root, 'extension')
+            kind = workflow['environment']
+            return [dict(kind='evaluate', candidates=previous['candidates'], config=c[kind]['config'],
+                         suite=c['evaluation']['validation'], probes=True)]
+        if stage == 'selection':
+            previous = stage_result(root, 'validation')
+            return [dict(kind='select', evaluation=previous['evaluation'],
+                         rules=c[workflow['environment']]['selection'])]
+        raise ValueError('Extension campaigns support extension, validation, and selection only')
+    if workflow.get('type') == 'from-pool' and stage == 'return-search':
+        previous = dict(candidates=read(root / 'imported_parents/pool.json')['selected'])
+    else:
+        if workflow.get('type') == 'from-pool' and stage not in ('return-search', 'return-confirm', 'pool', 'test'):
+            raise ValueError('Imported-parent campaigns start at return-search')
+        previous = stage_result(root, DEPENDENCIES[stage]) if stage in DEPENDENCIES else None
     scratch = initialization()
     def train(kind, steps, seed, init=scratch, template=None):
         return dict(kind='train', config=task_config(c, kind, steps, seed, template), initialization=init)
@@ -150,7 +168,12 @@ def submission_command(root, stage, count, c):
 
 def prepare(config_path, root, stage):
     root = Path(root).expanduser().resolve()
-    c = resolve_campaign(config_path)
+    if config_path is None and (root / 'campaign.json').exists():
+        c = read(root / 'campaign.json')
+        if c['code_fingerprint'] != code_fingerprint():
+            raise ValueError('Campaign code changed; use a new campaign root')
+    else:
+        c = resolve_campaign(config_path or REPO / 'decision_making/cluster/campaign.json')
     root.mkdir(parents=True, exist_ok=True)
     with (root / '.prepare.lock').open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
@@ -217,7 +240,7 @@ def run_task(root, stage, index, *, retry=False):
             if task['kind'] == 'train':
                 result = run_experiment(task['config'], task['initialization'], attempt / 'training', c['device'])
                 result.update(id=f'{stage}:{index}', selected_from=task.get('selected_from'))
-                result['score'] = result['metrics']['success_rate' if stage.startswith('interception') else 'mean_return']
+                result['score'] = result['metrics']['success_rate' if task['config']['environment'].startswith('interception') else 'mean_return']
                 output = dict(candidates=[result])
             elif task['kind'] == 'sweep':
                 from .sweep import run_sweep
@@ -226,6 +249,10 @@ def run_task(root, stage, index, *, retry=False):
                     study_name=f'{stage}-{index}', trials=task['trials'],
                     total_steps=task['config']['training']['total_steps'], device=c['device'],
                     init=task['initialization']))
+            elif task['kind'] == 'select':
+                from .pool import export_pool
+                selected = export_pool(task['evaluation'], task['rules'], attempt / 'export')
+                output = dict(pool=selected, pool_path=str(attempt / 'export/pool.json'))
             else:
                 from .pool import evaluate_candidates
                 output = dict(evaluation=evaluate_candidates(task['candidates'], task['config'],
@@ -259,7 +286,13 @@ def collect(root, stage):
                 raise ValueError(f'Task {i} is {state["state"]}; all tasks must complete before collection')
             outputs.append(read(Path(state['attempt']) / 'result.json'))
         result = dict(format_version=1, stage=stage)
-        if stage in ('parents', 'pool'):
+        if stage == 'validation':
+            result.update(evaluation=outputs[0]['evaluation'], candidates=outputs[0]['evaluation']['candidates'])
+        elif stage == 'selection':
+            selected = outputs[0]['pool']
+            result.update(candidates=selected['selected'], target_met=selected['target_met'],
+                          pool=outputs[0]['pool_path'])
+        elif stage in ('parents', 'pool'):
             from .pool import export_pool
             kind = 'interception' if stage == 'parents' else 'return'
             destination = directory / 'export'
@@ -274,11 +307,7 @@ def collect(root, stage):
             write(directory / 'test_report.json', result)
         else:
             candidates = [x for output in outputs for x in output['candidates']]
-            result.update(candidates=candidates,
-                target_steps=sum(x['target_steps'] for x in candidates),
-                inherited_steps=sum(x['inherited_steps'] for x in candidates),
-                elapsed_seconds=sum(x['elapsed_seconds'] for x in candidates),
-                cost_note='Inherited steps follow each lineage; reused parents are counted per child. Not a matched-compute comparison.')
+            result = training_collection(stage, candidates)
         write(directory / 'collected.json', result)
         return result
 
@@ -286,7 +315,7 @@ def collect(root, stage):
 def status(root):
     root = Path(root).resolve()
     result = {}
-    for stage in STAGES:
+    for stage in (*STAGES, *EXTRA_STAGES):
         path = root / stage / 'tasks.json'
         if path.exists():
             result[stage] = dict(collected=(root / stage / 'collected.json').exists(),
@@ -294,28 +323,99 @@ def status(root):
             collected = root / stage / 'collected.json'
             if collected.exists() and 'target_met' in read(collected):
                 result[stage]['target_met'] = read(collected)['target_met']
+        elif (root / stage / 'collected.json').exists():
+            result[stage] = dict(collected=True, imported=True, tasks=[])
     return result
+
+
+def training_collection(stage, candidates):
+    return dict(format_version=2, stage=stage, candidates=candidates,
+        target_steps=sum(x['target_steps'] for x in candidates),
+        newly_trained_steps=sum(x.get('newly_trained_steps', x['target_steps']) for x in candidates),
+        starting_steps=sum(x.get('starting_steps', 0) for x in candidates),
+        inherited_steps=sum(x['inherited_steps'] for x in candidates),
+        elapsed_seconds=sum(x['elapsed_seconds'] for x in candidates),
+        cost_note='target_steps are cumulative; newly_trained_steps measure this stage. Inherited transfer steps are counted per child, not unique compute.')
+
+
+def report(root):
+    root = Path(root).resolve()
+    print(__import__('json').dumps(status(root), indent=2))
+    for stage in (*STAGES, *EXTRA_STAGES):
+        path = root / stage / 'collected.json'
+        if not path.exists():
+            continue
+        data = read(path)
+        for candidate in data.get('candidates', []):
+            metrics = candidate.get('metrics', {})
+            print(f"{stage} {candidate['id']} seed={candidate.get('seed')} "
+                  f"steps={candidate.get('final_steps', candidate.get('target_steps'))} "
+                  f"new_steps={candidate.get('newly_trained_steps', candidate.get('target_steps'))} "
+                  f"development_success={metrics.get('success_rate')} "
+                  f"development_return={metrics.get('mean_return')}")
+            if 'validation' in candidate:
+                v = candidate['validation']
+                print(f"  validation_success={v['success_rate']} validation_return={v['mean_return']}")
+                for kind, values in v['by_shot'].items():
+                    print(f"  {kind}: success={values['success_rate']} return={values['mean_return']}")
+        if data.get('pool'):
+            for key, reason in read(data['pool'])['excluded'].items():
+                print(f'  excluded {key}: {reason}')
 
 
 def main():
     import json
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('command', choices=['prepare', 'run-task', 'collect', 'status'])
+    parser.add_argument('command', choices=['prepare', 'run-task', 'collect', 'status',
+                                           'report', 'extend', 'import-runs', 'from-pool'])
     parser.add_argument('--root', type=Path, required=True)
-    parser.add_argument('--stage', choices=STAGES)
-    parser.add_argument('--config', type=Path, default=REPO / 'decision_making/cluster/campaign.json')
+    parser.add_argument('--stage', choices=(*STAGES, *EXTRA_STAGES))
+    parser.add_argument('--config', type=Path)
     parser.add_argument('--index', type=int, default=int(os.environ.get('SLURM_ARRAY_TASK_ID', '0')))
     parser.add_argument('--retry', action='store_true')
+    parser.add_argument('--from-root', type=Path)
+    parser.add_argument('--from-stage', choices=(*STAGES, *EXTRA_STAGES))
+    parser.add_argument('--tasks', type=int, nargs='+')
+    parser.add_argument('--total-steps', type=int)
+    parser.add_argument('--directory', type=Path)
+    parser.add_argument('--pool', type=Path)
+    parser.add_argument('--cpus', type=int)
+    parser.add_argument('--mem-gb', type=int)
+    parser.add_argument('--time')
+    parser.add_argument('--partition')
+    parser.add_argument('--concurrency', type=int)
     args = parser.parse_args()
-    if args.command != 'status' and not args.stage:
-        parser.error('--stage is required')
-    if args.command == 'prepare':
+    def require(*names):
+        for name in names:
+            if getattr(args, name) is None:
+                parser.error('--' + name.replace('_', '-') + ' is required')
+    overrides = {k: getattr(args, k) for k in ('cpus', 'mem_gb', 'time', 'partition', 'concurrency')
+                 if getattr(args, k) is not None}
+    if overrides and args.command not in ('extend', 'import-runs', 'from-pool'):
+        parser.error('Resource overrides apply when creating extend/import-runs/from-pool workflows')
+    if args.command in ('prepare', 'run-task', 'collect'):
+        require('stage')
+    if args.command == 'extend':
+        from .extensions import extend
+        require('from_root', 'from_stage', 'tasks', 'total_steps')
+        extend(args.from_root, args.from_stage, args.tasks, args.total_steps, args.root, overrides)
+    elif args.command == 'import-runs':
+        from .extensions import import_runs
+        require('from_root', 'directory')
+        import_runs(args.directory, args.from_root, args.root, overrides)
+    elif args.command == 'from-pool':
+        from .extensions import from_pool
+        require('pool')
+        from_pool(args.pool, args.config or REPO / 'decision_making/cluster/campaign.json', args.root, overrides)
+    elif args.command == 'prepare':
         prepare(args.config, args.root, args.stage)
     elif args.command == 'run-task':
         run_task(args.root, args.stage, args.index, retry=args.retry)
     elif args.command == 'collect':
         result = collect(args.root, args.stage)
-        print(json.dumps({k: v for k, v in result.items() if k not in ('candidates', 'test_evaluation')}, indent=2))
+        print(json.dumps({k: v for k, v in result.items() if k not in ('candidates', 'test_evaluation', 'evaluation')}, indent=2))
+    elif args.command == 'report':
+        report(args.root)
     else:
         print(json.dumps(status(args.root), indent=2))
 
