@@ -18,12 +18,18 @@ class AirHockeyEnv(gym.Env):
 
     def __init__(self, max_episode_steps=2000, *, serve_offset=.207645,
                  serve_x=None, mallet_clearance=.01, frame_skip=10,
-                 limits=MotionLimits()):
+                 limits=MotionLimits(), workspace=None):
         super().__init__()
         if not isinstance(max_episode_steps, int) or max_episode_steps < 1:
             raise ValueError('max_episode_steps must be a positive integer')
         if not isinstance(frame_skip, int) or frame_skip < 1:
             raise ValueError('frame_skip must be a positive integer')
+        from dataclasses import replace
+        from .hardware_scenarios import operating_bounds
+        fixed_bounds = operating_bounds(workspace) if workspace is not None else None
+        if fixed_bounds is not None:
+            limits = replace(limits, x_min=float(fixed_bounds[0, 0]), x_max=float(fixed_bounds[0, 1]))
+        self.limits = limits
         self.physics = AirHockeyPhysics(two_mallets=True)
         model = self.physics.model
         table = model.geom('table')
@@ -36,6 +42,11 @@ class AirHockeyEnv(gym.Env):
         if not self.bounds[0, 0] <= limits.x_min < limits.x_max <= self.bounds[0, 1]:
             raise ValueError('Requested workspace is outside the XML workspace')
         self.bounds[0] = [limits.x_min, limits.x_max]
+        if fixed_bounds is not None:
+            if np.any(fixed_bounds < self.bounds[:, :1]) or np.any(fixed_bounds > self.bounds[:, 1:]):
+                raise ValueError('Operating workspace must fit simulation')
+            self.bounds = fixed_bounds
+            self.serve_x = float(np.clip(self.serve_x, *self.bounds[0]))
         self.motion = CubicGantry2D(self.bounds, limits.max_speed, limits.max_acceleration,
                                     limits.max_acceleration_x, limits.max_acceleration_y)
         self.dt = float(model.opt.timestep)
@@ -43,6 +54,8 @@ class AirHockeyEnv(gym.Env):
                                          for a in ('x', 'y')])
         puck_radius = float(model.geom('puck_geom').size[0])
         separation = puck_radius + float(model.geom('mallet_geom').size[0]) + mallet_clearance
+        if fixed_bounds is not None:
+            self.serve_offset = float(np.clip(self.serve_offset-separation, *self.bounds[1])) + separation
         self.park = (self.serve_x, self.serve_offset-separation)
         if (not np.isfinite([self.serve_x, serve_offset, mallet_clearance]).all()
                 or mallet_clearance <= 0
@@ -51,6 +64,9 @@ class AirHockeyEnv(gym.Env):
                 or not np.all(np.array(self.park) <= self.bounds[:, 1])):
             raise ValueError('Serve and non-overlapping mallet park must fit the robot workspace')
         self.opponent_park = (self.serve_x, self.length-self.park[1])
+        if (not np.all(np.array(self.opponent_park) >= self.opponent_bounds[:, 0])
+                or not np.all(np.array(self.opponent_park) <= self.opponent_bounds[:, 1])):
+            raise ValueError('Mirrored park must fit opponent workspace')
         self.serve_positions = {
             'robot': (self.serve_x, self.serve_offset),
             'opponent': (self.serve_x, self.length-self.serve_offset),

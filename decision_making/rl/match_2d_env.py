@@ -9,13 +9,23 @@ from decision_making.physics.gantry_motion import CubicGantry2D, MotionLimits
 class Match2DEnv(AirHockeyEnv):
     def __init__(self, *, episode_seconds=30., frame_skip=10,
                  limits=MotionLimits(), opponent_speed=1.5,
-                 opponent_acceleration=7., render_mode=None):
+                 opponent_acceleration=7., render_mode=None, workspace=None, vary_serves=False):
         if not all(np.isfinite(v) and v > 0 for v in
                    (episode_seconds, opponent_speed, opponent_acceleration)):
             raise ValueError('Duration and opponent motion limits must be positive and finite')
         if render_mode is not None:
             raise ValueError('Use the policy viewer for rendering')
-        super().__init__(frame_skip=frame_skip, limits=limits)
+        if type(vary_serves) is not bool:
+            raise ValueError('vary_serves must be a boolean')
+        self.vary_serves = vary_serves
+        self.initial_server = None
+        self.initial_serve_position = None
+        super().__init__(frame_skip=frame_skip, limits=limits, workspace=workspace)
+        radius = float(self.physics.model.geom('puck_geom').size[0])
+        self.serve_x_bounds = (max(self.bounds[0, 0], self.opponent_bounds[0, 0], radius),
+                               min(self.bounds[0, 1], self.opponent_bounds[0, 1], self.width-radius))
+        if self.serve_x_bounds[0] >= self.serve_x_bounds[1]:
+            raise ValueError('No shared legal serve interval')
         self.episode_seconds = float(episode_seconds)
         self.max_episode_steps = math.ceil(episode_seconds / (self.dt * frame_skip))
         self.opponent_motion = CubicGantry2D(self.opponent_bounds, opponent_speed,
@@ -25,7 +35,15 @@ class Match2DEnv(AirHockeyEnv):
         self.elapsed = 0.
         self.controller_mode = 'defend'
 
+    def _set_serve_x(self, x):
+        self.park = (float(x), self.park[1])
+        self.opponent_park = (float(x), self.opponent_park[1])
+        self.serve_positions = {player: (float(x), position[1])
+                               for player, position in self.serve_positions.items()}
+
     def _serve(self, player):
+        if self.vary_serves:
+            self._set_serve_x(self.np_random.uniform(*self.serve_x_bounds))
         super()._serve(player)
         self.opponent_motion.reset(self.opponent_park)
         self.controller_mode = 'defend'
@@ -36,6 +54,10 @@ class Match2DEnv(AirHockeyEnv):
         gym.Env.reset(self, seed=seed)
         options = dict(options or {})
         options.setdefault('server', self.np_random.choice(['robot', 'opponent']))
+        if self.vary_serves:
+            self._set_serve_x(self.np_random.uniform(*self.serve_x_bounds))
+        self.initial_server = options['server']
+        self.initial_serve_position = list(options.get('puck_position', self.serve_positions[self.initial_server]))
         self.elapsed = 0.
         self.controller_mode = 'defend'
         obs, _ = super().reset(seed=seed, options=options)
@@ -73,6 +95,7 @@ class Match2DEnv(AirHockeyEnv):
         info = super()._info(goal, scorer, goal_state)
         difference = self.score['robot'] - self.score['opponent']
         info.update(state=self.physics.get_state(), elapsed_seconds=self.elapsed,
+                    initial_server=self.initial_server, initial_serve_position=self.initial_serve_position,
                     controller_mode=self.controller_mode, goals_scored=self.score['robot'],
                     goals_conceded=self.score['opponent'], is_success=difference > 0,
                     outcome=('win' if difference > 0 else 'loss' if difference < 0 else 'draw')

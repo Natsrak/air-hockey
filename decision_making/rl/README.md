@@ -416,7 +416,8 @@ Matches last 30 seconds by default, with a seeded initial server and subsequent
 serves to the conceding player. Goals reward +1/-1; stalled rallies are not
 respawned. Evaluation reports wins, losses, draws, goals, and score difference;
 success rate means match win rate. A scheduled match ending is not a timeout
-failure. Cross-environment transfer is not supported for this environment.
+failure. Verified `return_2d` → `match_2d` transfer and staged scratch/transfer campaigns
+are supported; see [match campaigns](../cluster/MATCH_CAMPAIGNS.md).
 
 ```sh
 .venv/bin/python -m decision_making.rl.train_ppo --config decision_making/rl/configs/match_2d.json

@@ -172,8 +172,8 @@ learn to make the opponent cooperate. Before using this launcher, implement:
 
 Once implemented, invoke `SELF_PLAY_MODULE=decision_making.rl.train_self_play
 sbatch decision_making/cluster/self_play.sbatch ...`. That example module does
-not exist yet. The sweep currently rejects the match environment through the
-trainer's config validation; extending its objective comes after this wrapper.
+not exist yet. Scripted-opponent `match_2d` training and transfer/scratch campaigns
+are available separately; see [MATCH_CAMPAIGNS.md](MATCH_CAMPAIGNS.md).
 
 ## Staged transfer campaigns
 

@@ -18,18 +18,23 @@ import traceback
 from .experiments import (REPO, checksum, code_fingerprint, digest, initialization,
                           ranked_candidates, read, run_experiment, write)
 
+from .match_campaign import STAGES as MATCH_STAGES
+
 STAGES = ('pilot', 'interception-search', 'interception-confirm', 'parents',
           'return-search', 'return-confirm', 'pool', 'test')
+ALL_STAGES = STAGES + MATCH_STAGES
 DEPENDENCIES = dict(zip(STAGES[1:], STAGES[:-1]))
 EXTRA_STAGES = ('extension', 'validation', 'selection')
 
 
 def resolve_campaign(path):
-    from decision_making.rl.train_ppo import load_config
+    from decision_making.rl.train_ppo import load_config, _resolve_config
     c = read(path)
     for key in ('interception', 'return'):
         stage = c[key]
         stage['config'] = load_config(REPO / stage['config']) if isinstance(stage['config'], str) else stage['config']
+        if c.get('code_fingerprint'):
+            stage['config'] = _resolve_config(stage['config'], checkpoint=True)
         stage['space'] = read(REPO / stage['space']) if isinstance(stage['space'], str) else stage['space']
         expected = 'interception_2d' if key == 'interception' else 'return_2d'
         if stage['config']['environment'] != expected:
@@ -44,6 +49,9 @@ def resolve_campaign(path):
         rules = stage['selection']
         if not (0 < rules['min_size'] <= rules['max_size'] and rules['tolerance'] >= 0):
             raise ValueError('Invalid selection counts/tolerance')
+    if 'match' in c:
+        from .match_campaign import resolve_match
+        resolve_match(c)
     if c['return']['scratch_trials'] < 1 or c['return']['scratch_top_k'] < 1:
         raise ValueError('Scratch comparison must have at least one trial and finalist')
     suites = [c['evaluation'][k] for k in ('development', 'validation', 'test')]
@@ -89,6 +97,11 @@ def stage_result(root, stage):
 
 
 def build_tasks(c, root, stage):
+    if stage in MATCH_STAGES:
+        from .match_campaign import tasks
+        return tasks(c, root, stage)
+    if c.get('workflow', {}).get('target') == 'match':
+        raise ValueError('Imported return pools start at match-pilot')
     workflow = c.get('workflow', {})
     if workflow.get('type') == 'extension':
         if stage == 'validation':
@@ -240,7 +253,7 @@ def run_task(root, stage, index, *, retry=False):
             if task['kind'] == 'train':
                 result = run_experiment(task['config'], task['initialization'], attempt / 'training', c['device'])
                 result.update(id=f'{stage}:{index}', selected_from=task.get('selected_from'))
-                result['score'] = result['metrics']['success_rate' if task['config']['environment'].startswith('interception') else 'mean_return']
+                result['score'] = result['metrics']['success_rate' if (task['config']['environment'].startswith('interception') or task['config']['environment'] == 'match_2d') else 'mean_return']
                 output = dict(candidates=[result])
             elif task['kind'] == 'sweep':
                 from .sweep import run_sweep
@@ -286,7 +299,10 @@ def collect(root, stage):
                 raise ValueError(f'Task {i} is {state["state"]}; all tasks must complete before collection')
             outputs.append(read(Path(state['attempt']) / 'result.json'))
         result = dict(format_version=1, stage=stage)
-        if stage == 'validation':
+        if stage in MATCH_STAGES:
+            from .match_campaign import collect as collect_match
+            result = collect_match(c, root, stage, outputs)
+        elif stage == 'validation':
             result.update(evaluation=outputs[0]['evaluation'], candidates=outputs[0]['evaluation']['candidates'])
         elif stage == 'selection':
             selected = outputs[0]['pool']
@@ -315,7 +331,7 @@ def collect(root, stage):
 def status(root):
     root = Path(root).resolve()
     result = {}
-    for stage in (*STAGES, *EXTRA_STAGES):
+    for stage in (*ALL_STAGES, *EXTRA_STAGES):
         path = root / stage / 'tasks.json'
         if path.exists():
             result[stage] = dict(collected=(root / stage / 'collected.json').exists(),
@@ -341,7 +357,7 @@ def training_collection(stage, candidates):
 def report(root):
     root = Path(root).resolve()
     print(__import__('json').dumps(status(root), indent=2))
-    for stage in (*STAGES, *EXTRA_STAGES):
+    for stage in (*ALL_STAGES, *EXTRA_STAGES):
         path = root / stage / 'collected.json'
         if not path.exists():
             continue
@@ -369,12 +385,12 @@ def main():
     parser.add_argument('command', choices=['prepare', 'run-task', 'collect', 'status',
                                            'report', 'extend', 'import-runs', 'from-pool'])
     parser.add_argument('--root', type=Path, required=True)
-    parser.add_argument('--stage', choices=(*STAGES, *EXTRA_STAGES))
+    parser.add_argument('--stage', choices=(*ALL_STAGES, *EXTRA_STAGES))
     parser.add_argument('--config', type=Path)
     parser.add_argument('--index', type=int, default=int(os.environ.get('SLURM_ARRAY_TASK_ID', '0')))
     parser.add_argument('--retry', action='store_true')
     parser.add_argument('--from-root', type=Path)
-    parser.add_argument('--from-stage', choices=(*STAGES, *EXTRA_STAGES))
+    parser.add_argument('--from-stage', choices=(*ALL_STAGES, *EXTRA_STAGES))
     parser.add_argument('--tasks', type=int, nargs='+')
     parser.add_argument('--total-steps', type=int)
     parser.add_argument('--directory', type=Path)

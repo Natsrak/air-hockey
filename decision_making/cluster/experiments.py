@@ -193,7 +193,8 @@ def run_experiment(config, init, root, device='cpu'):
 def ranked_candidates(candidates, count):
     """Deduplicate sampled configurations within their initialization lineage."""
     selected, seen = [], set()
-    for item in sorted(candidates, key=lambda x: (-x['score'], x['id'])):
+    for item in sorted(candidates, key=lambda x: (-x['score'],
+            -x['metrics'].get('mean_score_difference', 0.) if x['config']['environment'] == 'match_2d' else 0., x['id'])):
         config = copy.deepcopy(item['config'])
         config.pop('seed', None)
         key = digest(dict(config=config, initialization=item['initialization']))

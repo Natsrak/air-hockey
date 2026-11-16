@@ -53,7 +53,7 @@ def run_sweep(base, space, root, *, study_name='ppo', trials=5, total_steps=None
         base['network'] = source_config(init)['network']
     base['training']['total_steps'] = total_steps
     base['early_stopping']['enabled'] = False
-    metric = metric or ('success_rate' if base['environment'].startswith('interception') else 'mean_return')
+    metric = metric or ('success_rate' if (base['environment'].startswith('interception') or base['environment'] == 'match_2d') else 'mean_return')
     if total_steps < 1 or trials < 1:
         raise ValueError('trials and total_steps must be positive')
     contract = dict(base=base, space=space, metric=metric, initialization=init,
@@ -87,7 +87,12 @@ def run_sweep(base, space, root, *, study_name='ppo', trials=5, total_steps=None
         for key in ('run_directory', 'checkpoint', 'checkpoint_sha256', 'metrics', 'seed',
                     'elapsed_seconds', 'target_steps', 'inherited_steps'):
             trial.set_user_attr(key, result[key])
-        return result['metrics'][metric]
+        value = result['metrics'][metric]
+        if base['environment'] == 'match_2d' and metric == 'success_rate':
+            # Bounded secondary score cannot outweigh one win in the fixed suite.
+            import math
+            value += math.atan(result['metrics']['mean_score_difference']) / math.pi / base['training']['evaluation_episodes']
+        return value
 
     if not export_only:
         validate_device(device)
@@ -97,7 +102,7 @@ def run_sweep(base, space, root, *, study_name='ppo', trials=5, total_steps=None
         if trial.state != optuna.trial.TrialState.COMPLETE:
             continue
         a = trial.user_attrs
-        candidates.append(dict(id=f'{name}:{trial.number}', score=trial.value,
+        candidates.append(dict(id=f'{name}:{trial.number}', score=a['metrics'][metric] if base['environment'] == 'match_2d' else trial.value,
             config=a['resolved_config'], initialization=a['initialization'],
             **{k: a[k] for k in ('checkpoint', 'checkpoint_sha256', 'metrics', 'seed',
                 'run_directory', 'elapsed_seconds', 'target_steps', 'inherited_steps')}))

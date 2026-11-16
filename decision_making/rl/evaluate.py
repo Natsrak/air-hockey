@@ -45,6 +45,8 @@ def evaluate(agent, env, seeds: Sequence[int], *, reset_options=None,
         from .hardware_scenarios import scenario_schedule
         options_schedule = scenario_schedule(env.scenario_mixture, len(seeds),
                                              env.shot_sampler.mixture if env.shot_sampler else None)
+    if hasattr(env, 'opponent_motion') and reset_options is None:
+        options_schedule = [dict(server='robot' if i % 2 == 0 else 'opponent') for i in range(len(seeds))]
     try:
         for index, seed in enumerate(seeds):
             options = options_schedule[index] if options_schedule is not None else reset_options
@@ -69,7 +71,7 @@ def evaluate(agent, env, seeds: Sequence[int], *, reset_options=None,
                     timeouts.append(bool(truncated and not terminated))
                     if 'scenario' in info.get('shot', {}):
                         scenario_results.append(dict(info, episode_return=total,
-                            timeout=bool(truncated and not terminated)))
+                            timeout=bool(truncated and not terminated and 'elapsed_seconds' not in info)))
                     if episode_records is not None:
                         episode_records.append(dict(
                             seed=int(seed), shot_type=(reset_options or {}).get('shot_type',
@@ -80,7 +82,11 @@ def evaluate(agent, env, seeds: Sequence[int], *, reset_options=None,
                             goals_conceded=int(info.get('goals_conceded', 0)),
                             contacted=bool(info.get('contacted', info.get('is_success', False))),
                             successful_return=bool(info.get('successful_return', False)),
-                            timeout=bool(truncated and not terminated)))
+                            timeout=bool(truncated and not terminated and 'elapsed_seconds' not in info)))
+                        if 'elapsed_seconds' in info:
+                            episode_records[-1].update(outcome=info['outcome'],
+                                initial_server=info['initial_server'], initial_serve_position=info['initial_serve_position'],
+                                score_difference=info['goals_scored']-info['goals_conceded'])
                         if 'scenario' in info.get('shot', {}):
                             episode_records[-1].update(info['shot'])
                             episode_records[-1].update({k: info[k] for k in (

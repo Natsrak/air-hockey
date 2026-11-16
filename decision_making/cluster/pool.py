@@ -16,6 +16,8 @@ def schedule(suite, config=None):
     count, start = suite['episodes'], suite['seed_start']
     if type(count) is not int or count < 1 or type(start) is not int or start < 0:
         raise ValueError('Invalid evaluation seed range')
+    if (config or {}).get('environment') == 'match_2d':
+        return [dict(seed=start+i, server='robot' if i % 2 == 0 else 'opponent') for i in range(count)]
     kw = (config or {}).get('environment_kwargs', {})
     if kw.get('scenario_mixture') is not None:
         from decision_making.rl.hardware_scenarios import scenario_schedule
@@ -39,6 +41,10 @@ def aggregate(records):
                 goal_scored_rate=mean('goals_scored'), goal_conceded_rate=mean('goals_conceded'),
                 timeout_rate=mean('timeout'), contact_rate=mean('contacted'),
                 successful_return_rate=mean('successful_return'), mean_length=mean('length'))
+    if 'initial_server' in records[0]:
+        result.update({kind+'_rate': float(np.mean([r['outcome'] == kind for r in records]))
+                       for kind in ('win', 'loss', 'draw')})
+        result.update(mean_score_difference=mean('score_difference'), timeout_rate=0.)
     if 'scenario' in records[0]:
         result.update(mean_contact_count=mean('contact_count'),
                       command_rejection_rate=sum(r['rejected_commands'] for r in records)/max(1, sum(r['command_count'] for r in records)))
@@ -51,6 +57,9 @@ def aggregate(records):
 
 def summarize(records, bootstrap_samples=1000):
     result = aggregate(records)
+    if 'initial_server' in records[0]:
+        result['by_initial_server'] = {server: aggregate([r for r in records if r['initial_server'] == server])
+                                       for server in sorted({r['initial_server'] for r in records})}
     result['by_shot'] = {kind: aggregate([r for r in records if r['shot_type'] == kind])
                          for kind in sorted({r['shot_type'] for r in records})}
     if 'scenario' in records[0]:
@@ -60,10 +69,12 @@ def summarize(records, bootstrap_samples=1000):
                                   for band in sorted({r['fast_band'] for r in records if r.get('fast_band') is not None})}
     # Stratified resampling retains the explicit shot-mixture proportions.
     rng = np.random.default_rng(0)
-    strata = lambda r: (r.get('scenario'), r.get('fast_band'), r['shot_type'])
+    strata = lambda r: (r.get('initial_server'), r.get('scenario'), r.get('fast_band'), r['shot_type'])
     groups = [[r for r in records if strata(r) == key] for key in dict.fromkeys(map(strata, records))]
     keys = dict(mean_return='episode_return', success_rate='success',
                 goal_conceded_rate='goals_conceded')
+    if 'initial_server' in records[0]:
+        keys.update(win_rate='success', mean_score_difference='score_difference')
     intervals = {}
     for metric, key in keys.items():
         draws = np.zeros(bootstrap_samples)
@@ -171,16 +182,18 @@ def evaluate_candidates(candidates, common, suite, root, *, device='cpu',
 
 def select_candidates(evaluation, rules):
     candidates = evaluation['candidates']
+    is_match = evaluation['config']['environment'] == 'match_2d'
     is_return = evaluation['config']['environment'] == 'return_2d'
     metric = 'mean_return' if is_return else 'success_rate'
     score = lambda i: candidates[i]['validation'][metric]
+    tie = lambda i: candidates[i]['validation'].get('mean_score_difference', 0.) if is_match else 0.
     eligible = []
     reasons = {}
     for i, c in enumerate(candidates):
         v = c['validation']
         good = ((v['mean_return'] > rules['min_return'] and
                  v['goal_conceded_rate'] <= rules['max_conceded_rate']) if is_return else
-                v['success_rate'] >= rules['min_success_rate'])
+                v['success_rate'] >= rules['min_win_rate' if is_match else 'min_success_rate'])
         if good:
             eligible.append(i)
         else:
@@ -193,7 +206,7 @@ def select_candidates(evaluation, rules):
                 near.append(i)
             else:
                 reasons[candidates[i]['id']] = 'outside near-optimal tolerance'
-        eligible = sorted(near, key=lambda i: (-score(i), candidates[i]['id']))
+        eligible = sorted(near, key=lambda i: (-score(i), -tie(i), candidates[i]['id']))
     unique, hashes = [], set()
     for i in eligible:
         h = candidates[i]['policy_sha256']
@@ -206,7 +219,7 @@ def select_candidates(evaluation, rules):
     distances = np.asarray(evaluation['distances'])
     while unique and len(selected) < rules['max_size']:
         distance = lambda i: min(float(distances[i, j]) for j in selected) if selected else 0.
-        winner = min(unique, key=lambda i: (-distance(i), -score(i), candidates[i]['id']))
+        winner = min(unique, key=lambda i: (-distance(i), -score(i), -tie(i), candidates[i]['id']))
         selections.append(dict(candidates[winner], selection_reason=(
             'highest qualifying score' if not selected else 'maximum minimum action disagreement'),
             min_action_disagreement=distance(winner)))
@@ -237,6 +250,7 @@ def export_pool(evaluation, rules, root):
         candidate['original_checkpoint'] = source
         candidate['checkpoint'] = str(target.resolve())
     result = dict(format_version=1, label=(
+        'scripted-match candidates for future self-play' if evaluation['config']['environment'] == 'match_2d' else
         'return-drill candidates for future self-play' if evaluation['config']['environment'] == 'return_2d'
         else 'interception transfer parents'),
         evaluation_sha256=digest(evaluation), **selection)

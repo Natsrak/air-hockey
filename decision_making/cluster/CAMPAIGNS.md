@@ -310,7 +310,8 @@ qualified parents are allowed, with the upstream unmet target reported.
 
 Continue normal prepare → submit → collect for `return-search`, `return-confirm`,
 `pool`, and `test`. The scratch comparison remains included. Never point this
-command at a return pool: it currently supports interception-to-return handoff only.
+command at a return pool without enabling the match section. Return-pool imports
+start at `match-pilot`; see [MATCH_CAMPAIGNS.md](MATCH_CAMPAIGNS.md).
 
 `from-pool` honors the device and resources in its supplied campaign configuration;
 explicit resource flags override those values before freezing. Extensions and

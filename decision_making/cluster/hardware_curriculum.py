@@ -8,7 +8,7 @@ from .experiments import REPO, read
 from decision_making.rl.train_ppo import _resolve_config, make_env
 
 
-def build_campaign(bounds, margin, preset='compact'):
+def build_campaign(bounds, margin, preset='compact', with_matches=False):
     from decision_making.rl.hardware_scenarios import operating_bounds
     workspace = dict(bounds_m=bounds, margin_m=margin)
     operating_bounds(workspace)
@@ -31,6 +31,8 @@ def build_campaign(bounds, margin, preset='compact'):
         c['return']['selection'].update(min_size=1, max_size=2)
     elif preset != 'full':
         raise ValueError('preset must be compact or full')
+    if with_matches:
+        c['match'] = True
     return c
 
 
@@ -40,10 +42,11 @@ def main():
                         metavar=('XMIN', 'XMAX', 'YMIN', 'YMAX'))
     parser.add_argument('--margin-mm', type=float, required=True)
     parser.add_argument('--preset', choices=['compact', 'full'], default='compact')
+    parser.add_argument('--with-matches', action='store_true')
     parser.add_argument('--output-dir', type=Path, required=True)
     args = parser.parse_args()
     x0, x1, y0, y1 = [v/1000 for v in args.bounds_mm]
-    c = build_campaign([[x0, x1], [y0, y1]], args.margin_mm/1000, args.preset)
+    c = build_campaign([[x0, x1], [y0, y1]], args.margin_mm/1000, args.preset, args.with_matches)
     args.output_dir.mkdir(parents=True, exist_ok=False)
     artifacts = {'campaign.json': c}
     for kind in ('interception', 'return'):

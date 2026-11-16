@@ -86,9 +86,9 @@ def extend(from_root, from_stage, indices, total_steps, root, overrides=None):
         state = verified_candidate(candidate)
         config = resume_configuration(state, total_steps)
         environment = config['environment']
-        if environment not in ('interception_2d', 'return_2d'):
-            raise ValueError('Only 2D interception and return extensions are supported')
-        kinds.add('interception' if environment == 'interception_2d' else 'return')
+        if environment not in ('interception_2d', 'return_2d', 'match_2d'):
+            raise ValueError('Only 2D interception, return and match extensions are supported')
+        kinds.add({'interception_2d': 'interception', 'return_2d': 'return', 'match_2d': 'match'}[environment])
         selected.append(copy.deepcopy(candidate))
         tasks.append(dict(kind='train', config=config, selected_from=key,
             initialization=dict(mode='resume', source=str(Path(candidate['checkpoint']).resolve()),
@@ -110,7 +110,7 @@ def import_runs(directory, from_root, root, overrides=None):
     directory, from_root = Path(directory).resolve(), Path(from_root).resolve()
     old = read(from_root / 'campaign.json')
     sources = {}
-    for stage in ('interception-confirm', 'return-confirm', 'extension'):
+    for stage in ('interception-confirm', 'return-confirm', 'match-confirm', 'extension'):
         if (from_root / stage / 'collected.json').exists():
             sources.update({x['id']: x for x in stage_result(from_root, stage)['candidates']})
     directories = [p for p in directory.glob('task_*') if p.is_dir()]
@@ -138,11 +138,11 @@ def import_runs(directory, from_root, root, overrides=None):
                     source_sha256=source['checkpoint_sha256'], source_candidate=source)
         candidate = result_from_run(runs[0], expected, init)
         candidate.update(id=f'extension:{index}', selected_from=source['id'])
-        if expected['environment'] not in ('interception_2d', 'return_2d'):
-            raise ValueError('Only 2D interception and return imports are supported')
-        kind = 'interception' if expected['environment'] == 'interception_2d' else 'return'
+        if expected['environment'] not in ('interception_2d', 'return_2d', 'match_2d'):
+            raise ValueError('Only 2D interception, return and match imports are supported')
+        kind = {'interception_2d': 'interception', 'return_2d': 'return', 'match_2d': 'match'}[expected['environment']]
         kinds.add(kind)
-        candidate['score'] = candidate['metrics']['success_rate' if kind == 'interception' else 'mean_return']
+        candidate['score'] = candidate['metrics']['success_rate' if kind in ('interception', 'match') else 'mean_return']
         candidates.append(candidate)
         provenance.append(dict(task=str(task), checkpoint_sha256=candidate['checkpoint_sha256']))
     if len(kinds) != 1:
@@ -161,19 +161,23 @@ def import_runs(directory, from_root, root, overrides=None):
 
 def from_pool(pool_path, config_path, root, overrides=None):
     from .campaign import resolve_campaign, prepare
-    from decision_making.rl.train_ppo import make_env
+    from decision_making.rl.train_ppo import make_env, _resolve_config
     from decision_making.rl.transfer import select_adapter
     pool_path = Path(pool_path).resolve()
     pool = read(pool_path)
     if not pool.get('selected'):
         raise ValueError('Parent pool is empty')
     c = resources(resolve_campaign(config_path), overrides, reset=False)
+    environments = {verified_candidate(p)['config']['environment'] for p in pool['selected']}
+    if len(environments) != 1 or not environments <= {'interception_2d', 'return_2d'}:
+        raise ValueError('from-pool requires a homogeneous interception or return pool')
+    target_kind = 'match' if environments == {'return_2d'} else 'return'
+    if target_kind not in c:
+        raise ValueError('Enable match configuration to import a return pool')
     for candidate in pool['selected']:
         state = verified_candidate(candidate)
-        saved = state['config']
-        if saved['environment'] != 'interception_2d':
-            raise ValueError('from-pool requires an interception pool')
-        target = copy.deepcopy(c['return']['config'])
+        saved = _resolve_config(state['config'], checkpoint=True)
+        target = copy.deepcopy(c[target_kind]['config'])
         target['network'] = saved['network']
         _, adapter = select_adapter(saved, target)
         a = b = None
@@ -185,10 +189,10 @@ def from_pool(pool_path, config_path, root, overrides=None):
                 a.close()
             if b is not None:
                 b.close()
-    c.update(format_version=2, workflow=dict(type='from-pool', pool_path=str(pool_path),
+    c.update(format_version=2, workflow=dict(type='from-pool', target=target_kind, pool_path=str(pool_path),
         pool_sha256=checksum(pool_path), upstream_target_met=pool.get('target_met', False)))
     root = publish(root, c, parents=pool)
     if not pool.get('target_met', False):
         print('Upstream pool-size target was not met; continuing with verified available parents.')
-    prepare(None, root, 'return-search')
+    prepare(None, root, 'match-pilot' if target_kind == 'match' else 'return-search')
     return root

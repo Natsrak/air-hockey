@@ -109,6 +109,8 @@ interface v3 and return goal interface v4:
 | `interception_2d` | `return_2d` |
 | `interception_2d` | `interception_2d` |
 | `return_2d` | `return_2d` |
+| `return_2d` | `match_2d` |
+| `match_2d` | `match_2d` |
 
 Bank/direct shot mixtures and initial recovery settings may differ. Continuous
 recovery is not supported by this adapter. Legacy version-1/version-2 checkpoints and version-3 return checkpoints are
@@ -126,12 +128,13 @@ To add a future transition:
 4. Test action equivalence at equivalent physical states, new input behavior,
    rejected incompatibilities, and a training/checkpoint round trip.
 
-The existing four-action match environment controls **both** mallets. It is not
-a valid direct target for a two-action player policy. First provide a two-action
-single-player wrapper with a separate opponent controller, then add the verified
-return-to-game mapping. Self-play subsequently needs opponent selection/update
-logic; it is not implemented by this transfer command. Where the player interface
-stays identical, actor reuse should be straightforward once that workflow exists.
+The four-action joint-control environment controls **both** mallets and remains
+unsupported as a transfer target. The two-action `match_2d` environment supplies a
+fixed scripted opponent and supports verified return-to-match transfer. Its twelve
+observations share named physical/goal semantics with return v4. Robot workspace,
+limits and control period must match; the match duration and serve distribution
+may differ. Critic and optimizer start fresh. Self-play requires a separate future
+opponent-policy workflow. See [match campaigns](../cluster/MATCH_CAMPAIGNS.md).
 
 Adapters use the current local environment implementation, not archived source
 from older runs. Update and version adapters when observation semantics change.

@@ -41,12 +41,12 @@ class ActionField:
 
 def planned_xy_interface(config, env):
     """Sensor XY v3 and goal-aware return v4; continuous transfer unsupported."""
-    expected_version = 4 if config['environment'] == 'return_2d' else 3
-    if config['interface_version'] != expected_version or env.continuous:
+    expected_version = 4 if config['environment'] in ('return_2d', 'match_2d') else 3
+    if config['interface_version'] != expected_version or getattr(env, 'continuous', False):
         raise ValueError('This adapter requires non-continuous interception v3 or return v4')
     fields = [ObservationField(f'{body}_{axis}') for body in ('puck', 'mallet')
               for axis in ('x', 'y', 'vx', 'vy')]
-    if config['environment'] == 'return_2d':
+    if config['environment'] in ('return_2d', 'match_2d'):
         fields.extend(ObservationField(name) for name in GOAL_FIELDS)
     actions = [ActionField(f'mallet_{axis}_target', float(bounds[0]), float(bounds[1]))
                for axis, bounds in zip(('x', 'y'), env.bounds)]
@@ -69,6 +69,8 @@ ADAPTERS = {
     ('interception_2d', 'return_2d'): ('sensor_xy_v3_to_goal_v4', planned_xy_adapter),
     ('interception_2d', 'interception_2d'): ('sensor_xy_v3', planned_xy_adapter),
     ('return_2d', 'return_2d'): ('goal_xy_v4', planned_xy_adapter),
+    ('return_2d', 'match_2d'): ('return_to_match_v4', planned_xy_adapter),
+    ('match_2d', 'match_2d'): ('match_xy_v4', planned_xy_adapter),
 }
 
 
@@ -76,7 +78,7 @@ def select_adapter(source_config, target_config):
     pair = (source_config.get('environment'), target_config.get('environment'))
     if pair not in ADAPTERS:
         raise ValueError(f'No verified transfer adapter for {pair[0]} -> {pair[1]}. '
-                         '1D, opponent-game and self-play transfers are not implemented. '
+                         '1D and self-play transfers are not implemented. '
                          'Define and test the target policy interface before registering an adapter.')
     return ADAPTERS[pair]
 
@@ -208,6 +210,7 @@ def transfer_checkpoint(source_path: Path, target_config: dict, output_dir: Path
             checkpoint = output_dir / 'initialized.pt'
             save_checkpoint(checkpoint, target_agent, target_config, environment_steps=0,
                             update_count=0, best_success_rate=transferred_metrics['success_rate'],
+                            best_score_difference=transferred_metrics.get('mean_score_difference', -float('inf')),
                             transfer_provenance=report)
             return checkpoint
     finally:

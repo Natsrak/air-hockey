@@ -146,13 +146,18 @@ def _resolve_config(config: dict[str, Any], *, checkpoint=False) -> dict[str, An
         defaults = dict(episode_seconds=30., frame_skip=10, limits=asdict(MotionLimits()),
                         opponent_speed=1.5, opponent_acceleration=7., render_mode=None)
         kwargs = config.get('environment_kwargs', {})
-        if not isinstance(kwargs, dict) or set(kwargs) - set(defaults):
+        if not isinstance(kwargs, dict) or set(kwargs) - (set(defaults) | {'workspace', 'vary_serves'}):
             raise ValueError('Invalid match environment_kwargs')
+        for key in ('workspace', 'vary_serves'):
+            if key in kwargs:
+                defaults[key] = kwargs[key]
         defaults.update(kwargs)
         defaults['limits'] = asdict(MotionLimits(**defaults['limits']))
         integer(defaults['frame_skip'], 'frame_skip')
         for key in ('episode_seconds', 'opponent_speed', 'opponent_acceleration'):
             number(defaults[key], key, strict=True)
+        if 'vary_serves' in defaults and type(defaults['vary_serves']) is not bool:
+            raise ValueError('vary_serves must be a boolean')
         if defaults['render_mode'] is not None:
             raise ValueError('Training environments must be headless')
         config['environment_kwargs'] = defaults
@@ -344,7 +349,7 @@ def collect_rollout(agent, env, observation, episode_return: float,
 
 def save_checkpoint(path: Path, agent, config: dict[str, Any], *,
                     environment_steps: int, update_count: int,
-                    best_success_rate: float, early_stopping_streak: int = 0,
+                    best_success_rate: float, best_score_difference: float = -float('inf'), early_stopping_streak: int = 0,
                     transfer_provenance: dict | None = None) -> None:
     """Atomically save at an update boundary; simulator state is not included."""
     config = _resolve_config(config)
@@ -354,6 +359,7 @@ def save_checkpoint(path: Path, agent, config: dict[str, Any], *,
         'format_version': 1, 'config': config, 'agent': agent.state_dict(),
         'environment_steps': environment_steps, 'update_count': update_count,
         'best_success_rate': best_success_rate,
+        'best_score_difference': best_score_difference,
         'early_stopping_streak': early_stopping_streak,
         'rng': _capture_rng_state(),
     }
@@ -405,6 +411,8 @@ def load_checkpoint(path: Path, agent, config: dict[str, Any], *,
     _restore_rng_state(state['rng'])
     result = {key: state[key] for key in
               ('environment_steps', 'update_count', 'best_success_rate')}
+    if config['environment'] == 'match_2d':
+        result['best_score_difference'] = state.get('best_score_difference', -float('inf'))
     result['early_stopping_streak'] = (state.get('early_stopping_streak', 0)
                                        if same_early_stopping else 0)
     if 'transfer_provenance' in state:
@@ -483,6 +491,7 @@ def train(config: dict[str, Any], resume: Path | None = None, *,
     stop_reason = 'total_steps_reached'
     environment_steps, update_count = 0, 0
     best_success_rate = -float('inf')
+    best_score_difference = -float('inf')
     episode_return, episode_length = 0.0, 0
     transfer_provenance = None
     env = evaluation_env = None
@@ -498,6 +507,7 @@ def train(config: dict[str, Any], resume: Path | None = None, *,
             environment_steps = restored['environment_steps']
             update_count = restored['update_count']
             best_success_rate = restored['best_success_rate']
+            best_score_difference = restored.get('best_score_difference', -float('inf'))
             early_stopping_streak = restored['early_stopping_streak']
             transfer_provenance = restored.get('transfer_provenance')
         run = create_run_directory(config, output_root=output_root,
@@ -512,6 +522,7 @@ def train(config: dict[str, Any], resume: Path | None = None, *,
                             environment_steps=environment_steps,
                             update_count=update_count,
                             best_success_rate=best_success_rate,
+                            best_score_difference=best_score_difference,
                             early_stopping_streak=early_stopping_streak,
                             transfer_provenance=transfer_provenance)
 
@@ -521,6 +532,17 @@ def train(config: dict[str, Any], resume: Path | None = None, *,
 
         evaluation_seeds = range(settings['evaluation_seed_start'],
                                  settings['evaluation_seed_start'] + settings['evaluation_episodes'])
+        initial_evaluation = None
+        if config['environment'] == 'match_2d' and environment_steps == 0 and transfer_provenance is None:
+            rng_state = _capture_rng_state()
+            try:
+                initial_evaluation = evaluate(agent, evaluation_env, evaluation_seeds)
+            finally:
+                _restore_rng_state(rng_state)
+            best_success_rate = initial_evaluation['success_rate']
+            best_score_difference = initial_evaluation['mean_score_difference']
+            save('best.pt')
+            (run / 'initial_evaluation.json').write_text(json.dumps(initial_evaluation, indent=2) + '\n')
         starting_steps = environment_steps
         started = time.perf_counter()
 
@@ -535,6 +557,9 @@ def train(config: dict[str, Any], resume: Path | None = None, *,
         with (run / 'metrics.csv').open('a', newline='') as stream:
             fields = METRIC_FIELDS + (SCENARIO_METRIC_FIELDS if config['environment_kwargs'].get('scenario_mixture') else ())
             writer = csv.DictWriter(stream, fieldnames=fields)
+            if initial_evaluation is not None:
+                writer.writerow(dict(environment_steps=0, update_count=0, **initial_evaluation))
+                stream.flush()
             if transfer_provenance is not None and environment_steps == 0:
                 writer.writerow(dict(environment_steps=0, update_count=0,
                                      **transfer_provenance['evaluation']['transferred_policy']))
@@ -571,8 +596,13 @@ def train(config: dict[str, Any], resume: Path | None = None, *,
                         early_stopping_streak += 1
                     else:
                         early_stopping_streak = 0
-                    if evaluation['success_rate'] > best_success_rate:
+                    score_difference = evaluation.get('mean_score_difference', -float('inf'))
+                    improved = evaluation['success_rate'] > best_success_rate
+                    if config['environment'] == 'match_2d':
+                        improved = (evaluation['success_rate'], score_difference) > (best_success_rate, best_score_difference)
+                    if improved:
                         best_success_rate = evaluation['success_rate']
+                        best_score_difference = score_difference
                         save('best.pt')
                 if update_count % settings['checkpoint_every_updates'] == 0:
                     save('latest.pt')
