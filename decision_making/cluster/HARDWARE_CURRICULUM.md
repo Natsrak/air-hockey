@@ -96,6 +96,41 @@ viewer. The static preview above does not require a display.
 
 ## Cluster workflow
 
+### Reusable setup from your Mac
+
+From the local repository root, run:
+
+```sh
+bash decision_making/cluster/setup_hardware.sh NETID hardware_v1
+```
+
+Replace `NETID` with your Duke NetID. This creates
+`/usr/project/xtmp/NETID/ECE459/hardware_v1` on
+`NETID@login.cs.duke.edu`, uploads the current local code and existing
+`decision_making/runs/hardware_config/`, creates a dedicated `.venv`, installs
+cluster requirements, and prepares the pilot. It sets array concurrency to nine
+in the uploaded campaign configuration; other settings and local files remain
+unchanged. It prints the submission and follow-up commands but submits no jobs.
+Use your intended generated hardware configuration before running setup.
+
+SSH authentication, remote rsync, and Python 3.10+ with venv support must already
+be available. If Python requires a cluster module, configure it for noninteractive
+SSH sessions. Package installation requires access to the package index.
+
+For another revision, change only the directory-name argument:
+
+```sh
+bash decision_making/cluster/setup_hardware.sh NETID hardware_v2
+```
+
+NetIDs must start with a letter and contain only letters, digits, underscores,
+or hyphens. Directory names accept letters, digits, underscores, and hyphens. Existing
+destinations are refused, protecting running campaigns. Failed setups are retained
+for inspection; use a fresh name when retrying. Never upload later edits into a
+checkout used by an ongoing campaign, including its evaluation stages.
+
+### Manual setup and stage progression
+
 Copy the new checkout and generated configuration to the cluster. From that checkout:
 
 ```sh

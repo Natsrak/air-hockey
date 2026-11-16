@@ -1,0 +1,108 @@
+#!/bin/bash
+# Run on your Mac: bash decision_making/cluster/setup_hardware.sh NETID hardware_v1
+set -euo pipefail
+
+usage() { echo "Usage: bash decision_making/cluster/setup_hardware.sh NETID NEW_DIR" >&2; }
+[[ $# == 2 ]] || { usage; exit 2; }
+[[ "$1" =~ ^[a-zA-Z][a-zA-Z0-9_-]*$ ]] || {
+    echo 'NETID must start with a letter and contain only letters, digits, underscores, or hyphens.' >&2
+    exit 2
+}
+[[ "$2" =~ ^[a-zA-Z0-9_-]+$ ]] || {
+    echo 'NEW_DIR must contain only letters, digits, underscores, or hyphens.' >&2
+    exit 2
+}
+
+netid="$1"
+cluster="$netid@login.cs.duke.edu"
+remote="/usr/project/xtmp/$netid/ECE459/$2"
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+config_dir="$root/decision_making/runs/hardware_config"
+for command in ssh rsync; do
+    command -v "$command" >/dev/null || { echo "Missing command: $command" >&2; exit 1; }
+done
+for file in cluster/upload.sh cluster/requirements.txt cluster/campaign.py; do
+    [[ -f "$root/decision_making/$file" ]] || { echo "Missing source: $file" >&2; exit 1; }
+done
+for file in campaign.json interception.json return.json interception_smoke.json return_smoke.json; do
+    [[ -f "$config_dir/$file" ]] || { echo "Missing configuration: $config_dir/$file" >&2; exit 1; }
+done
+
+# Atomic mkdir refuses existing directories, including concurrent setup attempts.
+# Arguments are restricted above, so these single-quoted remote paths are safe.
+echo "Creating new checkout: $cluster:$remote"
+ssh "$cluster" "bash -s -- '$remote'" <<'REMOTE'
+set -euo pipefail
+command -v rsync >/dev/null || { echo 'Remote rsync is missing.' >&2; exit 1; }
+python3 -c 'import sys, venv; assert sys.version_info >= (3, 10), "Python 3.10+ is required"' || {
+    echo 'Load a suitable Python module for noninteractive SSH sessions, then retry.' >&2
+    exit 1
+}
+mkdir -- "$1" || {
+    echo "Cannot create $1. Destination must be new and its parent writable; nothing was overwritten." >&2
+    exit 1
+}
+REMOTE
+
+trap 'echo "Setup failed. Retained $cluster:$remote for inspection. Use a fresh NEW_DIR for another attempt; no jobs were submitted." >&2' ERR
+bash "$root/decision_making/cluster/upload.sh" "$cluster" "$remote"
+ssh "$cluster" "mkdir -p '$remote/decision_making/runs/hardware_config'"
+rsync -av "$config_dir/" "$cluster:$remote/decision_making/runs/hardware_config/"
+
+ssh "$cluster" "bash -s -- '$remote'" <<'REMOTE'
+set -euo pipefail
+cd "$1"
+python3 -m venv .venv
+export REPO_ROOT="$PWD"
+export PYTHON="$PWD/.venv/bin/python"
+"$PYTHON" -m pip install -r decision_making/cluster/requirements.txt
+"$PYTHON" - <<'PY'
+import json
+from pathlib import Path
+
+path = Path('decision_making/runs/hardware_config/campaign.json')
+config = json.loads(path.read_text())
+config['slurm']['concurrency'] = 9
+path.write_text(json.dumps(config, indent=2) + '\n')
+print('Campaign SLURM settings:', json.dumps(config['slurm']))
+PY
+echo 'Preparing pilot (no jobs will be submitted):'
+"$PYTHON" -m decision_making.cluster.campaign prepare \
+    --config decision_making/runs/hardware_config/campaign.json \
+    --root "$PWD/decision_making/runs/hardware_campaign" --stage pilot
+REMOTE
+
+cat <<EOF
+
+Setup complete. To submit the pilot, first open a cluster shell:
+
+ssh $cluster
+cd $remote
+export REPO_ROOT="\$PWD"
+export PYTHON="\$PWD/.venv/bin/python"
+export CAMPAIGN_ROOT="\$PWD/decision_making/runs/hardware_campaign"
+
+Run the sbatch command printed above in that shell. Then monitor:
+
+"\$PYTHON" -m decision_making.cluster.campaign status --root "\$CAMPAIGN_ROOT"
+
+After both pilot tasks complete:
+
+"\$PYTHON" -m decision_making.cluster.campaign collect --root "\$CAMPAIGN_ROOT" --stage pilot
+"\$PYTHON" -m decision_making.cluster.campaign report --root "\$CAMPAIGN_ROOT"
+
+For each subsequent stage, prepare, run its printed sbatch command, wait for
+completion, then collect. Do not execute the collection command before completion:
+
+STAGE=interception-search
+"\$PYTHON" -m decision_making.cluster.campaign prepare --root "\$CAMPAIGN_ROOT" --stage "\$STAGE"
+"\$PYTHON" -m decision_making.cluster.campaign status --root "\$CAMPAIGN_ROOT"
+"\$PYTHON" -m decision_making.cluster.campaign collect --root "\$CAMPAIGN_ROOT" --stage "\$STAGE"
+"\$PYTHON" -m decision_making.cluster.campaign report --root "\$CAMPAIGN_ROOT"
+
+Stage order: interception-search, interception-confirm, parents, return-search,
+return-confirm, pool, test. Inspect each report before continuing.
+
+Keep this checkout unchanged through the final test. For another code revision,
+run this setup script on your Mac with a new directory name.
+EOF
