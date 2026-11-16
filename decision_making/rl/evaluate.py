@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from pathlib import Path
 from typing import Sequence
+import numpy as np
 
 
 def load_agent(checkpoint_path: Path, device: str = 'cpu'):
@@ -36,11 +37,18 @@ def evaluate(agent, env, seeds: Sequence[int], *, reset_options=None,
     shots = []
     return_results = []
     match_results = []
+    scenario_results = []
     was_training = agent.network.training
     agent.network.eval()
+    options_schedule = None
+    if getattr(env, 'scenario_mixture', None) is not None and reset_options is None:
+        from .hardware_scenarios import scenario_schedule
+        options_schedule = scenario_schedule(env.scenario_mixture, len(seeds),
+                                             env.shot_sampler.mixture if env.shot_sampler else None)
     try:
-        for seed in seeds:
-            observation, _ = env.reset(seed=int(seed), options=reset_options)
+        for index, seed in enumerate(seeds):
+            options = options_schedule[index] if options_schedule is not None else reset_options
+            observation, _ = env.reset(seed=int(seed), options=options)
             total, length = 0.0, 0
             while True:
                 if observation_callback is not None:
@@ -59,6 +67,9 @@ def evaluate(agent, env, seeds: Sequence[int], *, reset_options=None,
                     if 'successful_return' in info:
                         return_results.append(info)
                     timeouts.append(bool(truncated and not terminated))
+                    if 'scenario' in info.get('shot', {}):
+                        scenario_results.append(dict(info, episode_return=total,
+                            timeout=bool(truncated and not terminated)))
                     if episode_records is not None:
                         episode_records.append(dict(
                             seed=int(seed), shot_type=(reset_options or {}).get('shot_type',
@@ -70,6 +81,11 @@ def evaluate(agent, env, seeds: Sequence[int], *, reset_options=None,
                             contacted=bool(info.get('contacted', info.get('is_success', False))),
                             successful_return=bool(info.get('successful_return', False)),
                             timeout=bool(truncated and not terminated)))
+                        if 'scenario' in info.get('shot', {}):
+                            episode_records[-1].update(info['shot'])
+                            episode_records[-1].update({k: info[k] for k in (
+                                'contact_count', 'command_count', 'rejected_commands',
+                                'clearance_time', 'incoming_speed')})
                     break
     finally:
         agent.network.train(was_training)
@@ -106,6 +122,11 @@ def evaluate(agent, env, seeds: Sequence[int], *, reset_options=None,
         metrics[f'{category}_success_rate'] = sum(
             s.get('is_success', s['outcome'] == 'contact') for s in group)/len(group)
         metrics[f'{category}_shots'] = len(group)
+    for label in sorted({r['shot']['scenario'] for r in scenario_results}):
+        group = [r for r in scenario_results if r['shot']['scenario'] == label]
+        metrics[f'{label}_scenario_success_rate'] = float(np.mean([r['is_success'] for r in group]))
+        metrics[f'{label}_scenario_mean_return'] = float(np.mean([r['episode_return'] for r in group]))
+        metrics[f'{label}_scenario_command_rejection_rate'] = sum(r['rejected_commands'] for r in group)/max(1, sum(r['command_count'] for r in group))
     return metrics
 
 

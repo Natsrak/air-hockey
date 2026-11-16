@@ -9,18 +9,53 @@ from decision_making.rl.interception_env import InterceptionEnv
 
 class Interception2DEnv(InterceptionEnv):
     """XY targets passed through a coordinated CoreXY cubic planner."""
-    def __init__(self, **kwargs):
+    def __init__(self, *, workspace=None, scenario_mixture=None, **kwargs):
+        from dataclasses import replace
+        from decision_making.physics.gantry_motion import MotionLimits
+        from .hardware_scenarios import operating_bounds, validate_mixture
+        fixed_bounds = operating_bounds(workspace) if workspace is not None else None
+        if fixed_bounds is not None:
+            kwargs['limits'] = replace(kwargs.get('limits', MotionLimits()),
+                                       x_min=float(fixed_bounds[0, 0]), x_max=float(fixed_bounds[0, 1]))
+        self.scenario_mixture = scenario_mixture
+        self.scenario_launch_y = kwargs.get('launch_y_range', (.75, 1.15))
+        self.scenario_stats = None
+        self._preparing = False
+        if scenario_mixture is not None:
+            validate_mixture(scenario_mixture)
+            if kwargs.get('continuous', False) or any(kwargs.get('initial_recovery_seconds', (0, 0))):
+                raise ValueError('Scenarios require single episodes without recovery warmup')
         super().__init__(**kwargs)
+        if scenario_mixture is not None:
+            from .shot_sampler import interval
+            lo, hi = interval(self.scenario_launch_y, 'launch_y_range', positive=True)
+            radius = float(self.physics.model.geom('puck_geom').size[0])
+            length = float(2*self.physics.model.geom('table').size[1])
+            if not self.defense_y+self.contact_radius < lo <= hi < length-radius:
+                raise ValueError('Scenario launches must be inside table and ahead of defense')
+            if self.shot_sampler and set(self.shot_sampler.mixture)-{'direct', 'left_bank', 'right_bank'}:
+                raise ValueError('Scenario shot_mixture supports direct/left_bank/right_bank')
         self.bounds = np.array([self.physics.model.actuator(f'mallet_{a}_target').ctrlrange
                                 for a in ('x', 'y')])
         self.planned_motion = True
         self.bounds[0] = [self.limits.x_min, self.limits.x_max]
+        if fixed_bounds is not None:
+            if (np.any(fixed_bounds < self.bounds[:, :1]) or np.any(fixed_bounds > self.bounds[:, 1:])
+                    or not fixed_bounds[1, 0] <= self.defense_y <= fixed_bounds[1, 1]):
+                raise ValueError('Operating workspace must fit simulation and contain defense_y')
+            self.bounds = fixed_bounds
         self.xy_motion = CubicGantry2D(self.bounds, self.limits.max_speed,
                                        self.limits.max_acceleration)
         self.motion, self.y_motion = self.xy_motion.axis(0), self.xy_motion.axis(1)
         self.action_space = spaces.Box(-1., 1., (2,), dtype=np.float32)
         size = 8
         self.observation_space = spaces.Box(-np.inf, np.inf, (size,), dtype=np.float32)
+
+    def reset(self, *, seed=None, options=None):
+        if self.scenario_mixture is not None:
+            from .hardware_scenarios import reset_scenario
+            return reset_scenario(self, seed, options)
+        return super().reset(seed=seed, options=options)
 
     def _observation(self):
         return encode_observation(*self._sensor_values())
@@ -30,6 +65,8 @@ class Interception2DEnv(InterceptionEnv):
         info['opponent_present'] = False
         if self.planned_motion:
             info['target_y'] = self.y_motion.target
+        if self.scenario_stats is not None:
+            info.update(self.scenario_stats)
         return info
 
     def _reset_motion(self, mallet_x):
@@ -42,11 +79,24 @@ class Interception2DEnv(InterceptionEnv):
         return self.bounds[:, 0]+(action+1)*.5*(self.bounds[:, 1]-self.bounds[:, 0])
 
     def _command(self, target):
-        return self.xy_motion.command(target)
+        accepted = self.xy_motion.command(target)
+        if self.scenario_stats is not None and not self._preparing:
+            self.scenario_stats['command_count'] += 1
+            self.scenario_stats['rejected_commands'] += int(not accepted)
+        return accepted
 
     def _advance(self):
         target, _ = self.xy_motion.advance(self.dt)
-        return self.physics.step(mallet_target=tuple(target))
+        state = self.physics.step(mallet_target=tuple(target))
+        if self.scenario_stats is not None and not self._preparing:
+            contact = self._contact()
+            self.scenario_stats['contact_count'] += int(contact and not self._contact_active)
+            self._contact_active = contact
+            if (self.shot_metadata.get('scenario') in ('ordinary', 'fast')
+                    and self.scenario_stats['incoming_speed'] is None
+                    and state['puck_y'] <= self.bounds[1, 1] and state['puck_vy'] < 0):
+                self.scenario_stats['incoming_speed'] = float(np.hypot(state['puck_vx'], state['puck_vy']))
+        return state
 
     def _miss(self, s):
         return (s['puck_y'] < self.bounds[1, 0]-self.contact_radius

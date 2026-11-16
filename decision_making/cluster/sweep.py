@@ -36,7 +36,7 @@ def final_score(run, metric, total_steps):
     return final_metrics(run, total_steps)[metric]
 
 
-def run_sweep(base, space, root, *, study_name='ppo', trials=5, total_steps=200000,
+def run_sweep(base, space, root, *, study_name='ppo', trials=5, total_steps=None,
               metric=None, device='cpu', init=None, storage_url=None, journal=None,
               export_only=False):
     import optuna
@@ -44,6 +44,8 @@ def run_sweep(base, space, root, *, study_name='ppo', trials=5, total_steps=2000
                               run_experiment, write)
     from decision_making.rl.train_ppo import _resolve_config, validate_device
     base = _resolve_config(copy.deepcopy(base))
+    if total_steps is None:
+        total_steps = base['training']['total_steps']
     init = init or initialization()
     if init['mode'] == 'transfer':
         if any(key.startswith('network.') for key in space):
@@ -116,7 +118,7 @@ def main():
     parser.add_argument('--source-checkpoint', type=Path)
     parser.add_argument('--reset-exploration', action='store_true')
     parser.add_argument('--trials', type=int, default=5)
-    parser.add_argument('--total-steps', type=int, default=200000)
+    parser.add_argument('--total-steps', type=int, help='Override training.total_steps from the config')
     parser.add_argument('--metric', choices=['mean_return', 'success_rate'])
     parser.add_argument('--device', default='cpu')
     parser.add_argument('--export-best', type=Path)

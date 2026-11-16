@@ -1,5 +1,9 @@
 # Transfer campaigns and policy pools
 
+For opt-in fixed-workspace, fast-shot, possession and recovery training, see
+[HARDWARE_CURRICULUM.md](HARDWARE_CURRICULUM.md). Its preset generator requires
+explicit hardware bounds; existing campaign defaults remain unchanged.
+
 This workflow searches 2D interception policies, confirms configurations across
 fresh training seeds, selects several parents, searches return fine-tuning plus a
 smaller scratch branch, and exports an empirical near-optimal return-policy pool.
@@ -45,10 +49,10 @@ Repeat **prepare → submit → collect** in this order:
 | Stage | Work performed |
 |---|---|
 | `pilot` | One 10,000-step run for interception and one for return |
-| `interception-search` | Eight 200,000-step trials |
-| `interception-confirm` | Top three distinct configurations, each trained fresh with seeds 101/102/103 |
+| `interception-search` | Eight 1,000,000-step trials |
+| `interception-confirm` | Top three distinct configurations, each trained fresh for 1,000,000 steps with seeds 101/102/103 |
 | `parents` | Common validation, diversity comparison, export up to three parents |
-| `return-search` | Four fine-tuning trials per parent plus four scratch trials |
+| `return-search` | Four fine-tuning trials per parent plus four scratch trials, each 1,000,000 steps |
 | `return-confirm` | Top two transfer configurations and top scratch configuration, each trained fresh for one million steps with three seeds |
 | `pool` | Common validation and export up to five return policies |
 | `test` | Evaluate the frozen selected return pool on untouched test seeds |

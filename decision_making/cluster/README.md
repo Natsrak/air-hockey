@@ -68,9 +68,9 @@ Choose the checkpoint cadence and wall time accordingly.
 ## Sweep locally or with one cluster worker
 
 ```bash
-.venv/bin/python -m decision_making.cluster.sweep --trials 2 --total-steps 200000
+.venv/bin/python -m decision_making.cluster.sweep --trials 2 --total-steps 1000000
 sbatch --array=0 decision_making/cluster/sweep.sbatch \
-  --study-name return-v1 --trials 10 --total-steps 200000
+  --study-name return-v1 --trials 10 --total-steps 1000000
 ```
 
 The default task is `return_2d`. Change `--config` to any supported interception
@@ -105,7 +105,7 @@ your cluster administrator (avoid putting credentials in committed scripts).
 ```bash
 # OPTUNA_STORAGE_URL must already be exported in this shell.
 sbatch --array=0-7%4 decision_making/cluster/sweep.sbatch \
-  --study-name return-v1 --trials 5 --total-steps 200000
+  --study-name return-v1 --trials 5 --total-steps 1000000
 ```
 
 This attempts 40 trials, up to four workers at once. The bundled default is one worker; override the array as above. Array workers require the environment
@@ -126,7 +126,7 @@ After workers finish, use the **same** sweep arguments/storage as the search:
 
 ```bash
 .venv/bin/python -m decision_making.cluster.sweep \
-  --study-name return-v1 --total-steps 200000 \
+  --study-name return-v1 --total-steps 1000000 \
   --export-best decision_making/runs/best_return.json
 sbatch decision_making/cluster/train.sbatch \
   --config decision_making/runs/best_return.json

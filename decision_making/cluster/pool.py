@@ -12,10 +12,15 @@ import numpy as np
 from .experiments import checksum, digest, read, write
 
 
-def schedule(suite):
+def schedule(suite, config=None):
     count, start = suite['episodes'], suite['seed_start']
     if type(count) is not int or count < 1 or type(start) is not int or start < 0:
         raise ValueError('Invalid evaluation seed range')
+    kw = (config or {}).get('environment_kwargs', {})
+    if kw.get('scenario_mixture') is not None:
+        from decision_making.rl.hardware_scenarios import scenario_schedule
+        return [dict(seed=start+i, **options) for i, options in enumerate(
+            scenario_schedule(kw['scenario_mixture'], count, kw.get('shot_mixture')))]
     kinds = ('direct', 'left_bank', 'right_bank')
     weights = np.array([.4, .3, .3])
     counts = np.floor(weights * count).astype(int)
@@ -30,19 +35,33 @@ def schedule(suite):
 def aggregate(records):
     def mean(key):
         return float(np.mean([r[key] for r in records]))
-    return dict(mean_return=mean('episode_return'), success_rate=mean('success'),
+    result = dict(mean_return=mean('episode_return'), success_rate=mean('success'),
                 goal_scored_rate=mean('goals_scored'), goal_conceded_rate=mean('goals_conceded'),
                 timeout_rate=mean('timeout'), contact_rate=mean('contacted'),
                 successful_return_rate=mean('successful_return'), mean_length=mean('length'))
+    if 'scenario' in records[0]:
+        result.update(mean_contact_count=mean('contact_count'),
+                      command_rejection_rate=sum(r['rejected_commands'] for r in records)/max(1, sum(r['command_count'] for r in records)))
+        for key in ('clearance_time', 'incoming_speed', 'launch_speed'):
+            values = [r[key] for r in records if r.get(key) is not None]
+            result['mean_'+key] = float(np.mean(values)) if values else None
+        result['incoming_region_reached_rate'] = float(np.mean([r.get('incoming_speed') is not None for r in records]))
+    return result
 
 
 def summarize(records, bootstrap_samples=1000):
     result = aggregate(records)
     result['by_shot'] = {kind: aggregate([r for r in records if r['shot_type'] == kind])
                          for kind in sorted({r['shot_type'] for r in records})}
+    if 'scenario' in records[0]:
+        result['by_scenario'] = {kind: aggregate([r for r in records if r['scenario'] == kind])
+                                 for kind in sorted({r['scenario'] for r in records})}
+        result['by_fast_band'] = {str(band): aggregate([r for r in records if r.get('fast_band') == band])
+                                  for band in sorted({r['fast_band'] for r in records if r.get('fast_band') is not None})}
     # Stratified resampling retains the explicit shot-mixture proportions.
     rng = np.random.default_rng(0)
-    groups = [[r for r in records if r['shot_type'] == kind] for kind in result['by_shot']]
+    strata = lambda r: (r.get('scenario'), r.get('fast_band'), r['shot_type'])
+    groups = [[r for r in records if strata(r) == key] for key in dict.fromkeys(map(strata, records))]
     keys = dict(mean_return='episode_return', success_rate='success',
                 goal_conceded_rate='goals_conceded')
     intervals = {}
@@ -92,7 +111,7 @@ def evaluate_candidates(candidates, common, suite, root, *, device='cpu',
     root = Path(root)
     root.mkdir(parents=True, exist_ok=False)
     common = _resolve_config(common)
-    episodes = schedule(suite)
+    episodes = schedule(suite, common)
     if probe_limit < 1 or bootstrap_samples < 1:
         raise ValueError('Probe and bootstrap counts must be positive')
     ordered = sorted(candidates, key=lambda x: x['id'])
@@ -122,7 +141,7 @@ def evaluate_candidates(candidates, common, suite, root, *, device='cpu',
         try:
             for episode in episodes:
                 evaluate(agent, env, [episode['seed']],
-                         reset_options={'shot_type': episode['shot_type']}, episode_records=records,
+                         reset_options={k: v for k, v in episode.items() if k != 'seed'}, episode_records=records,
                          observation_callback=observe if probes else None)
         finally:
             env.close()

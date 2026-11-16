@@ -1,0 +1,160 @@
+"""Opt-in hardware curriculum. Speeds are launch speeds, not arrival speeds."""
+import numpy as np
+from decision_making.hardware.observations import PositionHistory
+
+SCENARIOS = {'ordinary', 'fast', 'possession', 'recovery'}
+FAST_BANDS = ((1.4, 2.933333333333333), (2.933333333333333, 4.466666666666667),
+              (4.466666666666667, 6.0))
+
+
+def scenario_schedule(mixture, count, shot_mixture=None):
+    """Largest-remainder allocation, nested to preserve scenario proportions."""
+    def allocate(weights, n):
+        w = np.asarray(weights, dtype=float)
+        raw = w/w.sum()*n
+        counts = np.floor(raw).astype(int)
+        for i in np.argsort(-(raw-counts), kind='stable')[:n-int(counts.sum())]:
+            counts[i] += 1
+        return counts
+    validate_mixture(mixture)
+    shots = shot_mixture or {'direct': .4, 'left_bank': .3, 'right_bank': .3}
+    result = []
+    for kind, n in zip(mixture, allocate(list(mixture.values()), count)):
+        if kind in ('possession', 'recovery'):
+            result.extend([dict(scenario=kind) for _ in range(n)])
+            continue
+        bands = allocate([1, 1, 1], n) if kind == 'fast' else [n]
+        for band, band_count in enumerate(bands):
+            for shot, shot_count in zip(shots, allocate(list(shots.values()), band_count)):
+                for _ in range(shot_count):
+                    entry = dict(scenario=kind, shot_type=shot)
+                    if kind == 'fast':
+                        entry['fast_band'] = band
+                    result.append(entry)
+    np.random.default_rng(0).shuffle(result)
+    return result
+
+
+def validate_mixture(mixture):
+    if (not isinstance(mixture, dict) or not mixture or set(mixture) - SCENARIOS
+            or not all(np.isfinite(v) and v >= 0 for v in mixture.values())
+            or sum(mixture.values()) <= 0):
+        raise ValueError('Invalid scenario_mixture')
+
+
+def operating_bounds(workspace):
+    if not isinstance(workspace, dict) or set(workspace) != {'bounds_m', 'margin_m'}:
+        raise ValueError('workspace requires explicit bounds_m and margin_m')
+    bounds = np.asarray(workspace['bounds_m'], dtype=float)
+    margin = workspace['margin_m']
+    if (bounds.shape != (2, 2) or not np.isfinite(bounds).all()
+            or not np.isscalar(margin) or not np.isfinite(margin) or margin < 0):
+        raise ValueError('Invalid workspace bounds or margin')
+    result = bounds + np.array([margin, -margin])
+    if np.any(result[:, 0] >= result[:, 1]):
+        raise ValueError('Workspace margin leaves no operating area')
+    return result
+
+
+def reset_scenario(env, seed, options):
+    """Initialize a physical drill without the legacy incoming-only reset checks."""
+    import gymnasium as gym
+    gym.Env.reset(env, seed=seed)
+    options = dict(options or {})
+    if set(options) - {'scenario', 'shot_type', 'fast_band', 'launch_speed'}:
+        raise ValueError('Scenario resets accept scenario, shot_type, fast_band and launch_speed only')
+    rng = env.np_random
+    kinds = list(env.scenario_mixture)
+    weights = np.array(list(env.scenario_mixture.values()), dtype=float)
+    kind = options.get('scenario') or rng.choice(kinds, p=weights/weights.sum())
+    if kind not in SCENARIOS:
+        raise ValueError('Unknown scenario')
+    if kind in ('possession', 'recovery') and env.observation_space.shape != (12,):
+        raise ValueError('Possession/recovery require return_2d')
+    env.scenario_stats = dict(contact_count=0, command_count=0, rejected_commands=0,
+                              clearance_time=None, incoming_speed=None)
+    env._contact_active = False
+    env._preparing = True
+    mallet = np.array([rng.uniform(*env.bounds[0]), env.defense_y])
+    band = None
+    if kind in ('ordinary', 'fast'):
+        band = int(options.get('fast_band', rng.integers(3))) if kind == 'fast' else None
+        if band is not None and band not in range(3):
+            raise ValueError('fast_band must be 0, 1 or 2')
+        speed = rng.uniform(.6, 1.4) if band is None else rng.uniform(
+            np.nextafter(FAST_BANDS[band][0], np.inf), FAST_BANDS[band][1])
+        if 'launch_speed' in options:
+            speed = float(options['launch_speed'])
+            lo, hi = (.6, 1.4) if band is None else FAST_BANDS[band]
+            if not np.isfinite(speed) or not lo <= speed <= hi or (band is not None and speed <= lo):
+                raise ValueError('launch_speed must fit the selected speed band')
+        mixture = env.shot_sampler.mixture if env.shot_sampler else {'direct': .4, 'left_bank': .3, 'right_bank': .3}
+        shot = options.get('shot_type') or rng.choice(list(mixture), p=np.array(list(mixture.values()))/sum(mixture.values()))
+        if shot not in ('direct', 'left_bank', 'right_bank'):
+            raise ValueError('Hardware scenarios support direct/left_bank/right_bank')
+        radius = float(env.physics.model.geom('puck_geom').size[0])
+        width = float(2*env.physics.model.geom('table').size[0])
+        position = np.array([rng.uniform(radius+.01, width-radius-.01), rng.uniform(*env.scenario_launch_y)])
+        target = rng.uniform(radius, width-radius)
+        if shot == 'left_bank':
+            target = 2*radius-target
+        elif shot == 'right_bank':
+            target = 2*(width-radius)-target
+        direction = np.array([target-position[0], env.defense_y-position[1]])
+        velocity = speed*direction/np.linalg.norm(direction)
+        # No reachability/arrival-time rejection: difficult placements stay in the suite.
+        env.physics.reset(puck_position=position, puck_velocity=velocity, mallet_position=mallet)
+        env.xy_motion.reset(mallet)
+    else:
+        if any(k in options for k in ('fast_band', 'shot_type', 'launch_speed')):
+            raise ValueError('Possession/recovery do not accept incoming-shot options')
+        shot = kind
+        speed = 0.
+        for attempt in range(100):
+            position = rng.uniform(env.bounds[:, 0], env.bounds[:, 1])
+            mallet = rng.uniform(env.bounds[:, 0], env.bounds[:, 1])
+            if kind == 'possession':
+                if np.linalg.norm(position-mallet) <= env.contact_radius+.015:
+                    continue
+                speed = 0. if rng.random() < .5 else rng.uniform(.02, .35)
+                angle = rng.uniform(-np.pi, np.pi)
+                velocity = speed*np.array([np.cos(angle), np.sin(angle)])
+                env.physics.reset(puck_position=position, puck_velocity=velocity, mallet_position=mallet)
+                env.xy_motion.reset(mallet)
+                break
+            # A short, low-energy physical strike, followed until separation.
+            angle = rng.uniform(np.pi/4, 3*np.pi/4)
+            direction = np.array([np.cos(angle), np.sin(angle)])
+            mallet = position-direction*(env.contact_radius+.008)
+            target = mallet+direction*.025
+            if np.any(mallet < env.bounds[:, 0]) or np.any(mallet > env.bounds[:, 1]) or np.any(target < env.bounds[:, 0]) or np.any(target > env.bounds[:, 1]):
+                continue
+            env.physics.reset(puck_position=position, puck_velocity=(0., 0.), mallet_position=mallet)
+            env.xy_motion.reset(mallet)
+            env.xy_motion.command(target)
+            touched = False
+            for _ in range(int(1./env.dt)):
+                env._advance()
+                contact = env._contact()
+                touched = touched or contact
+                s = env.physics.get_state()
+                if touched and not contact:
+                    puck = np.array([s['puck_x'], s['puck_y']])
+                    if np.all(puck >= env.bounds[:, 0]) and np.all(puck <= env.bounds[:, 1]):
+                        break
+            else:
+                continue
+            if touched and not contact and np.all(puck >= env.bounds[:, 0]) and np.all(puck <= env.bounds[:, 1]):
+                speed = float(np.hypot(s['puck_vx'], s['puck_vy']))
+                break
+        else:
+            raise ValueError('Workspace cannot produce requested possession/recovery scenario')
+    env.physics.data.time = 0.
+    env.puck_history = PositionHistory()
+    env.mode, env.outcome, env._finished = 'intercept', None, False
+    env.shot_started = env.next_shot_at = 0.
+    env.shot_counts = {'contact': 0, 'miss': 0, 'timeout': 0}
+    env.shot_results = []
+    env.shot_metadata = dict(scenario=kind, shot_type=shot, launch_speed=float(speed), fast_band=band)
+    env._preparing = False
+    return env._observation(), env._info()

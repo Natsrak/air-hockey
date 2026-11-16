@@ -24,7 +24,7 @@
     "max_grad_norm": 0.5
   },
   "training": {
-    "total_steps": 200000,
+    "total_steps": 1000000,
     "evaluate_every_updates": 10,
     "evaluation_seed_start": 10000,
     "evaluation_episodes": 100,

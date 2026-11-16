@@ -48,6 +48,10 @@ METRIC_FIELDS = (
 ) + tuple(f'{kind}_{metric}' for kind in
           ('direct', 'left_bank', 'right_bank', 'multi_bank', 'corner', 'custom')
           for metric in ('success_rate', 'shots'))
+SCENARIO_METRIC_FIELDS = tuple(f'{kind}_{metric}' for kind in ('possession', 'recovery')
+                               for metric in ('success_rate', 'shots')) + tuple(
+    f'{kind}_scenario_{metric}' for kind in ('ordinary', 'fast', 'possession', 'recovery')
+    for metric in ('success_rate', 'mean_return', 'command_rejection_rate'))
 
 
 def load_config(path: Path) -> dict[str, Any]:
@@ -153,6 +157,12 @@ def _resolve_config(config: dict[str, Any]) -> dict[str, Any]:
     if config['environment'] == 'return_2d':
         defaults['episode_seconds'] = 6.
     kwargs = config.get('environment_kwargs', {})
+    # Opt-in keys must not alter resolved legacy checkpoint configurations.
+    if not isinstance(kwargs, dict):
+        raise ValueError('Invalid environment_kwargs')
+    for key in ('workspace', 'scenario_mixture'):
+        if key in kwargs and config['environment'] in ('interception_2d', 'return_2d'):
+            defaults[key] = None
     if not isinstance(kwargs, dict) or set(kwargs) - set(defaults):
         raise ValueError('Invalid environment_kwargs')
     if 'limits' in kwargs:
@@ -160,6 +170,15 @@ def _resolve_config(config: dict[str, Any]) -> dict[str, Any]:
             raise ValueError('limits must be an object')
         defaults['limits'] = asdict(MotionLimits(**kwargs['limits']))
     defaults.update({key: value for key, value in kwargs.items() if key != 'limits'})
+    if defaults.get('workspace') is not None:
+        from .hardware_scenarios import operating_bounds
+        bounds = operating_bounds(defaults['workspace'])
+        defaults['limits'].update(x_min=float(bounds[0, 0]), x_max=float(bounds[0, 1]))
+    if defaults.get('scenario_mixture') is not None:
+        from .hardware_scenarios import validate_mixture
+        validate_mixture(defaults['scenario_mixture'])
+        if config['environment'] == 'interception_2d' and set(defaults['scenario_mixture']) - {'ordinary', 'fast'}:
+            raise ValueError('Interception scenarios must be incoming shots')
     integer(defaults['frame_skip'], 'frame_skip')
     number(defaults['episode_seconds'], 'episode_seconds', strict=True)
     number(defaults['defense_y'], 'defense_y')
@@ -268,7 +287,8 @@ def create_run_directory(config: dict[str, Any], *,
     }
     (run / 'metadata.json').write_text(json.dumps(metadata, indent=2) + '\n')
     with (run / 'metrics.csv').open('w', newline='') as stream:
-        csv.writer(stream).writerow(METRIC_FIELDS)
+        fields = METRIC_FIELDS + (SCENARIO_METRIC_FIELDS if config['environment_kwargs'].get('scenario_mixture') else ())
+        csv.writer(stream).writerow(fields)
     return run
 
 
@@ -503,7 +523,8 @@ def train(config: dict[str, Any], resume: Path | None = None, *,
                         estimated_remaining_seconds=(remaining / rate if rate > 0 else None))
 
         with (run / 'metrics.csv').open('a', newline='') as stream:
-            writer = csv.DictWriter(stream, fieldnames=METRIC_FIELDS)
+            fields = METRIC_FIELDS + (SCENARIO_METRIC_FIELDS if config['environment_kwargs'].get('scenario_mixture') else ())
+            writer = csv.DictWriter(stream, fieldnames=fields)
             if transfer_provenance is not None and environment_steps == 0:
                 writer.writerow(dict(environment_steps=0, update_count=0,
                                      **transfer_provenance['evaluation']['transferred_policy']))

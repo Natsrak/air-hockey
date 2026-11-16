@@ -7,13 +7,13 @@
   "interception": {
     "config": "decision_making/rl/configs/interception_2d_banks.json",
     "space": "decision_making/cluster/search_space.json",
-    "search_trials": 8, "search_steps": 200000, "confirm_steps": 200000, "top_k": 3,
+    "search_trials": 8, "search_steps": 1000000, "confirm_steps": 1000000, "top_k": 3,
     "selection": {"min_success_rate": 0.8, "tolerance": 0.05, "max_size": 3, "min_size": 3}
   },
   "return": {
     "config": "decision_making/rl/configs/return_2d.json",
     "space": "decision_making/cluster/search_space.json",
-    "search_trials": 4, "scratch_trials": 4, "search_steps": 200000,
+    "search_trials": 4, "scratch_trials": 4, "search_steps": 1000000,
     "confirm_steps": 1000000, "top_k": 2, "scratch_top_k": 1,
     "selection": {"min_return": 0.0, "max_conceded_rate": 0.25, "tolerance": 0.1, "max_size": 5, "min_size": 3}
   },

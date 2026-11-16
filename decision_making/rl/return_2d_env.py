@@ -60,6 +60,8 @@ class Return2DEnv(Interception2DEnv):
                     and before_y < self.return_y <= state['puck_y']
                     and state['puck_vy'] > 0):
                 self.returned = True
+                if self.scenario_stats is not None:
+                    self.scenario_stats['clearance_time'] = float(state['time'])
                 reward += .25
             goal = self.physics.check_goal()
             if goal is not None:
