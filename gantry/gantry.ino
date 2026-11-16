@@ -237,6 +237,7 @@ static void cmdConfig(long id) {
   d["limit_interrupt"] = home_settings::ENABLED;
   d["limit_recovery"] = "home_only";
   d["limit_safety_revision"] = 2;
+  d["limit_debounce_us"] = limit_safety::NORMAL_DEBOUNCE_US;
   d["homing_config"] = home_settings::DIGEST;
   send(d);
 }
@@ -407,7 +408,7 @@ static void sendState(uint64_t now,long responseId=-1) {
   if (lastHomeError) d["last_home_error"]=lastHomeError;
   if (homeBusy()) d["home_phase"]=homePhaseName(home.phase);
   if (moveId >= 0) d["move_id"] = moveId;
-  uint32_t sw = limitInputs();
+  uint32_t sw = motionQualifiedSwitchInputs();
   if (sw) d["limits"] = sw;
   uint32_t f = motionFaults();
   if (f) d["faults"] = f;

@@ -2,7 +2,7 @@
 
 Current source behavior (requires new firmware; not present on previously flashed images):
 
-1. Every enabled switch has a raw GPIO edge interrupt on the Pico's step-generating core. NC/open-wire inputs trip HIGH. Any configured switch edge during normal motion latches a trip, forces both STEP outputs LOW, and inhibits further rising STEP edges. It does not wait for a camera frame, serial command, acceleration ramp or debounce timer.
+1. Every enabled switch has GPIO interrupts on both edges on the Pico's step-generating core. During normal operation an input must stay active for 2 ms before core 1 latches a trip, drops both STEP outputs, and inhibits further pulses. Short glitches reset the per-input timer. NC/open-wire inputs trip HIGH. Homing retains immediate raw-edge stops and its existing stopped debounce. CONFIG reports limit_debounce_us=2000; STATE limits uses qualified inputs, while SWITCHES still reports raw inputs.
 2. The current normal trajectory and queued demo legs are discarded. Position is marked unhomed/unknown.
 3. Firmware attempts the bounded X-min then Y-min HOME sequence once. It **does not park** or resume the interrupted move. Expected reference edges during HOME immediately stop pulses; stopped debounce and slow release/latch follow the existing homing state machine. An unexpected new switch edge during HOME fails the recovery.
 4. Conflicting switches, stuck/broken-wire contacts, travel/time limits, timing faults, or operator STOP leave motion stopped. Recovery failure does not trigger an endless homing retry. An operator may explicitly request HOME again after addressing the fault.
@@ -21,7 +21,7 @@ The GPIO interrupt stops **commanded pulses**, not mechanical inertia instantane
 - `home_pico.py --home` now homes only. `--park` is an explicit optional follow-up. Read-only switch inspection still works without motion.
 - Legacy `gantry_uno_test` motion is disabled at compile time because no verified switch map/homing mechanism exists for that board. It cannot silently remain an unprotected alternative. The switch-check sketch remains read-only. `pin_test` is a disconnected-driver electrical diagnostic, not motor-control firmware.
 
-Switch wiring is the canonical homing_settings.json map: GP21/20/7/15/22/6. No pin reassignment was made.
+Switch wiring follows the canonical homing_settings.json map; do not use historical pin lists.
 
 ## Build and deploy
 
@@ -59,7 +59,7 @@ Only after new firmware is verified should powered switch/recovery tests proceed
 
 ## Recovery revision 2: initiating-switch bounce
 
-The IRQ still stops STEP pulses immediately. Before starting HOME, firmware holds that latch while inputs settle for 50 ms; unstable inputs time out after 1 second. The original triggering contacts are retained across the HOME transition. Their trailing release bounce still interrupts pulses but is not misclassified as an unrelated new fault when homing a different axis or moving away from them. Direction blocking and expected reference checks remain enabled. A new unexpected contact or a reactivated reference during clearance still fails homing.
+During normal operation, the 2 ms qualification described above precedes stopping; HOME edges still stop pulses immediately. Before starting HOME, firmware holds that latch while inputs settle for 50 ms; unstable inputs time out after 1 second. The original triggering contacts are retained across the HOME transition. Their trailing release bounce still interrupts pulses but is not misclassified as an unrelated new fault when homing a different axis or moving away from them. Direction blocking and expected reference checks remain enabled. A new unexpected contact or a reactivated reference during clearance still fails homing.
 
 STATE now persists limit_recovery_phase, recovery_failed, last_limit_mask and last_home_error. CONFIG reports limit_safety_revision=2. STATE replies echo query IDs. The host no longer flushes asynchronous safety messages before queries; it prints and retains them, and periodically checks recovery state while waiting for a puck. Startup retries are limited to idempotent STREAM-off, never HOME or MOVE.
 

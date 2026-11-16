@@ -15,6 +15,19 @@ int main(int argc,char **argv){
  fakeTripPin=namedPin("top_middle");
  if(argc>1)fakeTripPin=unsigned(std::strtoul(argv[1],nullptr,10));
  motionCore1Setup();
+ // Exercise real ISR/qualifier: reject a brief active pulse and restart after bounce.
+ fakeLevels |= 1u<<fakeTripPin;
+ fakeCallback(fakeTripPin,GPIO_IRQ_EDGE_RISE);
+ uint64_t edgeAt=fakeTime;
+ fakeTime=edgeAt+1000;
+ qualifyNormalLimits(fakeTime);
+ assert(!motionLimitTrip());
+ fakeLevels &= ~(1u<<fakeTripPin);
+ fakeCallback(fakeTripPin,GPIO_IRQ_EDGE_FALL);
+ fakeTime=edgeAt+3000;
+ qualifyNormalLimits(fakeTime);
+ assert(!motionLimitTrip());
+ assert(!motionQualifiedSwitchInputs());
  Trajectory initial{}; planHold({330,207.645f},&initial);
  initial.startUs=0; initial.resetSteps=true;
  motionSubmit(initial); motionCore1Loop();
@@ -26,7 +39,7 @@ int main(int argc,char **argv){
  for(int i=0;i<400 && !motionLimitTrip();i++)motionCore1Loop();
  assert(motionLimitTrip() & (1u<<fakeTripPin));
  assert(fakePulsesAtTrip>0);
- assert(fakePulses==fakePulsesAtTrip);
+ assert(fakePulses>=fakePulsesAtTrip); // Pulses may continue during qualification.
  assert((fakeLevels & ((1u<<2)|(1u<<4)))==0);
  unsigned stopped=fakePulses;
  for(int i=0;i<30;i++)motionCore1Loop();

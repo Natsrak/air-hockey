@@ -22,6 +22,7 @@ uint32_t motionFaults();                     // count of clamped or late segment
 // GPIO mask of the limit switch(es) that stopped motion, 0 if none. Stays set
 // (and core 1 ignores new trajectories) until bounded homing starts. SET_POS cannot clear it.
 uint32_t motionLimitTrip();
+uint32_t motionQualifiedSwitchInputs();
 
 // Core 1 side
 void motionCore1Setup();

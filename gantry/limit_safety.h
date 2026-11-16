@@ -3,6 +3,26 @@
 #pragma once
 #include <stdint.h>
 namespace limit_safety {
+static constexpr uint32_t NORMAL_DEBOUNCE_US=2000;
+struct ActiveDebounce {
+  uint32_t pending=0;
+  uint32_t since[32]={};
+  void edge(unsigned pin,bool active,uint32_t now) {
+    uint32_t bit=1u<<pin;
+    if (active) { pending|=bit; since[pin]=now; }
+    else pending &= ~bit;
+  }
+  uint32_t update(uint32_t inputs,uint32_t now) {
+    uint32_t ready=0;
+    for (unsigned pin=0;pin<32;pin++) {
+      uint32_t bit=1u<<pin;
+      if (!(inputs&bit)) { pending &= ~bit; continue; }
+      if (!(pending&bit)) edge(pin,true,now);
+      if (uint32_t(now-since[pin])>=NORMAL_DEBOUNCE_US) ready|=bit;
+    }
+    return ready;
+  }
+};
 enum class Settled { Waiting, Ready, Timeout };
 struct InputSettle {
   uint32_t began=0, unchangedSince=0, previous=0;

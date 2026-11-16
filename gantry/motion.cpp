@@ -30,6 +30,8 @@ static uint64_t segStart;           // core 1 only
 static volatile bool ready = false;
 static volatile uint32_t faults = 0;
 static volatile uint32_t limitTrip = 0;  // written only by core 1
+static limit_safety::ActiveDebounce normalDebounce;
+static volatile uint32_t qualifiedInputs=0;
 
 // Shared mailbox fields are guarded by lock; homing engine is core-1 only.
 static HomeSnapshot homeState={HomeStatus::Idle,0,homing::Phase::Idle,nullptr,{0,0}};
@@ -52,15 +54,17 @@ uint32_t motionSwitchInputs() {
   return result;
 }
 
-// Runs on core 1, the pulse-generating core. No locks, serial, allocation or
-// motor-library calls in the ISR. Latch first; drop both STEP outputs now.
+// Normal motion qualifies inputs for 2 ms. HOME retains immediate raw-edge stops.
 static void __not_in_flash_func(limitEdge)(uint pin, uint32_t events) {
   for (int i=0;i<NUM_LIMIT_SWITCHES;i++) {
     const auto &s=LIMIT_SWITCHES[i];
     if (!s.on || s.pin!=pin) continue;
-    if (!(events & (s.activeHigh ? GPIO_IRQ_EDGE_RISE : GPIO_IRQ_EDGE_FALL))) return;
-    if (homeActive) homeIrqEdges |= 1u<<pin;
-    else limitTrip |= 1u<<pin;
+    bool active=(gpio_get_all()&(1u<<pin))!=0;
+    active=active==s.activeHigh;
+    normalDebounce.edge(pin,active,uint32_t(time_us_64()));
+    qualifiedInputs &= ~(1u<<pin);
+    if (!homeActive || !(events & (s.activeHigh ? GPIO_IRQ_EDGE_RISE : GPIO_IRQ_EDGE_FALL))) return;
+    homeIrqEdges |= 1u<<pin;
     gpio_put_masked((1u<<PIN_A_PUL)|(1u<<PIN_B_PUL),0);
     return;
   }
@@ -126,6 +130,17 @@ void motionReadSteps(int32_t *a, int32_t *b) {
 uint32_t motionFaults() { return faults; }
 
 uint32_t motionLimitTrip() { return limitTrip; }
+uint32_t motionQualifiedSwitchInputs() { return qualifiedInputs; }
+
+static void qualifyNormalLimits(uint64_t now) {
+  uint32_t saved=save_and_disable_interrupts();
+  qualifiedInputs=normalDebounce.update(motionSwitchInputs(),uint32_t(now));
+  if (!homeActive && qualifiedInputs) {
+    limitTrip |= qualifiedInputs;
+    gpio_put_masked((1u<<PIN_A_PUL)|(1u<<PIN_B_PUL),0);
+  }
+  restore_interrupts(saved);
+}
 
 // ---------- core 1 side
 
@@ -158,7 +173,7 @@ void motionCore1Setup() {
   irq_set_enabled(IO_IRQ_BANK0,true);
   for (int i=0;i<NUM_LIMIT_SWITCHES;i++) {
     const auto &s=LIMIT_SWITCHES[i];
-    if (s.on) gpio_set_irq_enabled(s.pin,s.activeHigh?GPIO_IRQ_EDGE_RISE:GPIO_IRQ_EDGE_FALL,true);
+    if (s.on) gpio_set_irq_enabled(s.pin,GPIO_IRQ_EDGE_RISE|GPIO_IRQ_EDGE_FALL,true);
   }
   planHold({0, 0}, &active);
   active.startUs = 0;
@@ -384,11 +399,7 @@ void __not_in_flash_func(motionCore1Loop)() {
   xyToSteps(p, &a, &b);
   startAxis(axA, lroundf(a) - axA.count);
   startAxis(axB, lroundf(b) - axB.count);
-  // Also catch a switch already pressed before a move was submitted.
-  if (!homingSegment && (axA.remaining || axB.remaining)) {
-    uint32_t pressed=motionSwitchInputs();
-    if (pressed) limitTrip |= pressed;
-  }
+  qualifyNormalLimits(time_us_64());
 
   // Limit switches guarding the direction we're moving this segment
   uint32_t blockMask = homeBlockMask;
@@ -403,6 +414,7 @@ void __not_in_flash_func(motionCore1Loop)() {
   for (;;) {
     uint64_t now = time_us_64();
     if (now >= segEnd) break;
+    qualifyNormalLimits(now);
     if (!homingSegment && limitTrip) {
       axA.remaining=axB.remaining=0;
       gpio_put_masked((1u<<PIN_A_PUL)|(1u<<PIN_B_PUL),0);
@@ -416,7 +428,7 @@ void __not_in_flash_func(motionCore1Loop)() {
       critical_section_exit(&lock);
       if (cancelled) axA.remaining=axB.remaining=0;
     }
-    if (blockMask && (motionSwitchInputs() & blockMask)) {
+    if (homingSegment && blockMask && (motionSwitchInputs() & blockMask)) {
       // Moving into a pressed (or disconnected) switch: no more steps, hold here
       if (!homingSegment) limitTrip = motionSwitchInputs() & blockMask;
       axA.remaining = axB.remaining = 0;

@@ -178,6 +178,13 @@ def main():
             from gantry.prepare_demo import prepare
             sketch=str(Path(staged)/'corexy_pico')
             prepare(sketch)
+        if Path(sketch).name=='limit_switch_raw':
+            root=Path(__file__).resolve().parent
+            source=Path(sketch).resolve()
+            sketch=str(Path(staged)/'limit_switch_raw')
+            shutil.copytree(source,sketch)
+            run([sys.executable,str(root/'gantry/generate_switch_check.py'),
+                 '--output',str(Path(sketch)/'switch_inputs_generated.h')])
         run(["arduino-cli", "compile", "--fqbn", args.fqbn,
              '--build-property','runtime.tools.pqt-python3.path='+str(Path(sys.executable).resolve().parent),sketch])
         port = args.port or find_port(args.fqbn)
