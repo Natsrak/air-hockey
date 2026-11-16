@@ -188,7 +188,7 @@ static void cmdLimits(JsonDocument &d, long id) {
     if (!d[key].isNull() && (!d[key].is<float>() ||
         !isfinite(d[key].as<float>()) || d[key].as<float>() <= 0 ||
         d[key].as<float>() > DEMO_HARD_AXIS_A_MAX * 1e-6f))
-      return reply(id, "ERROR", "axis_acceleration_range_0_to_0.01");
+      return reply(id, "ERROR", "axis_acceleration_range_0_to_0.02");
   }
   if (!d["ax_mm_ms2"].isNull()) lim.axMax = d["ax_mm_ms2"].as<float>() * 1e6f;
   if (!d["ay_mm_ms2"].isNull()) lim.ayMax = d["ay_mm_ms2"].as<float>() * 1e6f;

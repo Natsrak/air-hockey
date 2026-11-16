@@ -12,8 +12,8 @@ static void demoHelp() {
   Serial.println("g <x> <y>    absolute relative to display origin");
   Serial.println("sq <mm>      square starting here"); Serial.println("d <mm>       both diagonals out and back");
   Serial.println("v <mm/ms>    set motor speed"); Serial.println("a <mm/ms^2>  set motor acceleration");
-  Serial.println("ax <mm/ms^2> set X acceleration (0 < value <= 0.01)");
-  Serial.println("ay <mm/ms^2> set Y acceleration (0 < value <= 0.01)");
+  Serial.println("ax <mm/ms^2> set X acceleration (0 < value <= 0.02)");
+  Serial.println("ay <mm/ms^2> set Y acceleration (0 < value <= 0.02)");
   Serial.println("h            HOME (required before motion)"); Serial.println("z            set display origin only; does NOT home");
   Serial.println("p            print position"); Serial.println("l            print six limit switches");
   Serial.println("send anything during a move = stop");
@@ -51,8 +51,8 @@ static void demoLine(char *line) {
   if (!strcmp(cmd,"ax") || !strcmp(cmd,"ay")) {
     if (!s1) { reply(-1,"ERROR","missing_acceleration"); return; }
     char *end=nullptr; float value=strtof(s1,&end);
-    if (end==s1 || *end || s2 || !isfinite(value) || value<=0 || value>0.01f) {
-      reply(-1,"ERROR","axis_acceleration_range_0_to_0.01"); return;
+    if (end==s1 || *end || s2 || !isfinite(value) || value<=0 || value>DEMO_HARD_AXIS_A_MAX*1e-6f) {
+      reply(-1,"ERROR","axis_acceleration_range_0_to_0.02"); return;
     }
     JsonDocument d; d[!strcmp(cmd,"ax")?"ax_mm_ms2":"ay_mm_ms2"]=value;
     cmdLimits(d,demoId++); return;

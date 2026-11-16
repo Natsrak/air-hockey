@@ -50,7 +50,7 @@ const float HARD_A_MAX    = 40000.0f;
 // Text demo Cartesian acceleration settings (mm/s^2).
 const float DEMO_DEFAULT_AX_MAX = 5000.0f;
 const float DEMO_DEFAULT_AY_MAX = 5000.0f;
-const float DEMO_HARD_AXIS_A_MAX = 10000.0f; // 0.01 mm/ms^2
+const float DEMO_HARD_AXIS_A_MAX = 20000.0f; // 0.02 mm/ms^2
 
 // ===== Step generation (core 1) =====
 const uint32_t SEG_US       = 1000;  // trajectory sampled once per segment

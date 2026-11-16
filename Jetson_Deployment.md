@@ -478,7 +478,7 @@ demo again**.
 | `sq <mm>`, `d <mm>` | Square / both diagonals out and back. A diagonal turns one motor, so it checks belt routing. |
 | `v <mm/ms>` | Per-motor speed. `1.5` = 1.5 m/s |
 | `a <mm/ms²>` | Per-motor acceleration. `0.005` = 5 m/s² |
-| `ax <mm/ms²>`, `ay <mm/ms²>` | Separate X / Y acceleration limit (0 to 0.01) |
+| `ax <mm/ms²>`, `ay <mm/ms²>` | Separate X / Y acceleration limit (0 to 0.02, i.e. up to 20 m/s²; starts at 0.005) |
 | `p` | Print position |
 | `l` | Print the limit switch states |
 | `s` or anything during a move | Stop |
