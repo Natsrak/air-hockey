@@ -1,6 +1,6 @@
 # Air Hockey Robot — Gantry Build: Current State
 
-Last updated: 2026-10-27. Supersedes the 2026-10-09 BOM draft. All dimensions in mm unless noted.
+Last updated: 2026-11-15. Supersedes the 2026-10-09 BOM draft. All dimensions in mm unless noted.
 
 ---
 
@@ -153,12 +153,29 @@ Bring-up order:
 
 ---
 
+## Measured motion limits (2026-11-15)
+
+Tested with `corexy_pico` text mode (the same planner as the game firmware), 200 mm moves out and back, checked against a tape mark:
+
+| Limit | Value | Notes |
+|---|---|---|
+| Speed `v` | 1.5 mm/ms (1.5 m/s) per motor | |
+| X acceleration `ax` | 0.011 mm/ms² (11 m/s²) | Passed; higher not tested |
+| Y acceleration `ay` | 0.007 mm/ms² (7 m/s²) | Passed; higher not tested. Y moves carry the whole beam. |
+
+- **These are tested-and-passing values, not stall limits.** Neither was pushed higher, because the belt was starting to loosen. Re-check them after fixing the belt tension or mounts.
+- **The RL models request 1.5 m/s and 7 m/s² per motor.** That matches the tested Y value, so it should hold, but its margin above that is unknown.
+- **The game firmware applies one acceleration limit to all directions.** `ax`/`ay` work only in `corexy_pico` text mode, so in play the models' 7 m/s² applies to X as well. Using X's 11 m/s² would need separate X/Y limits in the game firmware's `LIMITS` command and in model training.
+- The planner peaks at its acceleration limit only briefly, at the start and end of each move. An older FastAccelStepper test, which holds full acceleration for the whole speed-up, stalled near 5 m/s², so the two numbers aren't comparable.
+
+---
+
 ## Open items
 
 - Design and print: sliding motor mounts, idler stacks, carriage, nut strip for 1515.
 - Finalize idler axle lengths in CAD.
 - Wire the 74AHCT125 (+ pull-downs) and bring up the Pico W (see the bring-up order above). Check the step timing on a scope or logic analyzer, then check directions with small moves at low limits (`SWAP_XY`, `X_SIGN`, `Y_SIGN`).
-- Speed/stall test on the Pico with `LIMITS`, which sets the real v/a limits for strategy.
+- Fix belt loosening (likely the motor mount sleds or clamps; PETG mounts, locked tension screw, toothed clamps), then re-check the measured motion limits above.
 - Measure the soft walls on the built frame (`X_MIN`/`X_MAX`/`Y_MIN`/`Y_MAX` in `config.h` are estimates).
 - Camera purchase and vision go/no-go test.
 - Wire the limit switches (firmware support is in, each switch off until wired). Homing from them would replace the manual `SET_POS`. Encoders later.
