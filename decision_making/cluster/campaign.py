@@ -68,9 +68,12 @@ def resolve_campaign(path):
         raise ValueError('Confirmation seeds must be distinct and fresh relative to search')
     if c['pilot_steps'] < 1 or c['evaluation']['probe_limit'] < 1 or c['evaluation']['bootstrap_samples'] < 1:
         raise ValueError('Pilot/evaluation budgets must be positive')
-    for key in ('cpus', 'mem_gb', 'concurrency'):
+    for key in ('cpus', 'mem_gb'):
         if c['slurm'][key] < 1:
             raise ValueError('SLURM resource counts must be positive')
+    concurrency = c['slurm']['concurrency']
+    if type(concurrency) is not int or concurrency < 0:
+        raise ValueError('SLURM concurrency must be a nonnegative integer; 0 means no array throttle')
     c['code_fingerprint'] = code_fingerprint()
     return c
 
@@ -166,11 +169,34 @@ def build_tasks(c, root, stage):
     raise ValueError(f'Unknown stage {stage}')
 
 
+def expand_trials(tasks, seed):
+    """Freeze deterministic random-search trials before any workers start."""
+    import optuna
+    from .sweep import sample_config
+    from .experiments import source_config
+    result = []
+    for branch, task in enumerate(tasks):
+        if task['kind'] != 'sweep':
+            result.append(task)
+            continue
+        study = optuna.create_study(sampler=optuna.samplers.RandomSampler(seed=seed+branch))
+        base = copy.deepcopy(task['config'])
+        if task['initialization']['mode'] == 'transfer':
+            base['network'] = source_config(task['initialization'])['network']
+        for index in range(task['trials']):
+            trial = study.ask()
+            config = sample_config(trial, base, task['space'])
+            result.append(dict(kind='train', config=config, initialization=task['initialization'],
+                               trial_index=index, search_branch=branch))
+    return result
+
+
 def submission_command(root, stage, count, c):
     s = c['slurm']
+    throttle = f'%{s["concurrency"]}' if s['concurrency'] else ''
     command = ['sbatch', '-p', s['partition'], f'--cpus-per-task={s["cpus"]}',
                f'--mem={s["mem_gb"]}G', f'--time={s["time"]}',
-               f'--array=0-{count-1}%{s["concurrency"]}']
+               f'--array=0-{count-1}{throttle}']
     if s.get('account'):
         command += ['--account', s['account']]
     if s.get('gres'):
@@ -201,6 +227,8 @@ def prepare(config_path, root, stage):
             manifest = read(manifest_path)
         else:
             tasks = build_tasks(c, root, stage)
+            if c.get('parallel_trials', False):
+                tasks = expand_trials(tasks, c['search_seed'])
             manifest = dict(format_version=1, stage=stage, campaign_sha256=digest(c), tasks=tasks)
             write(manifest_path, manifest)
     print(submission_command(root, stage, len(manifest['tasks']), c))

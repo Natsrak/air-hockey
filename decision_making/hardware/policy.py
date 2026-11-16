@@ -9,12 +9,14 @@ class Policy:
     def __init__(self, path):
         with np.load(str(path), allow_pickle=False) as data:
             self.meta = json.loads(str(data['metadata'].item()))
-            if self.meta.get('format_version') != 1 or self.meta.get('interface') not in ('interception_1d_v3', 'interception_2d_v3'):
+            if self.meta.get('format_version') != 1 or self.meta.get('interface') not in ('interception_1d_v3', 'interception_2d_v3', 'interception_2d_velocity_v5', 'return_2d_velocity_v5', 'match_2d_velocity_v5'):
                 raise ValueError('Unsupported policy artifact')
             self.layers = [(data['w'+str(i)].copy(), data['b'+str(i)].copy())
                            for i in range(len(self.meta['hidden_sizes'])+1)]
-        self.is_2d = self.meta['interface'] == 'interception_2d_v3'
-        sizes = [8]+self.meta['hidden_sizes']+[2 if self.is_2d else 1]
+        self.velocity_mode = self.meta['interface'].endswith('_velocity_v5')
+        self.is_2d = self.velocity_mode or self.meta['interface'] == 'interception_2d_v3'
+        self.observation_size = self.meta.get('observation_size', 8)
+        sizes = [self.observation_size]+self.meta['hidden_sizes']+[4 if self.velocity_mode else 2 if self.is_2d else 1]
         for (w, b), ni, no in zip(self.layers, sizes, sizes[1:]):
             if w.shape != (no, ni) or b.shape != (no,) or not np.isfinite(w).all() or not np.isfinite(b).all():
                 raise ValueError('Invalid actor weights')
@@ -38,13 +40,17 @@ class Policy:
 
     def predict(self, observation):
         x = np.asarray(observation, dtype=np.float32)
-        if x.shape != (8,) or not np.isfinite(x).all():
+        if x.shape != (self.observation_size,) or not np.isfinite(x).all():
             raise ValueError('Expected 8 finite observations')
         for w, b in self.layers:
             x = np.tanh(np.dot(w, x)+b)
         return x.tolist() if self.is_2d else float(x[0])
 
     def target(self, action):
+        if self.velocity_mode:
+            from decision_making.hardware.actions import decode_action
+            return decode_action(action, [[self.meta['x_min'], self.meta['x_max']],
+                [self.meta['y_min'], self.meta['y_max']]], self.meta['max_speed']).tolist()
         if self.is_2d:
             a = np.asarray(action, dtype=float)
             if a.shape != (2,) or not np.isfinite(a).all() or np.any(np.abs(a) > 1):
@@ -56,9 +62,13 @@ class Policy:
             raise ValueError('Action outside [-1, 1]')
         return self.mid+self.half*action
 
-    def observation(self, puck, mallet, reference, elapsed):
+    def observation(self, puck, mallet, reference, elapsed, goal_features=(False, False, 0, 0)):
         """Encode camera/telemetry only; legacy reference/time arguments are ignored."""
-        return encode_observation(puck, mallet, None if self.is_2d else self.meta, self.meta['defense_y'])
+        result = encode_observation(puck, mallet, None if self.is_2d else self.meta, self.meta['defense_y'])
+        if self.observation_size == 12:
+            from decision_making.hardware.observations import encode_goal_features
+            result = np.concatenate((result, encode_goal_features(*goal_features)))
+        return result
 
 
 class Reference:
@@ -70,23 +80,29 @@ class Reference:
     def __init__(self, x):
         self.target, self.started, self.duration = float(x), 0., 0.
         self.c = (float(x), 0., 0., 0.)
+        self.arrival_velocity = self.brake_seconds = 0.
 
     def state(self, now):
         t = max(0., now-self.started)
         remaining = max(0., self.duration-t)
         if remaining == 0:
+            b = min(max(0., t-self.duration), self.brake_seconds)
+            if self.brake_seconds > 0:
+                return (self.target+self.arrival_velocity*(b-b*b/(2*self.brake_seconds)),
+                        self.arrival_velocity*(1-b/self.brake_seconds), self.target, 0.)
             return self.target, 0., self.target, 0.
         a, b, c, d = self.c
         return a+t*(b+t*(c+t*d)), b+t*(2*c+3*t*d), self.target, remaining
 
-    def accept(self, target, sent_at, duration):
+    def accept(self, target, sent_at, duration, velocity=0., brake_seconds=0.):
         if not np.isfinite([target, sent_at, duration]).all() or duration <= 0:
             raise ValueError('Invalid accepted move duration')
         x, v = self.state(sent_at)[:2]
         delta = target-x
-        self.c = (x, v, (3*delta-2*v*duration)/duration**2,
-                  (-2*delta+v*duration)/duration**3)
+        self.c = (x, v, (3*delta-(2*v+velocity)*duration)/duration**2,
+                  (-2*delta+(v+velocity)*duration)/duration**3)
         self.target, self.started, self.duration = target, sent_at, duration
+        self.arrival_velocity, self.brake_seconds = velocity, brake_seconds
 
 
 class PuckCoast:

@@ -16,28 +16,30 @@ def export(checkpoint_path, output_path):
     checkpoint = torch.load(io.BytesIO(source), map_location='cpu', weights_only=False)
     config = _resolve_config(checkpoint['config'], checkpoint=True)
     kw = config['environment_kwargs']
-    if (checkpoint.get('format_version') != 1 or config.get('interface_version') != 3
-            or config['environment'] not in ('interception_1d', 'interception_2d') or kw.get('continuous', False)
+    if (checkpoint.get('format_version') != 1 or config.get('interface_version') not in (3, 5)
+            or config['environment'] not in ('interception_1d', 'interception_2d', 'return_2d', 'match_2d') or kw.get('continuous', False)
             or any(kw.get('initial_recovery_seconds', [0, 0]))):
         raise ValueError('Only single-shot interception_1d/interception_2d checkpoints are supported')
     env = make_env(config)
     try:
-        action_size = 2 if config['environment'] == 'interception_2d' else 1
-        if env.observation_space.shape != (8,) or env.action_space.shape != (action_size,):
+        action_size = env.action_space.shape[0]
+        observation_size = env.observation_space.shape[0]
+        if observation_size not in (8, 12) or env.action_space.shape != (action_size,):
             raise ValueError('Unexpected environment interface')
-        meta = dict(format_version=1, interface=config['environment']+'_v3',
+        meta = dict(format_version=1, interface=config['environment']+('_velocity_v5' if config['interface_version'] == 5 else '_v3'),
+                    observation_size=observation_size, action_size=action_size,
                     source_sha256=hashlib.sha256(source).hexdigest(),
                     source_checkpoint=str(checkpoint_path),
                     training_steps=checkpoint['environment_steps'],
                     best_success_rate=checkpoint['best_success_rate'],
                     hidden_sizes=config['network']['hidden_sizes'],
-                    defense_y=env.defense_y, episode_seconds=env.episode_seconds,
+                    defense_y=getattr(env, 'defense_y', .207645), episode_seconds=env.episode_seconds,
                     control_period=env.dt*env.frame_skip, **vars(env.limits))
-        if action_size == 2:
+        if action_size >= 2:
             meta.update(y_min=float(env.bounds[1, 0]), y_max=float(env.bounds[1, 1]),
-                        contact_radius=float(env.contact_radius))
+                        contact_radius=float(getattr(env, 'contact_radius', .066)))
         observations = []
-        network = ActorCritic(8, action_size, tuple(meta['hidden_sizes']))
+        network = ActorCritic(observation_size, action_size, tuple(meta['hidden_sizes']))
         network.load_state_dict(checkpoint['agent']['network'])
         network.eval()
         for seed in range(10):

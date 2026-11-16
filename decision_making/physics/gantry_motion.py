@@ -177,7 +177,7 @@ class CubicGantry2D(CubicGantry1D):
                 or np.any(target < self.bounds[:, 0])
                 or np.any(target > self.bounds[:, 1])):
             return False
-        if np.max(np.abs(target-self.target)) < 1e-10:
+        if not isinstance(self, VelocityGantry2D) and np.max(np.abs(target-self.target)) < 1e-10:
             return True
         x, v = self.state()
         lo, hi = 0., .01
@@ -205,6 +205,96 @@ class CubicGantry2D(CubicGantry1D):
 
     def axis(self, index):
         return _AxisView(self, index)
+
+
+class VelocityGantry2D(CubicGantry2D):
+    """Hermite arrival followed by the firmware's straight-line brake and hold."""
+    def reset(self, position):
+        super().reset(position)
+        self.arrival_velocity = np.zeros(2)
+        self.brake_seconds = 0.
+        self.request = None
+
+    def state(self):
+        if self.elapsed < self.duration:
+            return super().state()
+        t = min(max(0., self.elapsed-self.duration), self.brake_seconds)
+        v = self.arrival_velocity
+        if self.elapsed >= self.duration+self.brake_seconds:
+            return self.target+v*self.brake_seconds/2, np.zeros(2)
+        if self.brake_seconds == 0:
+            return self.target.copy(), np.zeros(2)
+        return (self.target + v*(t-t*t/(2*self.brake_seconds)),
+                v*(1-t/self.brake_seconds))
+
+    def advance(self, dt):
+        if not math.isfinite(dt) or dt <= 0:
+            raise ValueError('dt must be positive and finite')
+        self.elapsed = min(self.duration+self.brake_seconds, self.elapsed+dt)
+        return self.state()
+
+    def _candidate(self, x, v, target, duration):
+        # Reuse analytic extrema checks with the general Hermite coefficients.
+        return self._checked_candidate(x, v, target, duration)
+
+    def command(self, target):
+        request = np.asarray(target, dtype=float)
+        if request.shape == (2,):
+            request = np.concatenate((request, np.zeros(2)))
+        if request.shape != (4,) or not np.isfinite(request).all():
+            return False
+        if self.request is not None and np.max(abs(request-self.request)) < 1e-10:
+            return True
+        p, velocity = request[:2], request[2:]
+        lim = self.limits
+        brake = max(abs(velocity.sum())/lim.max_acceleration,
+                    abs(velocity[0]-velocity[1])/lim.max_acceleration,
+                    abs(velocity[0])/lim.max_acceleration_x,
+                    abs(velocity[1])/lim.max_acceleration_y)
+        end = p + velocity*brake/2
+        if (np.any(p < self.bounds[:,0]) or np.any(p > self.bounds[:,1]) or
+                np.any(end < self.bounds[:,0]) or np.any(end > self.bounds[:,1])):
+            return False
+        self._proposed_velocity = velocity
+        previous = self.target.copy()
+        # Parent duplicate suppression compares positions only; velocity matters here.
+        accepted = super().command(p)
+        if not accepted:
+            self.target = previous
+            return False
+        self.arrival_velocity = velocity.copy()
+        self.brake_seconds = brake
+        self.request = request.copy()
+        return True
+
+    def _checked_candidate(self, x, v, target, duration):
+        d, t = target-x, duration
+        w = self._proposed_velocity
+        c = np.array([x, v, (3*d-(2*v+w)*t)/t**2, (-2*d+(v+w)*t)/t**3])
+        for m in (c[:, 0]+c[:, 1], c[:, 0]-c[:, 1]):
+            times = [0., t]
+            if m[3] != 0:
+                vertex = -m[2]/(3*m[3])
+                if 0 < vertex < t:
+                    times.append(vertex)
+            if max(abs(m[1]+s*(2*m[2]+3*s*m[3])) for s in times) > self.limits.max_speed:
+                return None
+            if max(abs(2*m[2]), abs(2*m[2]+6*t*m[3])) > self.limits.max_acceleration:
+                return None
+        for axis in range(2):
+            a = c[:, axis]
+            axis_limit = (self.limits.max_acceleration_x, self.limits.max_acceleration_y)[axis]
+            if max(abs(2*a[2]), abs(2*a[2]+6*t*a[3])) > axis_limit:
+                return None
+            times = [0., t]
+            for root in np.roots([3*a[3], 2*a[2], a[1]]):
+                if abs(root.imag) < 1e-10 and 0 < root.real < t:
+                    times.append(float(root.real))
+            positions = [a[0]+s*(a[1]+s*(a[2]+s*a[3])) for s in times]
+            if (min(positions) < self.bounds[axis, 0]-1e-10
+                    or max(positions) > self.bounds[axis, 1]+1e-10):
+                return None
+        return c
 
 
 class _AxisView:

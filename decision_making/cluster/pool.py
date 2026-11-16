@@ -150,10 +150,9 @@ def evaluate_candidates(candidates, common, suite, root, *, device='cpu',
         env = make_env(common)
         records = []
         try:
-            for episode in episodes:
-                evaluate(agent, env, [episode['seed']],
-                         reset_options={k: v for k, v in episode.items() if k != 'seed'}, episode_records=records,
-                         observation_callback=observe if probes else None)
+            evaluate(agent, env, [episode['seed'] for episode in episodes],
+                     options_schedule=[{k:v for k,v in episode.items() if k != 'seed'} for episode in episodes],
+                     episode_records=records, observation_callback=observe if probes else None)
         finally:
             env.close()
         record_path = root / f'episodes_{i:04d}.json'

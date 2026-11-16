@@ -17,7 +17,7 @@ def report(**fields):
 
 
 def verify_workspace(meta, workspace):
-    if meta.get('interface') == 'interception_2d_v3':
+    if (meta.get('interface') == 'interception_2d_v3' or meta.get('action_size') == 4):
         if workspace['ymin'] > meta['y_min']*1000+.1 or workspace['ymax'] < meta['y_max']*1000-.1:
             raise ValueError('Firmware workspace does not contain trained XY bounds')
     if (workspace['xmin'] > meta['x_min']*1000+.1
@@ -31,7 +31,7 @@ def runtime_limits(meta, workspace, clamp=False):
     if not clamp:
         verify_workspace(meta, workspace)
         return dict(meta)
-    if meta.get('interface') != 'interception_2d_v3':
+    if meta.get('interface') != 'interception_2d_v3' and meta.get('action_size') != 4:
         raise ValueError('Workspace clamping requires a 2D policy')
     result = dict(meta)
     for axis in ('x', 'y'):
@@ -51,10 +51,11 @@ def runtime_limits(meta, workspace, clamp=False):
 
 def constrain_target(target, limits):
     value = np.asarray(target, dtype=float)
-    if value.shape != (2,) or not np.isfinite(value).all():
+    if value.shape not in ((2,), (4,)) or not np.isfinite(value).all():
         raise ValueError('Expected finite XY target')
-    return np.clip(value, [limits['x_min'], limits['y_min']],
-                   [limits['x_max'], limits['y_max']]).tolist()
+    result = value.copy()
+    result[:2] = np.clip(value[:2], [limits['x_min'], limits['y_min']], [limits['x_max'], limits['y_max']])
+    return result.tolist()
 
 
 def main():

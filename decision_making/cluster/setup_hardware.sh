@@ -2,8 +2,8 @@
 # Run on your Mac: bash decision_making/cluster/setup_hardware.sh NETID hardware_v1
 set -euo pipefail
 
-usage() { echo "Usage: bash decision_making/cluster/setup_hardware.sh NETID NEW_DIR" >&2; }
-[[ $# == 2 ]] || { usage; exit 2; }
+usage() { echo "Usage: bash decision_making/cluster/setup_hardware.sh NETID NEW_DIR [CONFIG_DIR]" >&2; }
+[[ $# == 2 || $# == 3 ]] || { usage; exit 2; }
 [[ "$1" =~ ^[a-zA-Z][a-zA-Z0-9_-]*$ ]] || {
     echo 'NETID must start with a letter and contain only letters, digits, underscores, or hyphens.' >&2
     exit 2
@@ -17,7 +17,9 @@ netid="$1"
 cluster="$netid@login.cs.duke.edu"
 remote="/usr/project/xtmp/$netid/ECE459/$2"
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-config_dir="$root/decision_making/runs/hardware_config"
+config_dir="${3:-$root/decision_making/runs/hardware_config}"
+setup_mode=legacy
+[[ $# == 3 ]] && setup_mode=benchmark
 for command in ssh rsync; do
     command -v "$command" >/dev/null || { echo "Missing command: $command" >&2; exit 1; }
 done
@@ -49,13 +51,17 @@ bash "$root/decision_making/cluster/upload.sh" "$cluster" "$remote"
 ssh "$cluster" "mkdir -p '$remote/decision_making/runs/hardware_config'"
 rsync -av "$config_dir/" "$cluster:$remote/decision_making/runs/hardware_config/"
 
-ssh "$cluster" "bash -s -- '$remote'" <<'REMOTE'
+ssh "$cluster" "bash -s -- '$remote' '$setup_mode'" <<'REMOTE'
 set -euo pipefail
 cd "$1"
 python3 -m venv .venv
 export REPO_ROOT="$PWD"
 export PYTHON="$PWD/.venv/bin/python"
 "$PYTHON" -m pip install -r decision_making/cluster/requirements.txt
+if [[ "$2" == benchmark ]]; then
+    echo "Benchmark setup complete; campaign has not been frozen."
+    exit 0
+fi
 "$PYTHON" - <<'PY'
 import json
 from pathlib import Path
@@ -71,6 +77,36 @@ echo 'Preparing pilot (no jobs will be submitted):'
     --config decision_making/runs/hardware_config/campaign.json \
     --root "$PWD/decision_making/runs/hardware_campaign" --stage pilot
 REMOTE
+
+if [[ "$setup_mode" == benchmark ]]; then
+cat <<EOF
+Setup complete; no jobs submitted and campaign not frozen.
+ssh $cluster
+cd $remote
+export PYTHON="\$PWD/.venv/bin/python"
+
+Benchmark each allocation (1 is the serial reference):
+for CPUS in 1 2 4 8; do
+  sbatch -p compsci --cpus-per-task=\$CPUS --mem=8G --time=02:00:00 \
+    decision_making/cluster/benchmark_velocity.sbatch \$CPUS
+ done
+
+After ALL benchmarks finish:
+"\$PYTHON" -m decision_making.cluster.benchmark_velocity \
+  --config-dir decision_making/runs/hardware_config \
+  --select decision_making/runs/velocity_benchmark_{1,2,4,8}/benchmark.json \
+  --output decision_making/runs/xy_velocity_v1_selected.json
+"\$PYTHON" -m decision_making.cluster.campaign prepare \
+  --config decision_making/runs/xy_velocity_v1_selected.json \
+  --root decision_making/runs/xy_velocity_v1_campaign --stage pilot
+
+Run the printed sbatch command. For each stage use campaign status, collect,
+then prepare the next stage with --root decision_making/runs/xy_velocity_v1_campaign.
+Stages: pilot, interception-search, interception-confirm, parents, return-search,
+return-confirm, pool, test, match-pilot, match-search, match-confirm, match-pool, match-test.
+EOF
+exit 0
+fi
 
 cat <<EOF
 

@@ -1,0 +1,105 @@
+"""Spawned rollout workers; inference and optimizer remain in the parent."""
+import multiprocessing as mp
+import traceback
+import numpy as np
+import torch
+from .rollout_buffer import Transition
+
+
+def _worker(connection, config, seed):
+    env = None
+    try:
+        torch.set_num_threads(1)
+        from .train_ppo import make_env
+        env = make_env(config)
+        connection.send(('ok', env.reset(seed=seed)[0]))
+        while True:
+            action = connection.recv()
+            if action is None:
+                break
+            obs, reward, terminated, truncated, info = env.step(action)
+            final = obs.copy()
+            if terminated or truncated:
+                obs, _ = env.reset()
+            connection.send(('ok', (obs, final, reward, terminated, truncated, info)))
+    except BaseException:
+        connection.send(('error', traceback.format_exc()))
+    finally:
+        if env is not None:
+            env.close()
+        connection.close()
+
+
+class RolloutWorkers:
+    def __init__(self, config, count):
+        context = mp.get_context('spawn')
+        self.connections, self.processes = [], []
+        self.returns = np.zeros(count)
+        self.lengths = np.zeros(count, dtype=int)
+        try:
+            for i in range(count):
+                parent, child = context.Pipe()
+                process = context.Process(target=_worker, args=(child, config, (config['seed']+i) % 2**32))
+                process.start()
+                child.close()
+                self.connections.append(parent)
+                self.processes.append(process)
+            self.observations = np.array([self.receive(c) for c in self.connections])
+        except BaseException:
+            self.close()
+            raise
+
+    @staticmethod
+    def receive(connection):
+        if not connection.poll(120):
+            raise RuntimeError('Rollout worker timed out')
+        status, payload = connection.recv()
+        if status != 'ok':
+            raise RuntimeError(payload)
+        return payload
+
+    def collect(self, agent, steps):
+        completed = []
+        while steps:
+            count = min(steps, len(self.connections))
+            obs = self.observations[:count].copy()
+            with torch.no_grad():
+                distribution, values = agent.network(torch.as_tensor(obs, dtype=torch.float32, device=agent.device))
+                raw = distribution.sample()
+                actions = torch.tanh(raw).cpu().numpy()
+                logs = distribution.log_prob(raw).sum(-1).cpu().numpy()
+                raw = raw.cpu().numpy()
+                values = values.cpu().numpy()
+            for connection, action in zip(self.connections, actions):
+                connection.send(action)
+            results = [self.receive(c) for c in self.connections[:count]]
+            with torch.no_grad():
+                _, next_values = agent.network(torch.as_tensor(np.array([r[1] for r in results]), dtype=torch.float32, device=agent.device))
+                next_values = next_values.cpu().numpy()
+            for i, (next_obs, final, reward, terminated, truncated, info) in enumerate(results):
+                agent.store_transition(Transition(obs[i], raw[i], float(reward), float(logs[i]),
+                    float(values[i]), 0. if terminated else float(next_values[i]), terminated, truncated, i))
+                self.observations[i] = next_obs
+                self.returns[i] += reward
+                self.lengths[i] += 1
+                if terminated or truncated:
+                    completed.append(dict(return_=self.returns[i], length=int(self.lengths[i]),
+                                          success=bool(info.get('is_success', False))))
+                    completed[-1]['return'] = completed[-1].pop('return_')
+                    self.returns[i] = self.lengths[i] = 0
+            steps -= count
+        return completed
+
+    def close(self):
+        for c in self.connections:
+            try:
+                c.send(None)
+            except (BrokenPipeError, EOFError, OSError):
+                pass
+        for p in self.processes:
+            p.join(timeout=5)
+            if p.is_alive():
+                p.terminate()
+                p.join()
+        for c in self.connections:
+            c.close()

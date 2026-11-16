@@ -9,7 +9,7 @@ from decision_making.rl.interception_env import InterceptionEnv
 
 class Interception2DEnv(InterceptionEnv):
     """XY targets passed through a coordinated CoreXY cubic planner."""
-    def __init__(self, *, workspace=None, scenario_mixture=None, **kwargs):
+    def __init__(self, *, workspace=None, scenario_mixture=None, action_mode="xy", **kwargs):
         from dataclasses import replace
         from decision_making.physics.gantry_motion import MotionLimits
         from .hardware_scenarios import operating_bounds, validate_mixture
@@ -35,6 +35,7 @@ class Interception2DEnv(InterceptionEnv):
                 raise ValueError('Scenario launches must be inside table and ahead of defense')
             if self.shot_sampler and set(self.shot_sampler.mixture)-{'direct', 'left_bank', 'right_bank'}:
                 raise ValueError('Scenario shot_mixture supports direct/left_bank/right_bank')
+        self.action_mode = action_mode
         self.bounds = np.array([self.physics.model.actuator(f'mallet_{a}_target').ctrlrange
                                 for a in ('x', 'y')])
         self.planned_motion = True
@@ -44,11 +45,13 @@ class Interception2DEnv(InterceptionEnv):
                     or not fixed_bounds[1, 0] <= self.defense_y <= fixed_bounds[1, 1]):
                 raise ValueError('Operating workspace must fit simulation and contain defense_y')
             self.bounds = fixed_bounds
-        self.xy_motion = CubicGantry2D(self.bounds, self.limits.max_speed,
+        from decision_making.physics.gantry_motion import VelocityGantry2D
+        motion_class = VelocityGantry2D if action_mode == "xy_velocity" else CubicGantry2D
+        self.xy_motion = motion_class(self.bounds, self.limits.max_speed,
                                        self.limits.max_acceleration, self.limits.max_acceleration_x,
                                        self.limits.max_acceleration_y)
         self.motion, self.y_motion = self.xy_motion.axis(0), self.xy_motion.axis(1)
-        self.action_space = spaces.Box(-1., 1., (2,), dtype=np.float32)
+        self.action_space = spaces.Box(-1., 1., (4 if action_mode == "xy_velocity" else 2,), dtype=np.float32)
         size = 8
         self.observation_space = spaces.Box(-np.inf, np.inf, (size,), dtype=np.float32)
 
@@ -77,6 +80,9 @@ class Interception2DEnv(InterceptionEnv):
         return np.array([super()._center()[0], self.defense_y])
 
     def _action_target(self, action):
+        if self.action_mode == "xy_velocity":
+            from decision_making.hardware.actions import decode_action
+            return decode_action(action, self.bounds, self.limits.max_speed)
         return self.bounds[:, 0]+(action+1)*.5*(self.bounds[:, 1]-self.bounds[:, 0])
 
     def _command(self, target):

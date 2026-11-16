@@ -44,7 +44,7 @@ METRIC_FIELDS = (
     'mean_episode_length', 'success_rate', 'mean_return', 'mean_length',
     'timeout_rate', 'evaluated_shots', 'contact_rate', 'successful_return_rate',
     'goals_scored', 'goals_conceded', 'goal_scored_rate', 'goal_conceded_rate',
-    'elapsed_seconds', 'steps_per_second', 'estimated_remaining_seconds',
+    'elapsed_seconds', 'steps_per_second', 'estimated_remaining_seconds', 'command_rejection_rate',
 ) + tuple(f'{kind}_{metric}' for kind in
           ('direct', 'left_bank', 'right_bank', 'multi_bank', 'corner', 'custom')
           for metric in ('success_rate', 'shots'))
@@ -77,10 +77,14 @@ def _resolve_config(config: dict[str, Any], *, checkpoint=False) -> dict[str, An
         limits.setdefault('max_acceleration_x', motor)
         limits.setdefault('max_acceleration_y', motor)
     allowed = {'interface_version', 'environment', 'seed', 'environment_kwargs',
-               'network', 'ppo', 'training', 'early_stopping'}
+               'network', 'ppo', 'training', 'early_stopping', 'execution'}
     if set(config) - allowed:
         raise ValueError(f'Unknown configuration keys: {set(config) - allowed}')
-    expected_version = 4 if config.get('environment') in ('return_2d', 'match_2d') else 3
+    action_mode = config.get('environment_kwargs', {}).get('action_mode', 'xy')
+    if action_mode not in ('xy', 'xy_velocity') or (action_mode == 'xy_velocity' and config.get('environment') == 'interception_1d'):
+        raise ValueError('Invalid action_mode for environment')
+    velocity_mode = action_mode == 'xy_velocity'
+    expected_version = 5 if velocity_mode else 4 if config.get('environment') in ('return_2d', 'match_2d') else 3
     if (type(config.get('interface_version')) is not int
             or config['interface_version'] != expected_version):
         raise ValueError(f'interface_version must be {expected_version}; observation contract changed. '
@@ -98,6 +102,12 @@ def _resolve_config(config: dict[str, Any], *, checkpoint=False) -> dict[str, An
                 or (maximum is not None and value > maximum)):
             raise ValueError(f'Invalid numeric setting: {label}')
 
+    if 'execution' in config:
+        execution = config['execution']
+        if not isinstance(execution, dict) or set(execution) - {'rollout_workers', 'evaluation_workers'}:
+            raise ValueError('Invalid execution settings')
+        for key, value in execution.items():
+            integer(value, 'execution.'+key)
     integer(config.get('seed'), 'seed', 0)
     if config['seed'] >= 2**32:
         raise ValueError('seed must be below 2**32 for NumPy global seeding')
@@ -146,9 +156,9 @@ def _resolve_config(config: dict[str, Any], *, checkpoint=False) -> dict[str, An
         defaults = dict(episode_seconds=30., frame_skip=10, limits=asdict(MotionLimits()),
                         opponent_speed=1.5, opponent_acceleration=7., render_mode=None)
         kwargs = config.get('environment_kwargs', {})
-        if not isinstance(kwargs, dict) or set(kwargs) - (set(defaults) | {'workspace', 'vary_serves'}):
+        if not isinstance(kwargs, dict) or set(kwargs) - (set(defaults) | {'workspace', 'vary_serves', 'action_mode'}):
             raise ValueError('Invalid match environment_kwargs')
-        for key in ('workspace', 'vary_serves'):
+        for key in ('workspace', 'vary_serves', 'action_mode'):
             if key in kwargs:
                 defaults[key] = kwargs[key]
         defaults.update(kwargs)
@@ -175,7 +185,7 @@ def _resolve_config(config: dict[str, Any], *, checkpoint=False) -> dict[str, An
     # Opt-in keys must not alter resolved legacy checkpoint configurations.
     if not isinstance(kwargs, dict):
         raise ValueError('Invalid environment_kwargs')
-    for key in ('workspace', 'scenario_mixture'):
+    for key in ('workspace', 'scenario_mixture', 'action_mode'):
         if key in kwargs and config['environment'] in ('interception_2d', 'return_2d'):
             defaults[key] = None
     if not isinstance(kwargs, dict) or set(kwargs) - set(defaults):
@@ -185,6 +195,8 @@ def _resolve_config(config: dict[str, Any], *, checkpoint=False) -> dict[str, An
             raise ValueError('limits must be an object')
         defaults['limits'] = asdict(MotionLimits(**kwargs['limits']))
     defaults.update({key: value for key, value in kwargs.items() if key != 'limits'})
+    if defaults.get('action_mode', 'xy') not in ('xy', 'xy_velocity'):
+        raise ValueError('Invalid action_mode')
     if defaults.get('workspace') is not None:
         from .hardware_scenarios import operating_bounds
         bounds = operating_bounds(defaults['workspace'])
@@ -235,7 +247,9 @@ def make_env(config: dict[str, Any]):
     env_class = {'interception_1d': Interception1DEnv,
                  'interception_2d': Interception2DEnv,
                  'return_2d': Return2DEnv, 'match_2d': Match2DEnv}[config['environment']]
-    return env_class(**kwargs)
+    env = env_class(**kwargs)
+    env.training_config = config
+    return env
 
 def create_run_directory(config: dict[str, Any], *,
                          output_root: Path = RUNS_ROOT,
@@ -295,7 +309,7 @@ def create_run_directory(config: dict[str, Any], *,
         'platform': platform.platform(), 'versions': versions,
         'interface_version': config['interface_version'],
         'observation_size': observation_size,
-        'action_size': 1 if config['environment'] == 'interception_1d' else 2,
+        'action_size': 4 if config['interface_version'] == 5 else 1 if config['environment'] == 'interception_1d' else 2,
         'observation_preprocessing': 'environment_only',
         'action_preprocessing': 'tanh_gaussian', 'source_sha256': sources,
         'resume_resets_episode': True,
@@ -494,9 +508,15 @@ def train(config: dict[str, Any], resume: Path | None = None, *,
     best_score_difference = -float('inf')
     episode_return, episode_length = 0.0, 0
     transfer_provenance = None
-    env = evaluation_env = None
+    phase_seconds = dict(rollout=0., optimization=0., evaluation=0.)
+    startup_started = time.perf_counter()
+    env = evaluation_env = workers = None
     try:
+        torch.set_num_threads(1)
         env = make_env(config)
+        if config.get('execution', {}).get('rollout_workers', 1) > 1:
+            from .parallel import RolloutWorkers
+            workers = RolloutWorkers(config, config['execution']['rollout_workers'])
         evaluation_env = make_env(config)
         agent = PPOAgent(env.observation_space.shape[0], env.action_space.shape[0],
                          config, device=device)
@@ -532,15 +552,18 @@ def train(config: dict[str, Any], resume: Path | None = None, *,
 
         evaluation_seeds = range(settings['evaluation_seed_start'],
                                  settings['evaluation_seed_start'] + settings['evaluation_episodes'])
+        startup_seconds = time.perf_counter()-startup_started
         initial_evaluation = None
-        if config['environment'] == 'match_2d' and environment_steps == 0 and transfer_provenance is None:
+        if (config['environment'] == 'match_2d' or config['interface_version'] == 5) and environment_steps == 0 and transfer_provenance is None:
             rng_state = _capture_rng_state()
             try:
+                phase_start = time.perf_counter()
                 initial_evaluation = evaluate(agent, evaluation_env, evaluation_seeds)
             finally:
                 _restore_rng_state(rng_state)
+            phase_seconds['evaluation'] += time.perf_counter()-phase_start
             best_success_rate = initial_evaluation['success_rate']
-            best_score_difference = initial_evaluation['mean_score_difference']
+            best_score_difference = initial_evaluation.get('mean_score_difference', -float('inf'))
             save('best.pt')
             (run / 'initial_evaluation.json').write_text(json.dumps(initial_evaluation, indent=2) + '\n')
         starting_steps = environment_steps
@@ -571,9 +594,16 @@ def train(config: dict[str, Any], resume: Path | None = None, *,
                     break
                 steps = min(config['ppo']['rollout_steps'],
                             settings['total_steps'] - environment_steps)
-                observation, episode_return, episode_length, completed = collect_rollout(
-                    agent, env, observation, episode_return, episode_length, steps)
+                phase_start = time.perf_counter()
+                if workers is not None:
+                    completed = workers.collect(agent, steps)
+                else:
+                    observation, episode_return, episode_length, completed = collect_rollout(
+                        agent, env, observation, episode_return, episode_length, steps)
+                phase_seconds['rollout'] += time.perf_counter()-phase_start
+                phase_start = time.perf_counter()
                 metrics = agent.update()
+                phase_seconds['optimization'] += time.perf_counter()-phase_start
                 environment_steps += steps
                 update_count += 1
                 row = dict(environment_steps=environment_steps, update_count=update_count,
@@ -586,9 +616,11 @@ def train(config: dict[str, Any], resume: Path | None = None, *,
                         or environment_steps == settings['total_steps']):
                     rng_state = _capture_rng_state()
                     try:
+                        phase_start = time.perf_counter()
                         evaluation = evaluate(agent, evaluation_env, evaluation_seeds)
                     finally:
                         _restore_rng_state(rng_state)
+                    phase_seconds['evaluation'] += time.perf_counter()-phase_start
                     row.update(evaluation)
                     # Count only evaluations at/after the minimum training budget.
                     if (early['enabled'] and environment_steps >= early['minimum_steps']
@@ -625,7 +657,7 @@ def train(config: dict[str, Any], resume: Path | None = None, *,
                     break
         save('latest.pt')
         final_timing = timing()
-        summary = dict(stop_reason=stop_reason, environment_steps=environment_steps,
+        summary = dict(phase_seconds=phase_seconds, startup_seconds=startup_seconds, stop_reason=stop_reason, environment_steps=environment_steps,
                        elapsed_seconds=final_timing['elapsed_seconds'],
                        steps_per_second=final_timing['steps_per_second'],
                        session_environment_steps=environment_steps - starting_steps,
@@ -637,6 +669,8 @@ def train(config: dict[str, Any], resume: Path | None = None, *,
               flush=True)
         return run
     finally:
+        if workers is not None:
+            workers.close()
         if evaluation_env is not None:
             evaluation_env.close()
         if env is not None:

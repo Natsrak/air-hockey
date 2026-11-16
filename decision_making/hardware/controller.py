@@ -16,7 +16,7 @@ def validate_state(state, meta):
     if not all(type(v) in (int, float) and math.isfinite(v) for v in values):
         raise RuntimeError('Invalid controller position/velocity')
     x, y = values[0]/1000, values[1]/1000
-    if not meta['x_min']-.0001 <= x <= meta['x_max']+.0001 or (not meta['y_min']-.0001 <= y <= meta['y_max']+.0001 if meta.get('interface') == 'interception_2d_v3' else abs(y-meta['defense_y']) > .002):
+    if not meta['x_min']-.0001 <= x <= meta['x_max']+.0001 or (not meta['y_min']-.0001 <= y <= meta['y_max']+.0001 if (meta.get('interface') == 'interception_2d_v3' or meta.get('action_size') == 4) else abs(y-meta['defense_y']) > .002):
         raise RuntimeError('Gantry outside trained defensive segment')
     return (x, y, values[2], values[3])  # mm/ms is numerically m/s
 
@@ -31,7 +31,7 @@ class Controller:
         self.client, self.meta, self.clock, self.timeout = client, meta, clock, timeout
         validate_state(initial_state, meta)
         self.reference = Reference(initial_state['x_mm']/1000)
-        self.is_2d = meta.get('interface') == 'interception_2d_v3'
+        self.is_2d = (meta.get('interface') == 'interception_2d_v3' or meta.get('action_size') == 4)
         self.y_reference = Reference(initial_state['y_mm']/1000)
         self.state = initial_state
         self.state_at = self.heartbeat_at = clock()
@@ -42,6 +42,8 @@ class Controller:
         self.thread = None
         self.force_stop = False
         self.events = []
+        self.velocity_mode = meta.get("action_size") == 4
+        self.last_request = None
         self.receive_buffer = b''
 
     def _send(self, packet):
@@ -70,6 +72,15 @@ class Controller:
             return validate_state(self.state, self.meta), self.reference.state(now)
 
     def target(self, x):
+        velocity = (0., 0.)
+        if self.velocity_mode:
+            if len(x) == 2:
+                x = tuple(x) + (0., 0.)
+            x, y, vx, vy = x
+            velocity = (vx, vy)
+            if not all(math.isfinite(v) for v in velocity) or max(abs(vx+vy), abs(vx-vy)) > self.meta['max_speed']+1e-9:
+                raise ValueError('Invalid arrival velocity')
+            x = (x, y)
         y = self.meta['defense_y']
         if self.is_2d:
             x, y = x
@@ -82,9 +93,15 @@ class Controller:
             if self.pending is not None or self.queued is not None:
                 return False
             # Do not repeatedly restart an unchanged target (wire resolution 0.01 mm).
-            if abs(x-self.reference.target) < .00001 and abs(y-self.y_reference.target) < .00001:
+            if not self.velocity_mode and abs(x-self.reference.target) < .00001 and abs(y-self.y_reference.target) < .00001:
                 return False
-            self.queued = (x, y) if self.is_2d else x
+            if self.velocity_mode:
+                request = (x, y) + velocity
+                if self.last_request is not None and max(abs(a-b) for a,b in zip(request,self.last_request)) < 1e-10:
+                    return False
+                self.queued = request
+            else:
+                self.queued = (x, y) if self.is_2d else x
             return True
 
     def settled_at(self, x, now):
@@ -135,8 +152,12 @@ class Controller:
                 duration = message['t_ms']/1000.
                 if duration > 5.1:
                     raise RuntimeError('Unexpected accepted trajectory duration')
-                self.reference.accept(p['x'], p['sent'], duration)
-                self.y_reference.accept(p.get('y', self.meta['defense_y']), p['sent'], duration)
+                vx, vy = p.get('velocity', (0., 0.))
+                brake = max(abs(vx+vy)/self.meta['max_acceleration'], abs(vx-vy)/self.meta['max_acceleration'], abs(vx)/self.meta.get('max_acceleration_x', self.meta['max_acceleration']), abs(vy)/self.meta.get('max_acceleration_y', self.meta['max_acceleration']))
+                self.reference.accept(p['x'], p['sent'], duration, vx, brake)
+                if self.velocity_mode:
+                    self.last_request = (p['x'], p['y'], vx, vy)
+                self.y_reference.accept(p.get('y', self.meta['defense_y']), p['sent'], duration, vy, brake)
                 self.accepted_at = now
                 self.events.append(dict(event='accepted', id=p['id'], target_x_m=p['x'],
                                         target_y_m=p.get('y', self.meta['defense_y']),
@@ -155,13 +176,21 @@ class Controller:
         if self.queued is not None and self.pending is None:
             x, self.queued = self.queued, None
             y = self.meta['defense_y']
-            if self.is_2d:
+            velocity = (0., 0.)
+            if self.velocity_mode:
+                x, y, vx, vy = x
+                velocity = (vx, vy)
+            elif self.is_2d:
                 x, y = x
             ident = self.client.next_id
             self.client.next_id += 1
-            self.pending = dict(id=ident, x=x, y=y, sent=now)
-            self._send(dict(id=ident, cmd='MOVE', x_mm=x*1000,
-                            y_mm=y*1000, v_mm_ms=0, t_ms=0))
+            self.pending = dict(id=ident, x=x, y=y, sent=now, velocity=velocity)
+            packet = dict(id=ident, cmd='MOVE', x_mm=x*1000,
+                            y_mm=y*1000, v_mm_ms=math.hypot(*velocity),
+                            angle_rad=math.atan2(velocity[1], velocity[0]) if any(velocity) else 0., t_ms=0)
+            if not self.velocity_mode:
+                packet.pop('angle_rad')
+            self._send(packet)
 
     def _run(self):
         try:

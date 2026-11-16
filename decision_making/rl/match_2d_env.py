@@ -9,7 +9,7 @@ from decision_making.physics.gantry_motion import CubicGantry2D, MotionLimits
 class Match2DEnv(AirHockeyEnv):
     def __init__(self, *, episode_seconds=30., frame_skip=10,
                  limits=MotionLimits(), opponent_speed=1.5,
-                 opponent_acceleration=7., render_mode=None, workspace=None, vary_serves=False):
+                 opponent_acceleration=7., render_mode=None, workspace=None, vary_serves=False, action_mode="xy"):
         if not all(np.isfinite(v) and v > 0 for v in
                    (episode_seconds, opponent_speed, opponent_acceleration)):
             raise ValueError('Duration and opponent motion limits must be positive and finite')
@@ -31,9 +31,15 @@ class Match2DEnv(AirHockeyEnv):
         self.opponent_motion = CubicGantry2D(self.opponent_bounds, opponent_speed,
                                             opponent_acceleration, opponent_acceleration,
                                             opponent_acceleration)
-        self.action_space = spaces.Box(-1., 1., (2,), dtype=np.float32)
+        self.action_mode = action_mode
+        if action_mode == "xy_velocity":
+            from decision_making.physics.gantry_motion import VelocityGantry2D
+            self.motion = VelocityGantry2D(self.bounds, limits.max_speed, limits.max_acceleration, limits.max_acceleration_x, limits.max_acceleration_y)
+        self.action_space = spaces.Box(-1., 1., (4 if action_mode == "xy_velocity" else 2,), dtype=np.float32)
+        self.command_count = self.rejected_commands = 0
         self.elapsed = 0.
         self.controller_mode = 'defend'
+        self.command_count = self.rejected_commands = 0
 
     def _set_serve_x(self, x):
         self.park = (float(x), self.park[1])
@@ -58,6 +64,7 @@ class Match2DEnv(AirHockeyEnv):
             self._set_serve_x(self.np_random.uniform(*self.serve_x_bounds))
         self.initial_server = options['server']
         self.initial_serve_position = list(options.get('puck_position', self.serve_positions[self.initial_server]))
+        self.command_count = self.rejected_commands = 0
         self.elapsed = 0.
         self.controller_mode = 'defend'
         obs, _ = super().reset(seed=seed, options=options)
@@ -100,16 +107,24 @@ class Match2DEnv(AirHockeyEnv):
                     goals_conceded=self.score['opponent'], is_success=difference > 0,
                     outcome=('win' if difference > 0 else 'loss' if difference < 0 else 'draw')
                     if self._finished else None)
+        if self.action_mode == 'xy_velocity':
+            info.update(command_count=self.command_count, rejected_commands=self.rejected_commands)
         return info
 
     def step(self, action):
         if self._finished:
             raise RuntimeError('Call reset before stepping a new match')
         action = np.asarray(action, dtype=float)
-        if action.shape != (2,) or not np.isfinite(action).all():
+        if action.shape != self.action_space.shape or not np.isfinite(action).all():
             raise ValueError('Expected finite robot XY action')
-        target = self.bounds[:, 0] + (np.clip(action, -1, 1) + 1) * .5 * np.diff(self.bounds)[:, 0]
+        if self.action_mode == "xy_velocity":
+            from decision_making.hardware.actions import decode_action
+            target = decode_action(action, self.bounds, self.limits.max_speed)
+        else:
+            target = self.bounds[:, 0] + (np.clip(action, -1, 1) + 1) * .5 * np.diff(self.bounds)[:, 0]
         accepted = self.motion.command(target)
+        self.command_count += 1
+        self.rejected_commands += int(not accepted)
         self.opponent_motion.command(self._opponent_target(self.physics.get_state()))
         self.goal_scored = self.goal_conceded = False
         goal = scorer = goal_state = None

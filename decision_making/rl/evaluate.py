@@ -28,8 +28,44 @@ def load_agent(checkpoint_path: Path, device: str = 'cpu'):
     return agent, config
 
 
+def _episode(agent, env, seed, options, callback=None):
+    observation, _ = env.reset(seed=int(seed), options=options)
+    total, length = 0., 0
+    while True:
+        if callback is not None:
+            callback(observation.copy())
+        observation, reward, terminated, truncated, info = env.step(agent.predict(observation))
+        total += float(reward)
+        length += 1
+        if terminated or truncated:
+            return total, length, terminated, truncated, info
+
+
+def _initialize_evaluator(config, weights):
+    global _evaluation_agent, _evaluation_env
+    import atexit
+    import torch
+    from .train_ppo import make_env
+    from .ppo_agent import PPOAgent
+    torch.set_num_threads(1)
+    _evaluation_env = make_env(config)
+    atexit.register(_evaluation_env.close)
+    _evaluation_agent = PPOAgent(_evaluation_env.observation_space.shape[0],
+                                 _evaluation_env.action_space.shape[0], config)
+    _evaluation_agent.network.load_state_dict({k: torch.from_numpy(v) for k,v in weights.items()})
+    _evaluation_agent.network.eval()
+
+
+def _evaluate_job(job):
+    seed, options, capture = job
+    observations = []
+    result = _episode(_evaluation_agent, _evaluation_env, seed, options,
+                      observations.append if capture else None)
+    return result, observations
+
+
 def evaluate(agent, env, seeds: Sequence[int], *, reset_options=None,
-             episode_records=None, observation_callback=None) -> dict[str, float]:
+             episode_records=None, observation_callback=None, options_schedule=None) -> dict[str, float]:
     """Measure deterministic actions on fixed seeds, without buffer writes."""
     if len(seeds) == 0:
         raise ValueError('At least one evaluation seed is required')
@@ -38,61 +74,75 @@ def evaluate(agent, env, seeds: Sequence[int], *, reset_options=None,
     return_results = []
     match_results = []
     scenario_results = []
+    command_count = rejected_commands = 0
     was_training = agent.network.training
     agent.network.eval()
-    options_schedule = None
-    if getattr(env, 'scenario_mixture', None) is not None and reset_options is None:
+    if getattr(env, 'scenario_mixture', None) is not None and reset_options is None and options_schedule is None:
         from .hardware_scenarios import scenario_schedule
         options_schedule = scenario_schedule(env.scenario_mixture, len(seeds),
                                              env.shot_sampler.mixture if env.shot_sampler else None)
-    if hasattr(env, 'opponent_motion') and reset_options is None:
+    if hasattr(env, 'opponent_motion') and reset_options is None and options_schedule is None:
         options_schedule = [dict(server='robot' if i % 2 == 0 else 'opponent') for i in range(len(seeds))]
+    results = None
+    workers = getattr(env, 'training_config', {}).get('execution', {}).get('evaluation_workers', 1)
+    if workers > 1:
+        import multiprocessing as mp
+        from concurrent.futures import ProcessPoolExecutor
+        import copy
+        config = copy.deepcopy(env.training_config)
+        # Pool evaluation uses common environment settings but candidate-specific networks.
+        config['network']['hidden_sizes'] = [layer.out_features for layer in agent.network.actor if hasattr(layer, 'out_features')][:-1]
+        weights = {k: v.detach().cpu().numpy().copy() for k, v in agent.network.state_dict().items()}
+        jobs = [(int(seed), options_schedule[i] if options_schedule is not None else reset_options, observation_callback is not None)
+                for i, seed in enumerate(seeds)]
+        with ProcessPoolExecutor(max_workers=min(workers, len(jobs)), mp_context=mp.get_context('spawn'),
+                                 initializer=_initialize_evaluator, initargs=(config, weights)) as pool:
+            results = list(pool.map(_evaluate_job, jobs))
     try:
         for index, seed in enumerate(seeds):
             options = options_schedule[index] if options_schedule is not None else reset_options
-            observation, _ = env.reset(seed=int(seed), options=options)
-            total, length = 0.0, 0
-            while True:
+            if results is not None:
+                result, observations = results[index]
                 if observation_callback is not None:
-                    observation_callback(observation.copy())
-                observation, reward, terminated, truncated, info = env.step(
-                    agent.predict(observation))
-                total += float(reward)
-                length += 1
-                if terminated or truncated:
-                    if 'elapsed_seconds' in info:
-                        match_results.append(info)
-                    returns.append(total)
-                    lengths.append(length)
-                    successes.append(bool(info.get('is_success', False)))
-                    shots.extend(info.get('shot_results', []))
-                    if 'successful_return' in info:
-                        return_results.append(info)
-                    timeouts.append(bool(truncated and not terminated))
-                    if 'scenario' in info.get('shot', {}):
-                        scenario_results.append(dict(info, episode_return=total,
-                            timeout=bool(truncated and not terminated and 'elapsed_seconds' not in info)))
-                    if episode_records is not None:
-                        episode_records.append(dict(
-                            seed=int(seed), shot_type=(reset_options or {}).get('shot_type',
-                                info.get('shot', {}).get('shot_type', 'unknown')),
-                            episode_return=total, length=length,
-                            success=bool(info.get('is_success', False)),
-                            goals_scored=int(info.get('goals_scored', 0)),
-                            goals_conceded=int(info.get('goals_conceded', 0)),
-                            contacted=bool(info.get('contacted', info.get('is_success', False))),
-                            successful_return=bool(info.get('successful_return', False)),
-                            timeout=bool(truncated and not terminated and 'elapsed_seconds' not in info)))
-                        if 'elapsed_seconds' in info:
-                            episode_records[-1].update(outcome=info['outcome'],
-                                initial_server=info['initial_server'], initial_serve_position=info['initial_serve_position'],
-                                score_difference=info['goals_scored']-info['goals_conceded'])
-                        if 'scenario' in info.get('shot', {}):
-                            episode_records[-1].update(info['shot'])
-                            episode_records[-1].update({k: info[k] for k in (
-                                'contact_count', 'command_count', 'rejected_commands',
-                                'clearance_time', 'incoming_speed')})
-                    break
+                    for observation in observations:
+                        observation_callback(observation)
+            else:
+                result = _episode(agent, env, seed, options, observation_callback)
+            total, length, terminated, truncated, info = result
+            command_count += info.get('command_count', 0)
+            rejected_commands += info.get('rejected_commands', 0)
+            if 'elapsed_seconds' in info:
+                match_results.append(info)
+            returns.append(total)
+            lengths.append(length)
+            successes.append(bool(info.get('is_success', False)))
+            shots.extend(info.get('shot_results', []))
+            if 'successful_return' in info:
+                return_results.append(info)
+            timeouts.append(bool(truncated and not terminated))
+            if 'scenario' in info.get('shot', {}):
+                scenario_results.append(dict(info, episode_return=total,
+                    timeout=bool(truncated and not terminated and 'elapsed_seconds' not in info)))
+            if episode_records is not None:
+                episode_records.append(dict(
+                    seed=int(seed), shot_type=(reset_options or {}).get('shot_type',
+                        info.get('shot', {}).get('shot_type', 'unknown')),
+                    episode_return=total, length=length,
+                    success=bool(info.get('is_success', False)),
+                    goals_scored=int(info.get('goals_scored', 0)),
+                    goals_conceded=int(info.get('goals_conceded', 0)),
+                    contacted=bool(info.get('contacted', info.get('is_success', False))),
+                    successful_return=bool(info.get('successful_return', False)),
+                    timeout=bool(truncated and not terminated and 'elapsed_seconds' not in info)))
+                if 'elapsed_seconds' in info:
+                    episode_records[-1].update(outcome=info['outcome'],
+                        initial_server=info['initial_server'], initial_serve_position=info['initial_serve_position'],
+                        score_difference=info['goals_scored']-info['goals_conceded'])
+                if 'scenario' in info.get('shot', {}):
+                    episode_records[-1].update(info['shot'])
+                    episode_records[-1].update({k: info[k] for k in (
+                        'contact_count', 'command_count', 'rejected_commands',
+                        'clearance_time', 'incoming_speed')})
     finally:
         agent.network.train(was_training)
     count = len(seeds)
@@ -100,6 +150,8 @@ def evaluate(agent, env, seeds: Sequence[int], *, reset_options=None,
             'mean_return': sum(returns) / count,
             'mean_length': sum(lengths) / count,
             'timeout_rate': sum(timeouts) / count}
+    if command_count:
+        metrics['command_rejection_rate'] = rejected_commands/command_count
     if getattr(env, 'continuous', False):
         # A scheduled episode horizon is not a shot timeout. Unfinished shots
         # at that horizon are excluded; completed shot counts are reported.

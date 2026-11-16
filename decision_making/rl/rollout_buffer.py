@@ -21,6 +21,7 @@ class Transition:
     next_value: float            # Evaluate final observation BEFORE env.reset()
     terminated: bool
     truncated: bool
+    environment_id: int = 0
 
 
 @dataclass
@@ -69,7 +70,7 @@ class RolloutBuffer:
             old_value=transition.old_value,
             next_value=transition.next_value,        
             terminated=transition.terminated,
-            truncated=transition.truncated
+            truncated=transition.truncated, environment_id=transition.environment_id
         )
 
         self.transitions.append(stored)
@@ -98,7 +99,7 @@ class RolloutBuffer:
 
         advantages = np.zeros(len(self), dtype=np.float32)
         returns = np.zeros(len(self),dtype=np.float32)
-        next_advantage = 0.0
+        next_advantages = {}
 
         for t in reversed(range(len(self))):
             current = self.transitions[t]
@@ -109,12 +110,12 @@ class RolloutBuffer:
             continue_mask = 1.0 - float(current.terminated or current.truncated)
 
             delta = current.reward + gamma * bootstrap_mask * current.next_value - current.old_value
-            advantage = delta + gamma*gae_lambda*continue_mask*next_advantage
+            advantage = delta + gamma*gae_lambda*continue_mask*next_advantages.get(current.environment_id, 0.)
 
             advantages[t] = advantage
             returns[t] = advantage + current.old_value
 
-            next_advantage = advantage
+            next_advantages[current.environment_id] = advantage
 
         if normalize and len(advantages) > 1:
             advantages = ((advantages - advantages.mean())/ (advantages.std() + 1e-8))
