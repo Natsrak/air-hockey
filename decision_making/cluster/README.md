@@ -1,5 +1,8 @@
 # Cluster training and Optuna sweeps
 
+For a diagram and the complete compact hardware-campaign command sequence, see
+[PIPELINE.md](PIPELINE.md).
+
 Run commands from the ECE459 repository root. These launchers reuse
 `decision_making.rl.train_ppo`; they do not change training code or active runs.
 CPU is the default because MuJoCo simulation is CPU-bound and the policies are
