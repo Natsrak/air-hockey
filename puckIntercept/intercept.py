@@ -62,7 +62,7 @@ def main():
     parser.add_argument('--continuous', action='store_true', help='Rearm after each completed intercept; home/calibrate only at startup')
     parser.add_argument('--seconds', type=float, default=60, help='Test duration after startup; 0 means until Ctrl+C')
     parser.add_argument('--max-speed-mm-s', type=float, default=1500, help='Parking/interception motor speed limit (default 1500, protocol v=1.5)')
-    parser.add_argument('--max-accel-mm-s2', type=float, default=7000, help='Parking/interception motor acceleration limit (default 7000)')
+    parser.add_argument('--max-accel-mm-s2', type=float, default=11000, help='Parking/interception motor acceleration limit (default 11000)')
     parser.add_argument('--downsample', type=int, choices=(1, 2, 4, 8), default=2, help='Tracking JPEG decode divisor; calibration stays full resolution')
     parser.add_argument('--trigger-offset-mm', type=float, default=203.2, help='Velocity trigger distance beyond center toward opponent (default 203.2 mm)')
     parser.add_argument('--latency-ms', type=float, default=50,
@@ -108,7 +108,8 @@ def main():
             for x in (top[0], bottom[0]):
                 if not (workspace['xmin'] <= x <= workspace['xmax'] and workspace['ymin'] <= top[1] <= workspace['ymax']):
                     raise ValueError('Defensive segment outside firmware workspace')
-            config = set_motion_limits(client, query, args.max_speed_mm_s, args.max_accel_mm_s2)
+            config = set_motion_limits(client, query, args.max_speed_mm_s, args.max_accel_mm_s2,
+                                       acceleration_x=11000, acceleration_y=7000)
             print('PARKING/INTERCEPTION LIMITS VERIFIED: {} mm/s, {} mm/s^2 per motor'.format(args.max_speed_mm_s, args.max_accel_mm_s2), flush=True)
             client.move_and_wait((top[0]+bottom[0])/2000, top[1]/1000, 0, timeout=10)
             idle_state(client, query)
@@ -164,7 +165,8 @@ def main():
                     position = validate_state(state, workspace, require_switch_homing=True)
                     remaining = prediction['arrival_monotonic_s']-time.monotonic()-args.latency_ms/1000
                     duration = minimum_duration(prediction['target_x_mm']-position[0], prediction['target_y_mm']-position[1],
-                                                config['v_mm_ms']*1000, config['a_mm_ms2']*1000000)
+                                                config['v_mm_ms']*1000, config['a_mm_ms2']*1000000,
+                                                config['ax_mm_ms2']*1000000, config['ay_mm_ms2']*1000000)
                     report['observation_age_ms'] = (time.monotonic()-received)*1000
                     report['puck_time_remaining_ms'] = remaining*1000
                     report['paddle_move_time_ms'] = (duration+.01)*1000

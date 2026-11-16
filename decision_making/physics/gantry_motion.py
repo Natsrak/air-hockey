@@ -1,4 +1,4 @@
-"""SI-unit, one-axis approximation of gantry/trajectory.cpp's zero-speed MOVE.
+"""SI-unit, coordinated-axis approximation of gantry/trajectory.cpp's zero-speed MOVE.
 
 Preemption starts from the planned state, as step-count firmware does. No serial
 latency, step quantization, missed steps or feedback correction is modeled.
@@ -13,12 +13,14 @@ class MotionLimits:
     x_min: float = 0.059864
     x_max: float = 0.603076
     max_speed: float = 1.5
-    max_acceleration: float = 7.0
+    max_acceleration: float = 11.0
+    max_acceleration_x: float = 11.0
+    max_acceleration_y: float = 7.0
 
     def __post_init__(self):
         if (not all(math.isfinite(v) for v in vars(self).values())
                 or self.x_min >= self.x_max
-                or min(self.max_speed, self.max_acceleration) <= 0):
+                or min(self.max_speed, self.max_acceleration, self.max_acceleration_x, self.max_acceleration_y) <= 0):
             raise ValueError('Invalid motion limits')
 
 
@@ -75,7 +77,7 @@ class CubicGantry1D:
         positions = [c[0]+s*(c[1]+s*(c[2]+s*c[3])) for s in position_times]
         lim = self.limits
         valid = (max(speeds) <= lim.max_speed and
-                 max(accelerations) <= lim.max_acceleration and
+                 max(accelerations) <= min(lim.max_acceleration, lim.max_acceleration_x) and
                  min(positions) >= lim.x_min-1e-10 and
                  max(positions) <= lim.x_max+1e-10)
         return c if valid else None
@@ -113,12 +115,14 @@ class CubicGantry2D(CubicGantry1D):
     floating-point tolerances. No serial latency or step quantization is modeled.
     Like the firmware, this preserves position/velocity, not acceleration/jerk.
     """
-    def __init__(self, bounds, max_speed=1.5, max_acceleration=7.):
+    def __init__(self, bounds, max_speed=1.5, max_acceleration=11.,
+                 max_acceleration_x=11., max_acceleration_y=7.):
         self.bounds = np.array(bounds, dtype=float, copy=True)
         if (self.bounds.shape != (2, 2) or not np.isfinite(self.bounds).all()
                 or np.any(self.bounds[:, 0] >= self.bounds[:, 1])):
             raise ValueError('Expected finite ordered XY bounds')
-        self.limits = MotionLimits(*self.bounds[0], max_speed, max_acceleration)
+        self.limits = MotionLimits(*self.bounds[0], max_speed, max_acceleration,
+                                   max_acceleration_x, max_acceleration_y)
         self.reset(self.bounds.mean(axis=1))
 
     def reset(self, position):
@@ -154,6 +158,9 @@ class CubicGantry2D(CubicGantry1D):
                 return None
         for axis in range(2):
             a = c[:, axis]
+            axis_limit = (self.limits.max_acceleration_x, self.limits.max_acceleration_y)[axis]
+            if max(abs(2*a[2]), abs(2*a[2]+6*t*a[3])) > axis_limit:
+                return None
             times = [0., t]
             for root in np.roots([3*a[3], 2*a[2], a[1]]):
                 if abs(root.imag) < 1e-10 and 0 < root.real < t:

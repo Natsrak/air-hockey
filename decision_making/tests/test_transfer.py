@@ -112,11 +112,13 @@ def test_unsupported_pairs_fail_explicitly(pair):
         select_adapter({'environment': pair[0]}, {'environment': pair[1]})
 
 
-@pytest.mark.parametrize('change', ['limits', 'frame_skip', 'network'])
+@pytest.mark.parametrize('change', ['limits', 'axis_limits', 'frame_skip', 'network'])
 def test_incompatible_targets_rejected_before_writing(source_checkpoint, tmp_path, change):
     source, _, _ = source_checkpoint
     config = config_for('return_2d')
-    if change == 'limits':
+    if change == 'axis_limits':
+        config['environment_kwargs']['limits']['max_acceleration_y'] = 6.
+    elif change == 'limits':
         config['environment_kwargs']['limits']['max_speed'] = .5
     elif change == 'frame_skip':
         config['environment_kwargs']['frame_skip'] = 20

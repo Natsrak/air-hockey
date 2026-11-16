@@ -19,6 +19,7 @@ class Match2DEnv(AirHockeyEnv):
         self.episode_seconds = float(episode_seconds)
         self.max_episode_steps = math.ceil(episode_seconds / (self.dt * frame_skip))
         self.opponent_motion = CubicGantry2D(self.opponent_bounds, opponent_speed,
+                                            opponent_acceleration, opponent_acceleration,
                                             opponent_acceleration)
         self.action_space = spaces.Box(-1., 1., (2,), dtype=np.float32)
         self.elapsed = 0.

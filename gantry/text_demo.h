@@ -51,7 +51,7 @@ static void demoLine(char *line) {
   if (!strcmp(cmd,"ax") || !strcmp(cmd,"ay")) {
     if (!s1) { reply(-1,"ERROR","missing_acceleration"); return; }
     char *end=nullptr; float value=strtof(s1,&end);
-    if (end==s1 || *end || s2 || !isfinite(value) || value<=0 || value>DEMO_HARD_AXIS_A_MAX*1e-6f) {
+    if (end==s1 || *end || s2 || !isfinite(value) || value<=0 || value>HARD_AXIS_A_MAX*1e-6f) {
       reply(-1,"ERROR","axis_acceleration_range_0_to_0.02"); return;
     }
     JsonDocument d; d[!strcmp(cmd,"ax")?"ax_mm_ms2":"ay_mm_ms2"]=value;

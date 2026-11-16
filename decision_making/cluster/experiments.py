@@ -89,7 +89,7 @@ def checkpoint_state(path, expected_hash=None):
 
 def resume_configuration(state, total_steps):
     from decision_making.rl.train_ppo import _resolve_config
-    config = _resolve_config(state['config'])
+    config = _resolve_config(state['config'], checkpoint=True)
     if (type(total_steps) is not int or total_steps <= state['environment_steps']
             or total_steps < config['training']['total_steps']):
         raise ValueError('New total_steps must exceed completed steps and not decrease the original budget')
@@ -103,7 +103,7 @@ def result_from_run(run, config, init, elapsed=None):
     checkpoint = run / 'checkpoints/latest.pt'
     state = checkpoint_state(checkpoint)
     summary = read(run / 'summary.json')
-    if _resolve_config(state['config']) != _resolve_config(config) or _resolve_config(read(run / 'config.json')) != _resolve_config(config):
+    if _resolve_config(state['config'], checkpoint=True) != _resolve_config(config) or _resolve_config(read(run / 'config.json')) != _resolve_config(config):
         raise ValueError('Run/checkpoint configuration mismatch')
     if any(state[k] != summary[k] for k in ('environment_steps', 'update_count')):
         raise ValueError('Run/checkpoint counters mismatch')

@@ -229,7 +229,7 @@ python3 -m decision_making.hardware.run_policy \
 This command homes first and leaves the paddle stationary in the home corner
 while calibrating, keeping it away from the blue dots. It rechecks the homing
 reference and workspace after calibration, then sets the trained limits
-(1500 mm/s and 7000 mm/s² per motor), and parks at X=331.470, Y=207.645 mm.
+(1500 mm/s and 11000 mm/s² per motor, with X/Y acceleration limits of 11000/7000 mm/s²), and parks at X=331.470, Y=207.645 mm.
 It then waits for the puck to cross Y=877.570 mm toward defense, after observing
 it at least 5 mm beyond that line. Start the puck on the opponent side of this
 trigger. `--trigger-y-mm` can change the trigger, but also changes the policy's
@@ -405,3 +405,5 @@ Decision logs include both action components and target_x_m/target_y_m.
 Existing watchdogs and tracking failures abort the session. Camera-only mode
 still uses a stationary virtual mallet. Local mocked tests and simulated export
 parity do not constitute Jetson or powered hardware validation.
+
+New exported policies include `max_acceleration_x` and `max_acceleration_y` in m/s². Startup sends and verifies both Cartesian limits along with motor speed/acceleration; firmware must report all requested fields in CONFIG. Older artifacts use their stored motor acceleration for both axis limits, preserving their motion envelope.

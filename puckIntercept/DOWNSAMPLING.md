@@ -20,7 +20,7 @@ cd ~/air-hockey-intercept
 bash puckIntercept/run_continuous.sh --downsample 2
 ```
 
-Try --downsample 1 or 4 for comparison, restarting the script between changes. The trigger offset is configurable with --trigger-offset-mm (default 203.2; use 0 for the old center-line position). Speed remains 1,500 mm/s and acceleration 7,000 mm/s².
+Try --downsample 1 or 4 for comparison, restarting the script between changes. The trigger offset is configurable with --trigger-offset-mm (default 203.2; use 0 for the old center-line position). Current speed is 1,500 mm/s, motor/X acceleration is 11,000 mm/s², and Y acceleration is 7,000 mm/s².
 
 Run a camera-only benchmark with all five dots visible and no other camera process running:
 

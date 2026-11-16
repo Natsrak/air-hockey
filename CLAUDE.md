@@ -125,7 +125,7 @@ python upload.py gantry_uno_test -m      # Uno (fqbn picked automatically; --set
 
 ## Expected limits
 
-The real top speed and acceleration will be set by the motors' torque dropping at high RPM: 2 m/s is about 1500 RPM. They won't be set by step generation on the Pico. Measure the stall limits on the Pico (raise them with the `LIMITS` command) before tuning strategy. Firmware defaults are a gentle 0.3 mm/ms and 0.003 mm/ms² (300 mm/s, 3 m/s²).
+The real top speed and acceleration will be set by the motors' torque dropping at high RPM: 2 m/s is about 1500 RPM. They won't be set by step generation on the Pico. Measure the stall limits on the Pico (raise them with the `LIMITS` command) before tuning strategy. Firmware defaults are 1.5 mm/ms motor speed and 0.011 mm/ms² motor acceleration, with X/Y acceleration limits of 0.011/0.007 mm/ms² (11/7 m/s²).
 
 ## Conventions
 

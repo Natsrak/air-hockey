@@ -10,11 +10,11 @@ import numpy as np
 def export(checkpoint_path, output_path):
     import torch
     from decision_making.rl.networks import ActorCritic
-    from decision_making.rl.train_ppo import make_env
+    from decision_making.rl.train_ppo import make_env, _resolve_config
     from decision_making.hardware.policy import Policy
     source = Path(checkpoint_path).read_bytes()
     checkpoint = torch.load(io.BytesIO(source), map_location='cpu', weights_only=False)
-    config = checkpoint['config']
+    config = _resolve_config(checkpoint['config'], checkpoint=True)
     kw = config['environment_kwargs']
     if (checkpoint.get('format_version') != 1 or config.get('interface_version') != 3
             or config['environment'] not in ('interception_1d', 'interception_2d') or kw.get('continuous', False)

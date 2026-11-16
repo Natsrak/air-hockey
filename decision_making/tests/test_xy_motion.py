@@ -24,9 +24,11 @@ def test_motor_limits_through_repeated_preemption():
         times = np.linspace(0, motion.duration, 101)
         velocity = c[1]+times[:, None]*(2*c[2]+3*times[:, None]*c[3])
         acceleration = 2*c[2]+6*times[:, None]*c[3]
-        for values, limit in ((velocity, 1.5), (acceleration, 7.)):
+        for values, limit in ((velocity, 1.5), (acceleration, 11.)):
             motors = values @ np.array([[1, 1], [1, -1]])
             assert np.max(np.abs(motors)) <= limit+1e-10
+        assert np.max(np.abs(acceleration), axis=0)[0] <= 11.+1e-10
+        assert np.max(np.abs(acceleration), axis=0)[1] <= 7.+1e-10
         motion.advance(.02)
 
 
@@ -84,7 +86,7 @@ def test_zero_speed_moves_agree_with_pico_cpp(tmp_path):
     source.write_text('''#include "trajectory.h"
 #include <cstdio>
 int main() {
-    Limits lim = {1500, 7000, 60, 600, 40, 640};
+    Limits lim = {1500, 11000, 60, 600, 40, 640, 11000, 7000};
     Vec2 p = {330, 340}, v = {0, 0};
     Vec2 goals[] = {{550, 550}, {120, 480}, {500, 120}, {330, 340}};
     Trajectory tr;
@@ -97,7 +99,7 @@ int main() {
     }
 }''')
     binary = tmp_path / 'parity'
-    subprocess.run([compiler, '-std=c++11', '-I', str(gantry), str(source),
+    subprocess.run([compiler, '-std=c++17', '-I', str(gantry), str(source),
                     str(gantry/'trajectory.cpp'), '-o', str(binary)], check=True,
                    capture_output=True)
     expected = np.array([[float(v) for v in line.split()] for line in
@@ -110,3 +112,35 @@ int main() {
         actual.append([motion.duration, *p, *v])
     # Python uses strict limits; Pico permits 0.1% speed/acceleration float slop.
     np.testing.assert_allclose(actual, expected, atol=3e-4, rtol=.003)
+
+
+def test_axis_and_diagonal_acceleration_affect_duration():
+    durations = []
+    for target in ([.55, .5], [.5, .55], [.55, .55]):
+        motion = CubicGantry2D([[0, 1], [0, 1]])
+        assert motion.command(target)
+        durations.append(motion.duration)
+    assert durations[0] < durations[1] < durations[2]
+
+
+def test_legacy_checkpoint_keeps_motor_only_limits():
+    from decision_making.rl.train_ppo import load_config, DEFAULT_CONFIG, _resolve_config
+    config = load_config(DEFAULT_CONFIG)
+    limits = config['environment_kwargs']['limits']
+    assert (limits['max_acceleration'], limits['max_acceleration_x'], limits['max_acceleration_y']) == (11, 11, 7)
+    limits.pop('max_acceleration_x')
+    limits.pop('max_acceleration_y')
+    limits['max_acceleration'] = 13.
+    restored = _resolve_config(config, checkpoint=True)['environment_kwargs']['limits']
+    assert restored['max_acceleration_x'] == restored['max_acceleration_y'] == 13.
+    legacy = CubicGantry2D([[0, 1], [0, 1]], **{k: v for k, v in restored.items() if not k.startswith('x_')})
+    assert legacy.command([.5, .55])
+    assert max(abs(2*legacy.coefficients[2, 1]), abs(2*legacy.coefficients[2, 1]+6*legacy.duration*legacy.coefficients[3, 1])) > 7.
+
+
+@pytest.mark.parametrize('field', ['max_acceleration_x', 'max_acceleration_y'])
+@pytest.mark.parametrize('value', [0, -1, float('nan'), float('inf')])
+def test_axis_limits_require_positive_finite_values(field, value):
+    from decision_making.physics.gantry_motion import MotionLimits
+    with pytest.raises(ValueError):
+        MotionLimits(**{field: value})

@@ -19,6 +19,10 @@ class Policy:
             if w.shape != (no, ni) or b.shape != (no,) or not np.isfinite(w).all() or not np.isfinite(b).all():
                 raise ValueError('Invalid actor weights')
         m = self.meta
+        for key in ('max_acceleration_x', 'max_acceleration_y'):
+            m.setdefault(key, m['max_acceleration'])
+            if not math.isfinite(m[key]) or m[key] <= 0:
+                raise ValueError('Invalid axis acceleration')
         values = [m[k] for k in ('x_min', 'x_max', 'max_speed', 'max_acceleration',
                                 'defense_y', 'episode_seconds', 'control_period')]
         if not np.isfinite(values).all() or m['x_min'] >= m['x_max'] or min(values[2:]) <= 0:

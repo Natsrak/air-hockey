@@ -104,6 +104,13 @@ class PredictionTests(unittest.TestCase):
         self.assertIsNone(p.update(2, (320, 690)))
         self.assertIsNotNone(p.update(2.02, (320, 670)))
 
+    def test_axis_limit_extends_y_arrival_prediction(self):
+        from puckIntercept.predictor import minimum_duration
+        import math
+        self.assertAlmostEqual(minimum_duration(0, 50, 1500, 11000, 11000, 7000), math.sqrt(300/7000))
+        self.assertAlmostEqual(minimum_duration(50, 0, 1500, 11000, 11000, 7000), math.sqrt(300/11000))
+        self.assertAlmostEqual(minimum_duration(50, 50, 1500, 11000, 11000, 7000), math.sqrt(600/11000))
+
 
 if __name__ == '__main__':
     unittest.main()

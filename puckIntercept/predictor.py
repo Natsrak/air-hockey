@@ -68,9 +68,15 @@ class Predictor:
                     outside_workspace=not self.xmin <= x <= self.xmax)
 
 
-def minimum_duration(dx, dy, vmax, amax):
+def minimum_duration(dx, dy, vmax, amax, axmax=None, aymax=None):
     """Rest-to-rest cubic Hermite bounds used by gantry/trajectory.cpp, per CoreXY motor."""
     if not all(math.isfinite(v) for v in (dx, dy, vmax, amax)) or min(vmax, amax) <= 0:
         raise ValueError('Invalid displacement or motor limits')
     distance = max(abs(dx+dy), abs(dx-dy))
-    return max(1.5*distance/vmax, math.sqrt(6*distance/amax))
+    duration = max(1.5*distance/vmax, math.sqrt(6*distance/amax))
+    for displacement, limit in ((dx, axmax), (dy, aymax)):
+        if limit is not None:
+            if not math.isfinite(limit) or limit <= 0:
+                raise ValueError('Invalid axis acceleration')
+            duration = max(duration, math.sqrt(6*abs(displacement)/limit))
+    return duration

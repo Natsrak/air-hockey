@@ -176,6 +176,18 @@ int main() {
     }
   }
 
+  printf("tuned robot limits and diagonal braking\n");
+  {
+    Limits tuned = {1500, 11000, 54.5f, 600.5f, 54.5f, 600, 11000, 7000};
+    Trajectory x, y, diagonal;
+    CHECK(planMove({300,300}, ZERO, {350,300}, ZERO, 0, tuned, &x)==PLAN_OK, "tuned X");
+    CHECK(planMove({300,300}, ZERO, {300,350}, ZERO, 0, tuned, &y)==PLAN_OK, "tuned Y");
+    CHECK(planMove({300,300}, ZERO, {350,350}, ZERO, 0, tuned, &diagonal)==PLAN_OK, "tuned diagonal");
+    CHECK(x.endS < y.endS && y.endS < diagonal.endS, "tuned directional timing");
+    CHECK(planStop({300,300}, {400,400}, tuned, &tr)==PLAN_OK, "tuned brake");
+    CHECK(fabsf(tr.endS-800.0f/11000)<1e-5f, "motor limit controls diagonal brake");
+  }
+
   printf(failures ? "\n%d FAILED\n" : "\nall passed\n", failures);
   return failures != 0;
 }

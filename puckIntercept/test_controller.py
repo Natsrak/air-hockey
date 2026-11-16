@@ -70,6 +70,20 @@ class ControllerTests(unittest.TestCase):
         with patch('gantry.home_pico.send'), self.assertRaises(RuntimeError):
             set_motion_limits(client, query, 1000, 10000)
 
+    def test_axis_limits_and_missing_or_mismatched_readback(self):
+        expected = dict(v_mm_ms=1.5, a_mm_ms2=.011, ax_mm_ms2=.011, ay_mm_ms2=.007)
+        for readback in (expected, dict(expected, ay_mm_ms2=.006),
+                         {k: v for k, v in expected.items() if k != 'ax_mm_ms2'}):
+            client = Mock(next_id=100)
+            query = Mock(side_effect=[state(False), readback])
+            with patch('gantry.home_pico.send') as send:
+                if readback == expected:
+                    set_motion_limits(client, query, 1500, 11000, acceleration_x=11000, acceleration_y=7000)
+                    self.assertEqual(send.call_args[0][1], dict(id=100, cmd='LIMITS', **expected))
+                else:
+                    with self.assertRaises(RuntimeError):
+                        set_motion_limits(client, query, 1500, 11000, acceleration_x=11000, acceleration_y=7000)
+
 
 if __name__ == '__main__':
     unittest.main()

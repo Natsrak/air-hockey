@@ -146,7 +146,9 @@ def main():
             # Recheck reference and workspace after the calibration wait, before motion.
             _, settings, _ = homed_session(client, {})
             execution = runtime_limits(m, settings['workspace_mm'], args.clamp_to_workspace)
-            set_motion_limits(client, query, m['max_speed']*1000, m['max_acceleration']*1000)
+            set_motion_limits(client, query, m['max_speed']*1000, m['max_acceleration']*1000,
+                              acceleration_x=m['max_acceleration_x']*1000,
+                              acceleration_y=m['max_acceleration_y']*1000)
             client.move_and_wait(policy.mid, m['defense_y'], 0, timeout=10)
             initial = idle_state(client, query)
             controller = Controller(client, execution, initial)

@@ -22,7 +22,7 @@
 // No SysTick interrupt on core 1: nothing should interrupt step timing
 bool core1_disable_systick = true;
 
-static Limits lim = {DEFAULT_V_MAX, DEFAULT_A_MAX, X_MIN, X_MAX, Y_MIN, Y_MAX};
+static Limits lim = {DEFAULT_V_MAX, DEFAULT_A_MAX, X_MIN, X_MAX, Y_MIN, Y_MAX, DEFAULT_AX_MAX, DEFAULT_AY_MAX};
 
 // Core 1 runs `running` until submitted.startUs, then `submitted`
 static Trajectory running, submitted;
@@ -183,16 +183,14 @@ static void cmdSetPos(JsonDocument &d, long id) {
 
 static void cmdLimits(JsonDocument &d, long id) {
   if (moving(time_us_64())) return reply(id, "ERROR", "moving");
-  #ifdef COREXY_TEXT_DEMO
   for (const char *key : {"ax_mm_ms2", "ay_mm_ms2"}) {
     if (!d[key].isNull() && (!d[key].is<float>() ||
         !isfinite(d[key].as<float>()) || d[key].as<float>() <= 0 ||
-        d[key].as<float>() > DEMO_HARD_AXIS_A_MAX * 1e-6f))
+        d[key].as<float>() > HARD_AXIS_A_MAX * 1e-6f))
       return reply(id, "ERROR", "axis_acceleration_range_0_to_0.02");
   }
   if (!d["ax_mm_ms2"].isNull()) lim.axMax = d["ax_mm_ms2"].as<float>() * 1e6f;
   if (!d["ay_mm_ms2"].isNull()) lim.ayMax = d["ay_mm_ms2"].as<float>() * 1e6f;
-  #endif
   if (d["v_mm_ms"].is<float>())
     lim.vMax = constrain(d["v_mm_ms"].as<float>() * 1e3f, 1.0f, HARD_V_MAX);
   if (d["a_mm_ms2"].is<float>())
@@ -202,10 +200,8 @@ static void cmdLimits(JsonDocument &d, long id) {
   out["status"] = "ACCEPTED";
   out["v_mm_ms"] = lim.vMax * 1e-3f;
   out["a_mm_ms2"] = lim.aMax * 1e-6f;
-  #ifdef COREXY_TEXT_DEMO
   out["ax_mm_ms2"] = lim.axMax * 1e-6f;
   out["ay_mm_ms2"] = lim.ayMax * 1e-6f;
-  #endif
   send(out);
 }
 
@@ -220,10 +216,8 @@ static void cmdConfig(long id) {
   #endif
   d["v_mm_ms"] = lim.vMax * 1e-3f;
   d["a_mm_ms2"] = lim.aMax * 1e-6f;
-  #ifdef COREXY_TEXT_DEMO
   d["ax_mm_ms2"] = lim.axMax * 1e-6f;
   d["ay_mm_ms2"] = lim.ayMax * 1e-6f;
-  #endif
   d["x_min"] = lim.xMin;
   d["x_max"] = lim.xMax;
   d["y_min"] = lim.yMin;
@@ -498,8 +492,6 @@ void setup() {
   running.resetSteps = false;
   submitted = running;
   #ifdef COREXY_TEXT_DEMO
-  lim.vMax=1500; lim.aMax=2 * DEMO_HARD_AXIS_A_MAX;
-  lim.axMax=DEMO_DEFAULT_AX_MAX; lim.ayMax=DEMO_DEFAULT_AY_MAX;
   streamPeriodUs=0;
   demoHelp();
   #endif

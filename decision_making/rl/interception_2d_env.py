@@ -45,7 +45,8 @@ class Interception2DEnv(InterceptionEnv):
                 raise ValueError('Operating workspace must fit simulation and contain defense_y')
             self.bounds = fixed_bounds
         self.xy_motion = CubicGantry2D(self.bounds, self.limits.max_speed,
-                                       self.limits.max_acceleration)
+                                       self.limits.max_acceleration, self.limits.max_acceleration_x,
+                                       self.limits.max_acceleration_y)
         self.motion, self.y_motion = self.xy_motion.axis(0), self.xy_motion.axis(1)
         self.action_space = spaces.Box(-1., 1., (2,), dtype=np.float32)
         size = 8

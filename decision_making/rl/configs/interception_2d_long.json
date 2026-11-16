@@ -11,7 +11,9 @@
       "x_min": 0.059864,
       "x_max": 0.603076,
       "max_speed": 1.5,
-      "max_acceleration": 7.0
+      "max_acceleration": 11.0,
+      "max_acceleration_x": 11.0,
+      "max_acceleration_y": 7.0
     },
     "shot_mixture": null,
     "shot_speed_range": [

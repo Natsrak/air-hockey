@@ -14,18 +14,26 @@ def validate_motion_limits(speed, acceleration):
             raise ValueError('{} must be between 1 and {} in gantry units'.format(label, cap))
 
 
-def set_motion_limits(client, query_fn, speed, acceleration):
+def set_motion_limits(client, query_fn, speed, acceleration, *,
+                      acceleration_x=None, acceleration_y=None):
     """Set runtime limits only when idle; verify CONFIG before planning a shot."""
     from gantry.home_pico import send
     validate_motion_limits(speed, acceleration)
+    requested = dict(v_mm_ms=speed/1000, a_mm_ms2=acceleration/1000000)
+    text = (Path(__file__).resolve().parents[1]/'gantry/config.h').read_text()
+    cap = float(re.search(r'const float\s+HARD_AXIS_A_MAX\s*=\s*([0-9.]+)f', text).group(1))
+    for field, value in [('ax_mm_ms2', acceleration_x), ('ay_mm_ms2', acceleration_y)]:
+        if value is not None:
+            if not math.isfinite(value) or not 0 < value <= cap:
+                raise ValueError('Invalid axis acceleration')
+            requested[field] = value/1000000
     idle_state(client, query_fn)
     ident = client.next_id
     client.next_id += 1
-    send(client.ser, dict(id=ident, cmd='LIMITS', v_mm_ms=speed/1000,
-                         a_mm_ms2=acceleration/1000000))
+    send(client.ser, dict(id=ident, cmd='LIMITS', **requested))
     client.wait_for_status(ident, 'ACCEPTED', timeout=2)
     config = query_fn(client, 'CONFIG', 'CONFIG')
-    for field, expected in [('v_mm_ms', speed/1000), ('a_mm_ms2', acceleration/1000000)]:
+    for field, expected in requested.items():
         actual = config.get(field)
         if not isinstance(actual, (int, float)) or not math.isclose(actual, expected, rel_tol=1e-4, abs_tol=1e-8):
             raise RuntimeError('Controller did not adopt requested '+field)

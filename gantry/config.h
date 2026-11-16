@@ -40,17 +40,16 @@ const float Y_MIN      = MALLET_R + WALL_GAP;
 const float Y_MAX      = 600.0f;  // midline is ~670; stay on the robot's half
 
 // ===== Motion limits, per motor (belt mm) =====
-// Defaults are gentle. Raise them at runtime with the LIMITS command while
-// measuring stall limits; they can never exceed the hard caps.
-const float DEFAULT_V_MAX = 300.0f;
-const float DEFAULT_A_MAX = 3000.0f;
+// Tuned operating defaults; runtime LIMITS cannot exceed the hard caps.
+const float DEFAULT_V_MAX = 1500.0f;
+const float DEFAULT_A_MAX = 11000.0f;
 const float HARD_V_MAX    = 2500.0f;   // 50k steps/s
 const float HARD_A_MAX    = 40000.0f;
 
-// Text demo Cartesian acceleration settings (mm/s^2).
-const float DEMO_DEFAULT_AX_MAX = 5000.0f;
-const float DEMO_DEFAULT_AY_MAX = 5000.0f;
-const float DEMO_HARD_AXIS_A_MAX = 20000.0f; // 0.02 mm/ms^2
+// Cartesian acceleration settings for normal and text-demo firmware (mm/s^2).
+const float DEFAULT_AX_MAX = 11000.0f;
+const float DEFAULT_AY_MAX = 7000.0f;
+const float HARD_AXIS_A_MAX = 20000.0f; // 0.02 mm/ms^2
 
 // ===== Step generation (core 1) =====
 const uint32_t SEG_US       = 1000;  // trajectory sampled once per segment

@@ -149,7 +149,7 @@ def transfer_checkpoint(source_path: Path, target_config: dict, output_dir: Path
     if state.get('format_version') != 1:
         raise ValueError('Unsupported checkpoint format')
     adapter_name, adapter = select_adapter(state['config'], target_config)
-    source_config, target_config = _resolve_config(state['config']), _resolve_config(target_config)
+    source_config, target_config = _resolve_config(state['config'], checkpoint=True), _resolve_config(target_config)
     if source_config['network'] != target_config['network']:
         raise ValueError('Actor hidden layers must match; use the source network.hidden_sizes')
     settings = target_config['training']

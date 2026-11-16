@@ -45,6 +45,7 @@ def test_numpy_actor_matches_torch(policy):
         for w, b in policy.layers:
             expected = torch.tanh(torch.tensor(w) @ expected+torch.tensor(b))
         assert policy.predict(observation) == pytest.approx(expected.item(), abs=2e-6)
+    assert policy.meta['max_acceleration_x'] == policy.meta['max_acceleration_y'] == 7.
     assert policy.target(-1) == pytest.approx(META['x_min'])
     assert policy.target(1) == pytest.approx(META['x_max'])
     with pytest.raises(ValueError):
@@ -204,13 +205,19 @@ def test_serial_partial_lines_are_reassembled():
 
 
 @pytest.mark.parametrize('environment,actions', [('interception_1d_banks', 1), ('interception_2d', 2)])
-def test_export_round_trip_and_unsupported_checkpoint(tmp_path, environment, actions):
+@pytest.mark.parametrize('legacy', [False, True])
+def test_export_round_trip_and_unsupported_checkpoint(tmp_path, environment, actions, legacy):
     torch = pytest.importorskip('torch')
     pytest.importorskip('mujoco')
     from decision_making.hardware.export_policy import export
     from decision_making.rl.networks import ActorCritic
     from decision_making.rl.train_ppo import _resolve_config
     config = _resolve_config(json.loads((Path(__file__).parents[1]/('rl/configs/'+environment+'.json')).read_text()))
+    if legacy:
+        limits = config['environment_kwargs']['limits']
+        limits.pop('max_acceleration_x')
+        limits.pop('max_acceleration_y')
+        limits['max_acceleration'] = 7.
     network = ActorCritic(8, actions)
     source, destination = tmp_path/'source.pt', tmp_path/'actor.npz'
     checkpoint = dict(format_version=1, config=config, agent=dict(network=network.state_dict()),
@@ -221,6 +228,9 @@ def test_export_round_trip_and_unsupported_checkpoint(tmp_path, environment, act
     assert result['observations_checked'] > 10
     loaded = Policy(destination)
     assert loaded.meta['control_period'] == .02
+    assert loaded.meta['max_acceleration'] == (7. if legacy else 11.)
+    assert loaded.meta['max_acceleration_x'] == (7. if legacy else 11.)
+    assert loaded.meta['max_acceleration_y'] == 7.
     with pytest.raises(FileExistsError):
         export(source, destination)
     config['environment_kwargs']['continuous'] = True

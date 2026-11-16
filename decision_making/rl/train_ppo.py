@@ -60,12 +60,22 @@ def load_config(path: Path) -> dict[str, Any]:
         return _resolve_config(json.load(stream))
 
 
-def _resolve_config(config: dict[str, Any]) -> dict[str, Any]:
+def _resolve_config(config: dict[str, Any], *, checkpoint=False) -> dict[str, Any]:
     from decision_making.physics.gantry_motion import MotionLimits
 
     if not isinstance(config, dict):
         raise ValueError('Configuration must be a JSON object')
     config = copy.deepcopy(config)
+    if checkpoint:
+        # Old artifacts constrained only motor combinations. Axis caps equal to
+        # the motor cap are redundant and preserve that exact feasible envelope.
+        kwargs = config.setdefault('environment_kwargs', {})
+        if not isinstance(kwargs, dict) or not isinstance(kwargs.get('limits', {}), dict):
+            raise ValueError('Invalid checkpoint motion configuration')
+        limits = kwargs.setdefault('limits', {})
+        motor = limits.setdefault('max_acceleration', 7.0)
+        limits.setdefault('max_acceleration_x', motor)
+        limits.setdefault('max_acceleration_y', motor)
     allowed = {'interface_version', 'environment', 'seed', 'environment_kwargs',
                'network', 'ppo', 'training', 'early_stopping'}
     if set(config) - allowed:
@@ -380,7 +390,7 @@ def load_checkpoint(path: Path, agent, config: dict[str, Any], *,
     state = torch.load(Path(path), map_location='cpu', weights_only=False)
     if state.get('format_version') != 1:
         raise ValueError('Unsupported checkpoint format')
-    saved = _resolve_config(state['config'])
+    saved = _resolve_config(state['config'], checkpoint=True)
     comparable = copy.deepcopy(config)
     if config['training']['total_steps'] < saved['training']['total_steps']:
         raise ValueError('Resume total_steps cannot decrease')

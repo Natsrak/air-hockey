@@ -15,7 +15,7 @@ Runs until Ctrl+C by default. Ctrl+C requests STOP and releases serial/camera re
 
 ## Parking and interception speed
 
-The runner sets and verifies protocol v=1.5 (1,500 mm/s) and acceleration 7,000 mm/s² after homing, before parking. Both parking and interception use these motor limits. Homing seek/latch/backoff speeds are unchanged. Gantry/config.h hard caps remain 2,500 mm/s and 40,000 mm/s². Flags --max-speed-mm-s and --max-accel-mm-s2 allow explicit overrides within those caps. These are maximum speeds; short moves may not reach the cap at the configured acceleration.
+The runner sets and verifies protocol v=1.5 (1,500 mm/s) and acceleration 11,000 mm/s² after homing, before parking. Both parking and interception use these motor limits. Homing seek/latch/backoff speeds are unchanged. Gantry/config.h hard caps remain 2,500 mm/s and 40,000 mm/s². Flags --max-speed-mm-s and --max-accel-mm-s2 allow explicit overrides within those caps. These are maximum speeds; short moves may not reach the cap at the configured acceleration.
 
 ## Downsampling and earlier velocity measurement
 
@@ -24,3 +24,5 @@ Current default tracking is 640×360 (full field of view) with 1280×720 MJPEG/1
 ## Limit interruption update
 
 The runner now requires CONFIG confirmation of interrupt-protected, home-only recovery firmware. On a limit trip it aborts the host trial and lets the Pico home once; it never resumes the shot or automatically parks after recovery. Startup parking still occurs for a normal new session. Updated images are in firmware/; copying Python files alone does not change the Pico. See gantry/LIMIT_INTERRUPTS.md.
+
+Cartesian acceleration defaults are X=11,000 mm/s² and Y=7,000 mm/s². Startup verifies these settings, and arrival-time prediction checks them alongside the motor limits.

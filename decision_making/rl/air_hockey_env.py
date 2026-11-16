@@ -36,7 +36,8 @@ class AirHockeyEnv(gym.Env):
         if not self.bounds[0, 0] <= limits.x_min < limits.x_max <= self.bounds[0, 1]:
             raise ValueError('Requested workspace is outside the XML workspace')
         self.bounds[0] = [limits.x_min, limits.x_max]
-        self.motion = CubicGantry2D(self.bounds, limits.max_speed, limits.max_acceleration)
+        self.motion = CubicGantry2D(self.bounds, limits.max_speed, limits.max_acceleration,
+                                    limits.max_acceleration_x, limits.max_acceleration_y)
         self.dt = float(model.opt.timestep)
         self.opponent_bounds = np.array([model.actuator(f'opponent_{a}_target').ctrlrange
                                          for a in ('x', 'y')])

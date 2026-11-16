@@ -16,7 +16,7 @@ def load_agent(checkpoint_path: Path, device: str = 'cpu'):
     checkpoint = torch.load(checkpoint_path, map_location='cpu', weights_only=False)
     if checkpoint.get('format_version') != 1:
         raise ValueError('Unsupported checkpoint format')
-    config = _resolve_config(checkpoint['config'])
+    config = _resolve_config(checkpoint['config'], checkpoint=True)
     env = make_env(config)
     try:
         agent = PPOAgent(env.observation_space.shape[0], env.action_space.shape[0],

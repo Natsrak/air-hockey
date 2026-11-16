@@ -423,3 +423,9 @@ failure. Cross-environment transfer is not supported for this environment.
 .venv/bin/python -m decision_making.rl.evaluate PATH_TO_CHECKPOINT --episodes 100
 .venv/bin/python -m decision_making.visualization.view_policy PATH_TO_CHECKPOINT
 ```
+
+### Tuned gantry motion defaults
+
+New runs use per-motor speed 1.5 m/s and acceleration 11 m/s², with Cartesian X acceleration 11 m/s² and Y acceleration 7 m/s². Configure these with `environment_kwargs.limits.max_speed`, `max_acceleration`, `max_acceleration_x`, and `max_acceleration_y`. The shared XY planner checks both axis limits and CoreXY motor combinations, so diagonal motion remains constrained. The 1D planner applies the smaller of the motor and X acceleration limits. Recovery uses the same robot limits; scripted-opponent parameters remain separate.
+
+Checkpoint loaders preserve the motor-only envelope of older artifacts without axis fields. New checkpoints and exports store both axis limits; resume and actor transfer require matching motion settings. Observations, actions, and network architecture are unchanged.

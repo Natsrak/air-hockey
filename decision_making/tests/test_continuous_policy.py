@@ -82,7 +82,7 @@ def simulate(monkeypatch, capsys, pucks, extra=(), settle=True, interrupt=False,
         def close(self, force=False): counts['force'] = force
     class Policy:
         is_2d = two_d
-        meta = dict(META)
+        meta = dict(META, max_acceleration_x=7., max_acceleration_y=7.)
         if two_d:
             meta.update(interface='interception_2d_v3', y_min=.08, y_max=.6, contact_radius=.05)
         mid = .33147
@@ -104,7 +104,7 @@ def simulate(monkeypatch, capsys, pucks, extra=(), settle=True, interrupt=False,
     module('puckIntercept.camera', LatestCamera=Camera)
     module('puckIntercept.intercept', auto_calibrate=calibrate)
     module('puckIntercept.processing', tracking_matrix=lambda *a: None, detector_settings=lambda *a: None)
-    module('puckIntercept.controller', disable_stream=lambda *a: None, idle_state=lambda *a: {}, set_motion_limits=lambda *a: None)
+    module('puckIntercept.controller', disable_stream=lambda *a: None, idle_state=lambda *a: {}, set_motion_limits=lambda *a, **kw: None)
     module('camera_contact', query=None, homed_session=lambda *a: (None, {'workspace_mm': dict(xmin=0, xmax=700, ymin=0, ymax=1400)}, None))
     module('gantry.home_pico', run=home)
     module('trajectory_planning.serial_controller', SerialGantry=Gantry)
