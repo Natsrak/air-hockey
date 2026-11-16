@@ -39,6 +39,7 @@ static bool homeStartRequested=false, homeStopRequested=false;
 static volatile bool homeActive=false;
 static volatile uint32_t homeIrqEdges=0;
 static uint32_t homeInitialContacts=0;
+static uint32_t homeUnexpectedMask=0;
 static uint64_t homeReleasedSince[NUM_LIMIT_SWITCHES]={};
 static homing::Axis homeAxis;
 static uint8_t homeAxisIndex=0;
@@ -235,7 +236,7 @@ static inline void __not_in_flash_func(service)(Axis &ax, uint64_t now) {
 static Vec2 countedPosition() { return stepsToXY(axA.count,axB.count); }
 static void publishHome(HomeStatus status,const char *error=nullptr,Vec2 velocity={0,0}) {
   critical_section_enter_blocking(&lock);
-  homeState={status,homeAxisIndex,homeAxis.phase(),error,velocity};
+  homeState={status,homeAxisIndex,homeAxis.phase(),error,velocity,homeUnexpectedMask};
   critical_section_exit(&lock);
 }
 static void finishHome(const char *error) {
@@ -265,6 +266,7 @@ static bool processHoming(uint64_t now,Vec2 *velocity,uint32_t *blockMask) {
     homeAxis.cancel(); finishHome("cancelled"); return true;
   }
   if (start) {
+    homeUnexpectedMask=0;
     // Retain the initiating contact(s), including trailing release bounce.
     // They may bounce while homing a different axis or moving away from them.
     homeInitialContacts=limitTrip | motionSwitchInputs();
@@ -305,6 +307,7 @@ static bool processHoming(uint64_t now,Vec2 *velocity,uint32_t *blockMask) {
         (s.axis!=h.axis || s.dir!=h.motion.direction)) allowedEdges |= 1u<<s.pin;
   }
   if (edges & ~allowedEdges) {
+    homeUnexpectedMask=edges & ~allowedEdges;
     finishHome("unexpected_switch_during_homing"); return true;
   }
   Vec2 p=countedPosition();

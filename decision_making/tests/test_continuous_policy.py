@@ -149,10 +149,11 @@ def test_center_timeout(monkeypatch, capsys):
     assert counts['closed'] == 1
 
 
-def test_tracking_loss_aborts(monkeypatch, capsys):
+def test_tracking_loss_rearms(monkeypatch, capsys):
     counts, events, error = simulate(monkeypatch, capsys, [ABOVE, CROSS, None])
-    assert 'Lost/ambiguous puck' in str(error)
-    assert events[-1]['event'] == 'trial_aborted'
+    assert error is None
+    assert any(e['event'] == 'trial_lost' for e in events)
+    assert any(e['event'] == 'ready_for_next_trial' for e in events)
     assert counts['closed'] == 1
 
 
@@ -178,10 +179,49 @@ def test_coast_expires_without_extending_prediction_deadline():
     assert coast.update(1.14, measured)[0] == pytest.approx(measured)
 
 
-def test_zero_grace_preserves_immediate_abort(monkeypatch, capsys):
-    _, _, error = simulate(monkeypatch, capsys, [ABOVE, CROSS, None],
+def test_zero_grace_ends_trial_without_ending_session(monkeypatch, capsys):
+    _, events, error = simulate(monkeypatch, capsys, [ABOVE, CROSS, None],
                            extra=['--tracking-grace-ms', '0'])
-    assert 'Lost/ambiguous puck' in str(error)
+    assert error is None
+    assert any(e['event'] == 'trial_lost' for e in events)
+
+
+def test_start_on_approach_without_trigger_crossing(monkeypatch, capsys):
+    _, events, error = simulate(monkeypatch, capsys, [CROSS, OUT, CROSS, OUT],
+                               extra=['--start-on-approach'])
+    assert error is None
+    assert len([e for e in events if e['event'] == 'shot_started']) == 2
+
+
+def test_visible_mode_controls_stationary_outgoing_and_past_horizon(monkeypatch, capsys):
+    _, events, error = simulate(monkeypatch, capsys,
+        [[.3, .5, 0, 0]]*10+[[.3, .5, 0, 1]]*180,
+        extra=['--control-when-visible', '--seconds', '3.5'], two_d=True)
+    assert error is None
+    assert len([e for e in events if e['event'] == 'shot_started']) == 1
+    assert not any(e['event'] == 'trial_complete' for e in events)
+    assert any(e['elapsed_s'] > 3 for e in events if e['event'] == 'decision')
+
+
+def test_visible_mode_does_not_interrupt_centering(monkeypatch, capsys):
+    _, events, error = simulate(monkeypatch, capsys,
+        [CROSS]+[None]*10+[CROSS]*40,
+        extra=['--control-when-visible'], two_d=True, settle=False)
+    assert error is None
+    assert any(e['event'] == 'trial_lost' for e in events)
+    assert len([e for e in events if e['event'] == 'shot_started']) == 1
+
+
+def test_visible_mode_controls_only_defensive_side_without_crossing(monkeypatch, capsys):
+    _, events, error = simulate(monkeypatch, capsys,
+        [ABOVE]*5+[[.3, .5, 0, 0]]*5+[ABOVE]*5+[[.3, .5, 0, 1]]*5,
+        extra=['--control-when-visible', '--seconds', '.4'], two_d=True)
+    assert error is None
+    decisions = [e for e in events if e['event'] == 'decision']
+    assert decisions
+    # Each synthetic frame advances time by 20 ms; opponent-side intervals are excluded.
+    assert all(.119999 <= e['monotonic_s'] <= .200001 or .319999 <= e['monotonic_s'] <= .400001
+               for e in decisions)
 
 
 @pytest.mark.parametrize('interrupt,quit_at', [(True, None), (False, 5)])

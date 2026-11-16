@@ -76,6 +76,7 @@ int main(int argc,char **argv){
    fakeCallback(newPin,GPIO_IRQ_EDGE_RISE);
    motionCore1Loop();
    assert(motionHomeSnapshot().status==HomeStatus::Error);
+   assert(motionHomeSnapshot().unexpectedSwitchMask & (1u<<newPin));
  }
  std::printf("GPIO %u: IRQ inhibits both STEP outputs and rejects queued resume\n",fakeTripPin);
 }

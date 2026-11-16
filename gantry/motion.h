@@ -36,6 +36,7 @@ struct HomeSnapshot {
   homing::Phase phase;
   const char *error;
   Vec2 velocity;
+  uint32_t unexpectedSwitchMask=0;
 };
 bool motionHomeStart();
 void motionHomeStop();

@@ -104,6 +104,65 @@ and other firmware operations.
 
 ## Runner details
 
+### Control whenever a puck is visible
+
+After transferring the latest hardware directory, run on the Nano:
+
+```sh
+cd ~/air-hockey-intercept
+bash decision_making/hardware/run_continuous.sh \
+  interception_2d_slow.npz --clamp-to-workspace \
+  --control-when-visible --tracking-grace-ms 120
+```
+
+`--control-when-visible` requires `--continuous` (set by the launcher). After
+startup parking or a completed return to center, any reliable measured puck
+state on the defensive side of the trigger (Y <= `--trigger-y-mm`, default
+877.57 mm) starts policy control, including stationary/outgoing pucks. No trigger-line
+crossing is required. Above that line tracking continues but no new policy targets
+are issued; an already accepted trajectory may finish. Outgoing direction and the trained episode horizon do not
+end control in this mode; the session duration still applies. Inference follows
+fresh tracked frames at the configured policy cadence. The model receives
+position/velocity estimates, not raw images. Predictions alone never start control.
+
+Tracking loss beyond the grace period logs `trial_lost`, stops issuing policy
+targets, and returns to center without terminating the continuous session. The
+last accepted trajectory may continue until the return command is accepted.
+Centering must finish with fresh stopped telemetry before new policy control;
+it is never interrupted by a newly visible puck. Centering retains a 10-second
+timeout. The 1D near-paddle final hold remains enabled because of its detector
+exclusion region. Continuous visible control differs from single-shot training.
+
+A matched MOVE planning rejection (`no_solution`, `out_of_bounds`, `too_fast`,
+`too_hard`, `bad_time`, or `too_late`) logs `move_rejected`, clears
+the pending request, and leaves the last accepted trajectory/reference intact.
+It does not retry the rejected packet; subsequent decisions can supply fresh
+targets (centering continues requesting its center target). Physical out-of-workspace
+telemetry is still fatal, unlike an out-of-bounds target rejection. Other firmware
+errors, limit recovery, camera faults, stale telemetry, and transport failures
+remain fatal. Workspace clamping and firmware trajectory checks remain enabled.
+
+### Running a 2D model with a smaller hardware workspace
+
+With the latest hardware directory transferred, explicitly enable target clamping:
+
+```sh
+cd ~/air-hockey-intercept
+bash decision_making/hardware/run_continuous.sh \
+  interception_2d_slow.npz --tracking-grace-ms 120 --clamp-to-workspace
+```
+
+This preserves the trained action-to-position mapping, then clips physical
+targets to the intersection of the model and running Pico's CONFIG workspace.
+Controller validation uses that intersection. Parking must be inside it, and
+empty intersections are rejected. The model artifact is never modified.
+Without this flag, the original strict workspace check remains enabled.
+The flag requires powered execution and a 2D model. The ready event records
+`execution_limits`; decisions record `requested_target_m` and `target_clamped`.
+Firmware still checks trajectory bounds and may reject an overshooting path
+even when its endpoint is inside the workspace. This mode changes behavior at
+the boundaries and does not establish the model's trained success rate on hardware.
+
 This standalone runner lives entirely in `decision_making`. It reuses existing
 camera calibration, detection, HOME, parking and limit verification helpers.
 It does not require changing or flashing the Pico firmware. The configured

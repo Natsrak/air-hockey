@@ -114,6 +114,16 @@ class Controller:
             return
         if self.client.safety_recovery_active:
             raise RuntimeError('Firmware owns limit recovery; trial stopped')
+        if (message.get('status') == 'ERROR' and message.get('reason') in
+                ('no_solution', 'out_of_bounds', 'too_fast', 'too_hard', 'bad_time', 'too_late')
+                and self.pending is not None and message.get('id') == self.pending['id']):
+            # cmdMove returns before commit on planning failure: prior motion survives.
+            p = self.pending
+            self.events.append(dict(event='move_rejected', id=p['id'], reason=message['reason'],
+                                    target_x_m=p['x'], target_y_m=p.get('y', self.meta['defense_y']),
+                                    previous_trajectory_preserved=True))
+            self.pending = None
+            return
         if message.get('status') == 'ERROR' or message.get('event') == 'limit_recovery_failed':
             raise RuntimeError('Firmware rejected command: '+str(message))
         if message.get('type') == 'state':

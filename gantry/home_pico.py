@@ -48,7 +48,13 @@ def run(port,home=False,timeout=600):
             reply=receive(port,deadline)
             if reply.get('id')!=2: continue
             print(json.dumps(reply),flush=True)
-            if reply.get('status')=='ERROR': raise RuntimeError(reply.get('reason','homing_failed'))
+            if reply.get('status')=='ERROR':
+                detail=reply.get('reason','homing_failed')
+                if reply.get('unexpected_switches'):
+                    names=', '.join('{} (GP{})'.format(s['name'],s['gpio'])
+                                    for s in reply['unexpected_switches'])
+                    detail+=': '+names+'; axis={}, phase={}'.format(reply.get('axis'),reply.get('phase'))
+                raise RuntimeError(detail)
             if reply.get('status')=='DONE': break
         send(port,dict(cmd='STATE'))
         deadline=time.monotonic()+3

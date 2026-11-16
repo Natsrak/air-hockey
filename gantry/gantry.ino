@@ -368,7 +368,20 @@ static void checkHoming() {
   lastHomeError=homed?nullptr:(h.error?h.error:"homing_failed");
   recoveryPhase=homed?"complete":"failed";
   if (homed) reply(homeCommandId,"DONE");
-  else reply(homeCommandId,"ERROR",h.error?h.error:"homing_failed");
+  else {
+    JsonDocument d; d["id"]=homeCommandId; d["status"]="ERROR";
+    d["reason"]=h.error?h.error:"homing_failed";
+    char axis[2]={home_settings::AXES[h.axisIndex].axis,0};
+    d["axis"]=axis; d["phase"]=homePhaseName(h.phase);
+    d["unexpected_switch_mask"]=h.unexpectedSwitchMask;
+    JsonArray switches=d["unexpected_switches"].to<JsonArray>();
+    for (const auto &s:LIMIT_SWITCHES) {
+      if (!(h.unexpectedSwitchMask & (1u<<s.pin))) continue;
+      JsonObject entry=switches.add<JsonObject>();
+      entry["name"]=s.name; entry["gpio"]=s.pin;
+    }
+    send(d);
+  }
   if (automaticLimitHome) {
     recoveryFailed=!homed;
     JsonDocument event; event["type"]="safety";
