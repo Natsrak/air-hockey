@@ -1,5 +1,10 @@
 # Jetson deployment and Pico flashing
 
+For the complete copy-and-paste **Mac build/transfer → Nano Pico flash →
+continuous RL demo** workflow, including sudo mounting, model selection, and
+corner calibration, see [the RL hardware README](../decision_making/hardware/README.md#full-workflow-mac-transfer-nano-flash-continuous-rl-demo).
+The commands below cover the shared deployment and analytical interception runner.
+
 Development stays in the main ECE459 folders on the Mac. `deploy.py` stages only the required runtime files and firmware into **puckIntercept/jetson/rootfs/**. That local folder is ignored by Git. The Jetson destination is **~/air-hockey-intercept/**, separate from the existing physics-study deployment. No remote files are deleted.
 
 The mirror records distinct states:

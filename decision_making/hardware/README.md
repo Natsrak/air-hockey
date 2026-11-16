@@ -1,5 +1,109 @@
 # Run trained interception policies
 
+## Full workflow: Mac transfer, Nano flash, continuous RL demo
+
+Use `gantry` firmware on the Pico and the policy runner on the Nano. Close the
+scoreboard program, serial monitors, and other camera/control runners. Turn
+**motor supply power OFF** for flashing; leave Nano/Pico USB power connected.
+Connect the camera and Pico to the Nano, not the Mac.
+
+**1. Mac terminal — build and transfer firmware plus shared runtime:**
+
+```sh
+cd /Users/jackkugler/ECE459
+python3 puckIntercept/deploy.py build --firmware gantry
+python3 puckIntercept/deploy.py deploy --firmware gantry --ssh-password
+```
+
+**2. Mac terminal — transfer the RL runtime and exported model:**
+
+```sh
+ssh jetson@192.168.55.1 'mkdir -p ~/air-hockey-intercept/decision_making/hardware'
+rsync -av --exclude '__pycache__' decision_making/hardware/ \
+  jetson@192.168.55.1:air-hockey-intercept/decision_making/hardware/
+```
+
+Firmware deployment does not include this RL directory. Skip this second
+transfer only if the Nano already has the latest runner and model. Repeating it
+is fine; rsync transfers only changed files. If the correct gantry firmware is
+already installed, no rebuild or flash is needed for a Python/model update.
+
+**3. Mac terminal — open an interactive Nano session:**
+
+```sh
+ssh jetson@192.168.55.1
+```
+
+The address is the Nano USB-network address. Substitute your reachable Nano IP
+in every command if using Ethernet or Wi-Fi. Use your current SSH credentials;
+the previously documented temporary `/private/tmp` key may no longer exist.
+
+**4. Nano terminal — check dependencies and files:**
+
+```sh
+cd ~/air-hockey-intercept
+python3 -c 'import cv2, numpy, serial; print("Dependencies OK")'
+ls firmware/gantry.ino.uf2 firmware/build.json puckIntercept/jetson_camera.json
+ls decision_making/hardware/models/interception_1d_banks_size_8.npz
+ls /dev/ttyACM* /dev/video*
+```
+
+**5. Nano terminal — flash with motor supply still OFF:**
+
+```sh
+sudo -v
+python3 puckIntercept/jetson_runtime.py flash \
+  --firmware gantry --port auto --motor-power-off --sudo-mount
+```
+
+`sudo -v` authorizes mounting in this terminal; `--sudo-mount` handles the
+headless-session USB-drive permission error. If automatic BOOTSEL fails, hold
+BOOTSEL while reconnecting the Pico USB cable to the Nano, release it, then
+retry the flash command. The script validates and copies the UF2 firmware.
+
+**6. Nano terminal — verify firmware and read switches without motion:**
+
+```sh
+python3 puckIntercept/jetson_runtime.py verify --firmware gantry --port auto
+python3 gantry/home_pico.py --port /dev/ttyACM0
+```
+
+Switch states must match their physical positions. Firmware must report enabled
+homing, limit interrupts, and HOME-only recovery. Do not add `--home` to the
+switch-inspection command. Substitute the actual serial device if necessary.
+
+**7. Nano terminal — turn motor power ON, clear travel, and run:**
+
+```sh
+bash decision_making/hardware/run_continuous.sh \
+  interception_1d_banks_size_8.npz --tracking-grace-ms 120
+```
+
+Startup finishes HOME, calibrates while stationary in the home corner, then
+parks and prints `ready`. Keep the puck stationary and all five blue dots
+visible during calibration. Start each shot beyond Y=877.57 mm toward the
+opponent and slide toward defense. The runner returns to center between trials;
+wait for READY FOR NEXT TRIAL. Ctrl+C requests STOP. Restarting homes/calibrates
+again. A limit trip ends the session; it does not automatically resume.
+
+To select another compatible version-3 1D model, replace the `.npz` filename.
+Bare filenames resolve under `decision_making/hardware/models`. For a bounded
+session, preview, custom devices, or a timestamped decision log:
+
+```sh
+bash decision_making/hardware/run_continuous.sh \
+  interception_1d_banks_size_8.npz \
+  --port /dev/ttyACM0 --source /dev/video0 --seconds 600 \
+  --log "policy-test-$(date +%Y%m%d-%H%M%S).jsonl"
+```
+
+Add `--preview` only with a working graphical display. The default is headless
+and unlimited. No PyTorch, Gymnasium, or MuJoCo is needed on the Nano. See
+[deployment details](../../puckIntercept/DEPLOYMENT.md) for setup dependencies
+and other firmware operations.
+
+## Runner details
+
 This standalone runner lives entirely in `decision_making`. It reuses existing
 camera calibration, detection, HOME, parking and limit verification helpers.
 It does not require changing or flashing the Pico firmware. The configured
@@ -45,7 +149,7 @@ On the Jetson, start with camera-only logging:
 ```sh
 cd ~/air-hockey-intercept
 python3 -m decision_making.hardware.run_policy \
-  decision_making/hardware/models/interception_1d_banks.npz \
+  decision_making/hardware/models/interception_1d_banks_size_8.npz \
   --config puckIntercept/jetson_camera.json --source /dev/video0 \
   --seconds 60 --log policy-camera.jsonl
 ```
@@ -58,7 +162,7 @@ For one powered trial, with the normal physical homing prerequisites satisfied:
 
 ```sh
 python3 -m decision_making.hardware.run_policy \
-  decision_making/hardware/models/interception_1d_banks.npz \
+  decision_making/hardware/models/interception_1d_banks_size_8.npz \
   --config puckIntercept/jetson_camera.json --source /dev/video0 \
   --execute --port /dev/ttyACM0 --seconds 60 --log policy-powered.jsonl
 ```
