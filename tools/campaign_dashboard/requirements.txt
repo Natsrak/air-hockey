@@ -1,0 +1,2 @@
+optuna>=4,<6
+plotly>=5,<7

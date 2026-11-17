@@ -1,0 +1,89 @@
+# Campaign dashboard
+
+A local, read-only experiment viewer with manual SSH refresh and offline HTML export.
+Its code lives outside the campaign fingerprint directories. It does not submit,
+resume, cancel, collect, evaluate, or modify cluster experiments.
+
+## Start
+
+From the repository root:
+
+```bash
+.venv/bin/python -m pip install -r tools/campaign_dashboard/requirements.txt
+.venv/bin/python -m tools.campaign_dashboard.app
+```
+
+Open **http://127.0.0.1:8765**. Existing cached data loads immediately. Click
+**Refresh from SSH** to fetch a new snapshot. There is no automatic cluster polling.
+Stop the server with Ctrl+C. Use `--port 8766` if the port is occupied.
+
+The default configuration targets the current Duke account, both campaign controller
+homes, and historical checkouts under the ECE459 cluster directory. To use a different
+account or directories, copy `config.example.json` to a local file and pass
+`--config /absolute/path/to/config.json`. An SSH alias from `~/.ssh/config` works as
+`ssh_host`. Search directories may be a campaign root or a directory containing
+`CHECKOUT/decision_making/runs/CAMPAIGN` directories. Controller registrations also
+discover nested scoring campaigns.
+
+## Authentication and refresh
+
+The app uses system SSH in batch mode and honors existing SSH configuration and
+authenticated multiplexed connections. It never requests credentials in the browser.
+If SSH authentication expires, the page displays an exact `ssh -MNf …` command.
+Run that command in a terminal, complete your normal login/MFA, and retry refresh.
+It creates a reusable control connection with a one-hour idle lifetime. The control
+socket is in the local cache; SSH credentials are not written to dashboard files.
+
+Refresh reads small artifacts using standard-library Python on the login node and
+queries `squeue`. Nothing is installed or written remotely. A failed refresh keeps
+the previous snapshot. Unavailable scheduler information, unreadable artifacts, and
+partial JSON documents are reported as collection notes. Large artifacts are skipped
+with a warning (5 MB per ordinary file, 24 MB per journal, 180 MB total cap).
+
+Local cache files are ignored by Git under `.campaign-dashboard/`. They include raw
+artifact copies with internal paths; **share the exported HTML, not the raw cache**.
+Use `--cache /another/local/directory` to maintain a separate cache.
+
+## Explore and share
+
+- **Campaigns:** stage/task progression, captured scheduler status, reasons for stops,
+  architecture and simulator labels, CSV learning curves, and run provenance.
+- **Historical results:** separate development, validation, and test records. Scoring
+  sensor variants and all seeds remain separate. Missing data is never treated as zero.
+- **Optuna sweep explorer:** existing journals are replayed locally using Optuna public
+  APIs and rendered with its Plotly visualization functions. Newer array campaigns
+  freeze sampled trials into task manifests instead of persistent journals. Their
+  sweep views are reconstructed in memory and labeled accordingly; observed parameter
+  values are categorical and original sampling distributions are not invented.
+- **Models to download:** original exported pool selections, checkpoint hashes,
+  validation evidence, and local remote-path manifest. No checkpoint download or
+  new policy selection occurs. Scoring exports retain every seed by design.
+- **Export interactive snapshot:** downloads one self-contained HTML file, including
+  chart assets. Open it offline or send it to a teammate/grader. Refresh controls,
+  raw configurations, and machine paths are omitted. The local model manifest is
+  separate and intentionally retains remote paths for manual downloads.
+- **Print / save PDF:** prints the currently selected view.
+
+The simulator revision label is inferred from naming. Source revisions are retained
+in run metadata; labels do not establish that experiments are scientifically matched.
+Development objectives, return success, and match wins must not be compared as if they
+were the same metric. The dashboard performs no new tests or evaluations.
+
+## Command-line snapshots and verification
+
+```bash
+# One read-only SSH refresh, then exit.
+.venv/bin/python -m tools.campaign_dashboard.app --refresh-once
+
+# Export cached results without contacting the cluster.
+.venv/bin/python -m tools.campaign_dashboard.app --export /tmp/campaign-results.html
+
+# Replay a previously captured artifact bundle, without SSH.
+.venv/bin/python -m tools.campaign_dashboard.app --import-bundle .campaign-dashboard/artifacts.json --export /tmp/campaign-results.html
+
+.venv/bin/python -m unittest tools.campaign_dashboard.test_dashboard -v
+```
+
+The app binds only to `127.0.0.1` and validates the Host header, request origin, and
+per-process refresh token. It is a local development server, not a shared hosting
+service. Offline exports need no server or cluster account.

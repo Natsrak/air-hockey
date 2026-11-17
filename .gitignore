@@ -21,3 +21,6 @@ gantry/test/t
 
 # Removing the RL checkpoints from GIT to not bloat the Repo
 decision_making/runs/
+
+# Local campaign dashboard cache, SSH control socket, and exports
+.campaign-dashboard/
