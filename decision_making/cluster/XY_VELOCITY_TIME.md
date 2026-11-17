@@ -33,6 +33,22 @@ ordered bounds no greater than five seconds. Timing bounds are part of the
 transfer contract. Four-output checkpoints cannot initialize five-output runs.
 Reuse an old baseline only if resolved settings match, including evaluation.
 
+For a deeper policy, pass `--depth 4 --width 128` to either generation command.
+Depth accepts 2, 3, or 4; width accepts 64 or 128. The requested architecture is
+fixed in interception, return, and match training, including their search spaces
+and smoke configurations. Defaults remain two layers of 64 units. For example:
+
+```sh
+.venv/bin/python -m decision_making.cluster.timed_curriculum \
+  --depth 4 --width 128 \
+  --output-dir decision_making/runs/xy_velocity_time_d4_w128_config
+```
+
+This outputs five actions `[x,y,vx,vy,t]`; deep four-action checkpoints cannot
+initialize it. Use a fresh independent campaign and preserve the existing quality
+gates. A matched four-action comparison requires the same depth, width, and
+evaluation settings with `--baseline`.
+
 ## Upload, prepare, and start automation
 
 On the Mac, use a new revision directory:
