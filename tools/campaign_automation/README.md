@@ -5,6 +5,10 @@ frozen training checkouts and never changes source, configuration, training
 budgets, qualification thresholds, or task retry flags. Instances can manage any compatible staged campaign; v1 and v2 are existing examples. Existing arrays are adopted by checkout, campaign
 root, and stage, rather than by their sometimes ambiguous job names.
 
+The [deeper velocity-v2 campaign guide](../../decision_making/cluster/DEEP_VELOCITY.md)
+documents four additional fixed-architecture campaigns. Each uses a distinct
+checkout, root, and controller registration; existing instances remain independent.
+
 ## Use on the cluster
 
 ```bash

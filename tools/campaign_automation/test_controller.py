@@ -185,6 +185,39 @@ class ControllerTests(unittest.TestCase):
         self.assertIn('--dependency=afterany:987', args)
         self.assertIn('--mail-type=FAIL', args)
 
+    def test_four_deep_registrations_progress_independently_through_matches(self):
+        configurations = []
+        for depth in (3, 4):
+            for width in (64, 128):
+                name = f'xy_velocity_v2_d{depth}_w{width}'
+                repo = self.home / name
+                root = repo / 'decision_making/runs' / (name + '_campaign')
+                root.mkdir(parents=True)
+                frozen = dict(code_fingerprint=m.fingerprint(repo),
+                              slurm={'partition': 'test'}, match=True)
+                m.write(root / 'campaign.json', frozen)
+                argv = ['controller.py', '--home', str(self.home), 'start', '--name', name,
+                        '--repo', str(repo), '--root', str(root), '--email', 'test@example.com']
+                with patch('sys.argv', argv), patch.object(m.Controller, 'callback') as callback:
+                    m.main()
+                    callback.assert_called_once()
+                directory = self.home / 'state' / name
+                controller = m.Controller(directory)
+                configurations.append(controller.config)
+                for stage in m.STAGES:
+                    (root / stage).mkdir()
+                    m.write(root / stage / 'collected.json', {})
+                with patch.object(controller, 'campaign', return_value=(
+                        f'sbatch -p test decision_making/cluster/campaign.sbatch --root {root} --stage match-pilot')) as prepare, \
+                        patch.object(controller, 'submit', return_value='999'), \
+                        patch.object(controller, 'callback'):
+                    controller.tick()
+                    prepare.assert_called_once_with('prepare', 'match-pilot')
+                self.assertEqual(controller.state['stage'], 'match-pilot')
+        self.assertEqual(len({c['root'] for c in configurations}), 4)
+        self.assertEqual(len({c['repo'] for c in configurations}), 4)
+        self.assertEqual(self.c.state['mode'], 'active')
+
 
 if __name__ == '__main__':
     unittest.main()
