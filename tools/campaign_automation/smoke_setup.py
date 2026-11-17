@@ -43,6 +43,7 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('directory', type=Path)
     p.add_argument('--fail', action='store_true')
+    p.add_argument('--dependency-root', type=Path)
     a = p.parse_args()
     repo = a.directory.resolve()
     repo.mkdir(parents=True, exist_ok=False)
@@ -56,6 +57,15 @@ def main():
     root.mkdir(parents=True)
     write(root / 'campaign.json', dict(code_fingerprint=fingerprint(repo),
           slurm={'partition':'compsci'}, smoke_fail=a.fail))
+    if a.dependency_root:
+        import hashlib
+        path = root / 'campaign.json'
+        config = json.loads(path.read_text())
+        dependency_root = a.dependency_root.resolve()
+        config['workflow'] = dict(stages=['pool','test'], dependency=dict(
+            root=str(dependency_root), stages=['test'],
+            campaign_sha256=hashlib.sha256((dependency_root/'campaign.json').read_bytes()).hexdigest()))
+        write(path, config)
     for stage in ['pilot', 'interception-search', 'interception-confirm', 'parents', 'return-search', 'return-confirm']:
         (root / stage).mkdir()
         write(root / stage / 'collected.json', {'smoke':True})

@@ -20,6 +20,9 @@ class Policy:
         self.velocity_mode = self.timed_mode or self.meta['interface'].endswith('_velocity_v5')
         self.is_2d = self.velocity_mode or self.meta['interface'] == 'interception_2d_v3'
         self.observation_size = self.meta.get('observation_size', 8)
+        schema = self.meta.get('observation_schema', 'goal_v1' if self.observation_size == 12 else 'sensor_v1')
+        if {'sensor_v1': 8, 'goal_v1': 12, 'opponent_position_v1': 16}.get(schema) != self.observation_size:
+            raise ValueError('Invalid observation schema')
         sizes = [self.observation_size]+self.meta['hidden_sizes']+[5 if self.timed_mode else 4 if self.velocity_mode else 2 if self.is_2d else 1]
         for (w, b), ni, no in zip(self.layers, sizes, sizes[1:]):
             if w.shape != (no, ni) or b.shape != (no,) or not np.isfinite(w).all() or not np.isfinite(b).all():
@@ -71,12 +74,17 @@ class Policy:
             raise ValueError('Action outside [-1, 1]')
         return self.mid+self.half*action
 
-    def observation(self, puck, mallet, reference, elapsed, goal_features=(False, False, 0, 0)):
+    def observation(self, puck, mallet, reference, elapsed, goal_features=(False, False, 0, 0), opponent=None):
         """Encode camera/telemetry only; legacy reference/time arguments are ignored."""
         result = encode_observation(puck, mallet, None if self.is_2d else self.meta, self.meta['defense_y'])
-        if self.observation_size == 12:
+        if self.observation_size >= 12:
             from decision_making.hardware.observations import encode_goal_features
             result = np.concatenate((result, encode_goal_features(*goal_features)))
+        if self.observation_size == 16:
+            from decision_making.hardware.observations import encode_opponent_features
+            if opponent is None:
+                raise ValueError('Opponent position, validity and age are required')
+            result = np.concatenate((result, encode_opponent_features(*opponent)))
         return result
 
 

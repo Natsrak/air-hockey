@@ -79,9 +79,11 @@ def _resolve_config(config: dict[str, Any], *, checkpoint=False) -> dict[str, An
         limits.setdefault('max_acceleration_x', motor)
         limits.setdefault('max_acceleration_y', motor)
     allowed = {'interface_version', 'environment', 'seed', 'environment_kwargs',
-               'network', 'ppo', 'training', 'early_stopping', 'execution', 'curriculum'}
+               'network', 'ppo', 'training', 'early_stopping', 'execution', 'curriculum', 'observation_schema'}
     if set(config) - allowed:
         raise ValueError(f'Unknown configuration keys: {set(config) - allowed}')
+    from .opponent_observations import validate_schema
+    validate_schema(config)
     action_mode = config.get('environment_kwargs', {}).get('action_mode', 'xy')
     if action_mode not in ('xy', 'xy_velocity', 'xy_velocity_time') or (action_mode != 'xy' and config.get('environment') == 'interception_1d'):
         raise ValueError('Invalid action_mode for environment')
@@ -119,7 +121,7 @@ def _resolve_config(config: dict[str, Any], *, checkpoint=False) -> dict[str, An
     if 'curriculum' in config:
         from .curriculum import validate
         validate(config['curriculum'], config['environment'])
-        if config.get('environment_kwargs', {}).get('continuous', False) or not config.get('environment_kwargs', {}).get('scenario_mixture'):
+        if config['environment'] != 'match_2d' and (config.get('environment_kwargs', {}).get('continuous', False) or not config.get('environment_kwargs', {}).get('scenario_mixture')):
             raise ValueError('Curriculum requires non-continuous scenario environments')
     integer(config.get('seed'), 'seed', 0)
     if config['seed'] >= 2**32:
@@ -169,7 +171,7 @@ def _resolve_config(config: dict[str, Any], *, checkpoint=False) -> dict[str, An
         defaults = dict(episode_seconds=30., frame_skip=10, limits=asdict(MotionLimits()),
                         opponent_speed=1.5, opponent_acceleration=7., render_mode=None)
         kwargs = config.get('environment_kwargs', {})
-        if not isinstance(kwargs, dict) or set(kwargs) - (set(defaults) | {'workspace', 'vary_serves', 'action_mode', 'arrival_time_range_s'}):
+        if not isinstance(kwargs, dict) or set(kwargs) - (set(defaults) | {'workspace', 'vary_serves', 'action_mode', 'arrival_time_range_s', 'opponent_sensor'}):
             raise ValueError('Invalid match environment_kwargs')
         for key in ('workspace', 'vary_serves', 'action_mode', 'arrival_time_range_s'):
             if key in kwargs:
@@ -183,6 +185,9 @@ def _resolve_config(config: dict[str, Any], *, checkpoint=False) -> dict[str, An
             raise ValueError('vary_serves must be a boolean')
         if defaults['render_mode'] is not None:
             raise ValueError('Training environments must be headless')
+        if 'opponent_sensor' in defaults:
+            from .opponent_observations import sensor_config
+            defaults['opponent_sensor'] = sensor_config(defaults['opponent_sensor'])
         config['environment_kwargs'] = defaults
         return config
 
@@ -194,6 +199,9 @@ def _resolve_config(config: dict[str, Any], *, checkpoint=False) -> dict[str, An
                     initial_recovery_seconds=[0., 0.])
     if config['environment'] == 'return_2d':
         defaults['episode_seconds'] = 6.
+        if 'return_bonus' in config.get('environment_kwargs', {}):
+            number(config['environment_kwargs']['return_bonus'], 'return_bonus')
+            defaults['return_bonus'] = .25
     kwargs = config.get('environment_kwargs', {})
     # Opt-in keys must not alter resolved legacy checkpoint configurations.
     if not isinstance(kwargs, dict):
@@ -260,6 +268,8 @@ def make_env(config: dict[str, Any]):
     env_class = {'interception_1d': Interception1DEnv,
                  'interception_2d': Interception2DEnv,
                  'return_2d': Return2DEnv, 'match_2d': Match2DEnv}[config['environment']]
+    if config['environment'] == 'match_2d':
+        kwargs['observation_schema'] = config.get('observation_schema', 'goal_v1')
     env = env_class(**kwargs)
     env.training_config = config
     return env
@@ -314,7 +324,10 @@ def create_run_directory(config: dict[str, Any], *,
             target.write_bytes(data)
             sources[str(relative)] = hashlib.sha256(data).hexdigest()
     observation_size = 12 if config['environment'] in ('return_2d', 'match_2d') else 8
+    if config.get('observation_schema') == 'opponent_position_v1':
+        observation_size = 16
     metadata = {
+        'observation_schema': config.get('observation_schema', 'goal_v1' if observation_size == 12 else 'sensor_v1'),
         'created_utc': timestamp, 'device': str(device),
         'resumed_from': str(Path(resumed_from).resolve()) if resumed_from else None,
         'revision': revision.strip() if revision else None,
@@ -367,6 +380,7 @@ def collect_rollout(agent, env, observation, episode_return: float,
                 'outcome': info.get('outcome'),
                 'terminated': bool(terminated), 'truncated': bool(truncated),
                 'curriculum_phase': info.get('curriculum_phase'),
+                'opponent_speed': info.get('opponent_speed'), 'opponent_acceleration': info.get('opponent_acceleration'),
                 'contacted': bool(info.get('contacted', info.get('is_success', False))),
                 'successful_return': bool(info.get('successful_return', False)),
             })

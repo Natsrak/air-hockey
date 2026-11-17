@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 from contextlib import contextmanager
 from datetime import datetime, timezone
+import time
 import fcntl
 import getpass
 import hashlib
@@ -105,8 +106,19 @@ class Controller:
         with (self.directory / 'events.jsonl').open('a') as stream:
             stream.write(json.dumps(dict(time=self.state['updated'], event=event, **values)) + '\n')
 
+    def elapsed_text(self):
+        start = self.config.get('registered_at', self.state.get('started_at'))
+        if start is None:
+            return 'unavailable (registration predates elapsed-time tracking)'
+        seconds = max(0, int(time.time() - start))
+        days, seconds = divmod(seconds, 86400)
+        hours, seconds = divmod(seconds, 3600)
+        minutes, seconds = divmod(seconds, 60)
+        return f'{days}d {hours:02d}h {minutes:02d}m {seconds:02d}s (includes queue, dependency and paused time)'
+
     def notify(self, subject, message):
-        body = (f'Campaign: {self.config["name"]}\nRoot: {self.config["root"]}\n'
+        body = (f'Total elapsed: {self.elapsed_text()}\n'
+                f'Campaign: {self.config["name"]}\nRoot: {self.config["root"]}\n'
                 f'Stage: {self.state.get("stage")}\n{message}\n'
                 f'Controller logs: {self.directory}\n'
                 f'Training logs: {self.config["repo"]}/campaign_*.err or slurm-*.out\n'
@@ -135,7 +147,7 @@ class Controller:
         self.save('submission_recorded')
         return identifier
 
-    def callback(self, dependencies, jobs):
+    def callback(self, dependencies, jobs, *, delay=False):
         current = os.environ.get('SLURM_JOB_ID')
         live_ids = {str(number(j['job_id'])) for j in jobs}
         for item in self.state['controllers']:
@@ -154,9 +166,57 @@ class Controller:
         if dependencies:
             args += ['--dependency=afterany:' + ':'.join(sorted(set(dependencies))),
                      '--kill-on-invalid-dep=yes']
+        if delay and not dependencies:
+            args += ['--begin=now+5minutes']
         args += ['--wrap', 'exec ' + command]
         identifier = self.submit(args, 'controller', self.state.get('stage'))
         self.save('waiting', callback_job=identifier, waiting_for=dependencies)
+
+    def dependency_ready(self, dependency):
+        root = Path(dependency['root'])
+        config_path = root / 'campaign.json'
+        if not config_path.exists():
+            raise RuntimeError(f'Upstream campaign configuration missing: {root}')
+        if hashlib.sha256(config_path.read_bytes()).hexdigest() != dependency['campaign_sha256']:
+            raise RuntimeError(f'Upstream campaign configuration changed: {root}')
+        ready = True
+        for stage in dependency['stages']:
+            collected = root / stage / 'collected.json'
+            if collected.exists():
+                result = read(collected)
+                if result.get('target_met') is False:
+                    raise RuntimeError(f'Upstream qualification failed: {root}/{stage}')
+                for candidate in result.get('candidates', []):
+                    path = Path(candidate['checkpoint'])
+                    if not path.exists() or hashlib.sha256(path.read_bytes()).hexdigest() != candidate['checkpoint_sha256']:
+                        raise RuntimeError(f'Upstream checkpoint missing or changed: {path}')
+            else:
+                ready = False
+        if ready:
+            return True
+        # Registered producers report crashes, incomplete arrays and qualification
+        # failures. A later match failure cannot invalidate already-ready scoring.
+        for config_path in self.directory.parent.glob('*/config.json'):
+            registration = read(config_path)
+            if Path(registration['root']).resolve() != root.resolve():
+                continue
+            state_path = config_path.parent / 'state.json'
+            if state_path.exists():
+                state = read(state_path)
+                if state.get('mode') in ('blocked', 'complete'):
+                    raise RuntimeError(f"Upstream {state['mode']} without required artifacts: {root}; {state.get('reason', '')}")
+        # Also recognize failures when the producer is not registered here.
+        for collected in root.glob('*/collected.json'):
+            if read(collected).get('target_met') is False:
+                raise RuntimeError(f'Upstream qualification failed: {collected.parent}')
+        for manifest in root.glob('*/tasks.json'):
+            for index in range(len(read(manifest)['tasks'])):
+                attempts = sorted((manifest.parent / f'task_{index:04d}').glob('attempt_*'))
+                if attempts:
+                    status = attempts[-1] / 'status.json'
+                    if status.exists() and read(status).get('state') in ('failed', 'interrupted'):
+                        raise RuntimeError(f'Upstream task failed: {attempts[-1]}')
+        return False
 
     def advance(self):
         if self.state['mode'] in ('paused', 'blocked', 'complete'):
@@ -169,7 +229,15 @@ class Controller:
             raise RuntimeError('Frozen source fingerprint changed')
         if hashlib.sha256((Path(self.config['root']) / 'campaign.json').read_bytes()).hexdigest() != self.config['campaign_sha256']:
             raise RuntimeError('Frozen campaign configuration changed')
-        stages = STAGES + (MATCH if frozen.get('match') else [])
+        workflow = frozen.get('workflow', {})
+        stages = workflow.get('stages', STAGES + (MATCH if frozen.get('match') else []))
+        if not isinstance(stages, list) or not stages or len(set(stages)) != len(stages) or any(not re.fullmatch(r'[a-z][a-z0-9-]*', s) for s in stages):
+            raise RuntimeError('Invalid workflow stages')
+        if workflow.get('dependency') and not (Path(self.config['root']) / stages[0] / 'collected.json').exists():
+            if not self.dependency_ready(workflow['dependency']):
+                self.save('waiting_for_artifacts', stage=stages[0], dependency=workflow['dependency'])
+                self.callback([], queue(), delay=True)
+                return
         for stage in stages:
             self.save('inspect_stage', stage=stage)
             collected = Path(self.config['root']) / stage / 'collected.json'
@@ -271,7 +339,7 @@ def main():
             campaign = read(root / 'campaign.json')
             write(path, dict(name=args.name, repo=str(repo), root=str(root), email=args.email,
                              campaign_sha256=hashlib.sha256((root / 'campaign.json').read_bytes()).hexdigest(),
-                             partition=campaign['slurm']['partition']))
+                             partition=campaign['slurm']['partition'], registered_at=time.time()))
         c = Controller(directory)
         if args.command == 'pause':
             c.save('paused_by_operator', mode='paused')

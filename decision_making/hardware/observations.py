@@ -62,3 +62,12 @@ def encode_goal_features(goal_scored, goal_conceded, goals_scored_total,
             or (values[2:] > np.finfo(np.float32).max).any()):
         raise ValueError('Invalid goal events or score counters')
     return values.astype(np.float32)
+
+
+def encode_opponent_features(position, valid, age_s):
+    """Camera-frame estimate in table SI coordinates; caller retains last position."""
+    values = np.asarray([*position, valid, age_s], dtype=float)
+    if (values.shape != (4,) or not np.isfinite(values).all()
+            or values[2] not in (0, 1) or not 0 <= values[3] <= 1):
+        raise ValueError('Invalid opponent position, validity or age')
+    return values.astype(np.float32)

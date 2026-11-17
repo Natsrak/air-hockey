@@ -93,3 +93,17 @@ two-task arrays and two-second placeholder tasks, exercising actual scheduling,
 collection, successor submission, and email without training a policy. Add
 `--fail` to exercise the real failure stop. Its fixtures never point at production
 campaigns. Production state and smoke artifacts exist only on the cluster.
+
+## Scoring comparisons and dependency waits
+
+See [SCORING_CAMPAIGNS.md](../../decision_making/cluster/SCORING_CAMPAIGNS.md)
+for the four matched workflows and registration commands. New workflows declare
+an explicit stage list and an upstream artifact dependency. They can all be
+registered before their checkpoints exist. Missing unfinished prerequisites
+schedule one five-minute delayed callback; producer failure or changed artifacts
+cause an actionable stop. Already completed prerequisites are not invalidated by
+later producer-stage failures.
+
+New registrations record their start timestamp. Completion, stop, and test emails
+include total elapsed wall time, including queue, dependency, and paused time.
+Older registrations without a start timestamp report elapsed time as unavailable.

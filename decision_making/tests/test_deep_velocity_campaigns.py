@@ -37,9 +37,8 @@ def test_architecture_is_only_campaign_change(packages, tmp_path, depth, width):
         smoke = read(packages[depth, width] / f'{kind}_smoke.json')
         assert smoke['network']['hidden_sizes'] == [width] * depth
         assert smoke['training']['total_steps'] == 20480
-        assert ('curriculum' in smoke) == (kind != 'match')
-        if kind != 'match':
-            assert smoke['curriculum']['reference_steps'] == 20480
+        assert 'curriculum' in smoke
+        assert smoke['curriculum']['reference_steps'] == 20480
         stage['config']['network'] = base[kind]['config']['network']
         stage['space']['network.hidden_sizes'] = base[kind]['space']['network.hidden_sizes']
     assert generated == base

@@ -60,6 +60,8 @@ def summarize(records, bootstrap_samples=1000):
     if 'initial_server' in records[0]:
         result['by_initial_server'] = {server: aggregate([r for r in records if r['initial_server'] == server])
                                        for server in sorted({r['initial_server'] for r in records})}
+    if 'initial_server' in records[0]:
+        result['scoreless_draw_rate'] = float(np.mean([r['goals_scored'] == 0 and r['goals_conceded'] == 0 for r in records]))
     result['by_shot'] = {kind: aggregate([r for r in records if r['shot_type'] == kind])
                          for kind in sorted({r['shot_type'] for r in records})}
     possession = [r for r in records if r.get('possession_mode')]

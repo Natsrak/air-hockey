@@ -53,7 +53,7 @@ def test_generator_resources_pilot_and_job_names(configs,tmp_path):
     c=read(configs/'campaign.json')
     assert c['slurm']['cpus']==8 and c['slurm']['concurrency']==0
     assert c['pilot_steps']==20480
-    assert 'curriculum' not in c['match']['config']
+    assert c['match']['config']['curriculum']['phases'][-1]['opponent_speed_multiplier'] == 1.
     cfg=task_config(c,'interception',20480,0)
     assert cfg['curriculum']['reference_steps']==20480
     assert '--job-name=xy_velocity_v2-pilot' in submission_command(Path('xy_velocity_v2'),'pilot',2,c)
@@ -122,7 +122,7 @@ def test_phase_export_transfer_and_playback(configs,tmp_path):
         run=train(cfg,resume=initial,output_root=tmp_path/kind)
         if 'curriculum' in cfg:
             rows=[json.loads(x) for x in (run/'curriculum.jsonl').read_text().splitlines()]
-            assert set(r['phase'] for r in rows)=={0,1,2,3}
+            assert set(r['phase'] for r in rows)==set(range(len(cfg['curriculum']['phases'])))
         parent=run/'checkpoints/latest.pt'
         export(parent,tmp_path/(kind+'.npz'))
         view([str(parent),'--headless','--episodes','1'])

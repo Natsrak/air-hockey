@@ -50,6 +50,8 @@ def planned_xy_interface(config, env):
         fields.extend(ObservationField(name) for name in GOAL_FIELDS)
     actions = [ActionField(f'mallet_{axis}_target', float(bounds[0]), float(bounds[1]))
                for axis, bounds in zip(('x', 'y'), env.bounds)]
+    if config.get('observation_schema') == 'opponent_position_v1':
+        fields.extend(ObservationField(name) for name in ('opponent_x', 'opponent_y', 'opponent_position_valid', 'opponent_observation_age_s'))
     if config['interface_version'] in (5, 6):
         actions += [ActionField('mallet_'+axis+'_arrival', -env.limits.max_speed,
                                env.limits.max_speed, 'corexy_scaled_velocity') for axis in ('vx', 'vy')]

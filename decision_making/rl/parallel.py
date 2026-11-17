@@ -100,6 +100,7 @@ class RolloutWorkers:
                     completed.append(dict(return_=self.returns[i], length=int(self.lengths[i]),
                                           success=bool(info.get('is_success', False)),
                                           curriculum_phase=info.get('curriculum_phase'),
+                                          opponent_speed=info.get('opponent_speed'), opponent_acceleration=info.get('opponent_acceleration'),
                                           contacted=bool(info.get('contacted',info.get('is_success',False))),
                                           successful_return=bool(info.get('successful_return',False))))
                     completed[-1]['return'] = completed[-1].pop('return_')

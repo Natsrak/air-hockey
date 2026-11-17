@@ -24,10 +24,11 @@ def export(checkpoint_path, output_path):
     try:
         action_size = env.action_space.shape[0]
         observation_size = env.observation_space.shape[0]
-        if observation_size not in (8, 12) or env.action_space.shape != (action_size,):
+        if observation_size not in (8, 12, 16) or env.action_space.shape != (action_size,):
             raise ValueError('Unexpected environment interface')
         meta = dict(format_version=1, interface=config['environment']+('_velocity_time_v6' if config['interface_version'] == 6 else '_velocity_v5' if config['interface_version'] == 5 else '_v3'),
                     observation_size=observation_size, action_size=action_size,
+                    observation_schema=config.get('observation_schema', 'goal_v1' if observation_size == 12 else 'sensor_v1'),
                     source_sha256=hashlib.sha256(source).hexdigest(),
                     source_checkpoint=str(checkpoint_path),
                     training_steps=checkpoint['environment_steps'],

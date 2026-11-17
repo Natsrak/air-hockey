@@ -430,3 +430,25 @@ are supported; see [match campaigns](../cluster/MATCH_CAMPAIGNS.md).
 New runs use per-motor speed 1.5 m/s and acceleration 11 m/s², with Cartesian X acceleration 11 m/s² and Y acceleration 7 m/s². Configure these with `environment_kwargs.limits.max_speed`, `max_acceleration`, `max_acceleration_x`, and `max_acceleration_y`. The shared XY planner checks both axis limits and CoreXY motor combinations, so diagonal motion remains constrained. The 1D planner applies the smaller of the motor and X acceleration limits. Recovery uses the same robot limits; scripted-opponent parameters remain separate.
 
 Checkpoint loaders preserve the motor-only envelope of older artifacts without axis fields. New checkpoints and exports store both axis limits; resume and actor transfer require matching motion settings. Observations, actions, and network architecture are unchanged.
+
+
+## Scoring experiments and optional opponent sensing
+
+The [A/B/C/D runbook](../cluster/SCORING_CAMPAIGNS.md) describes matched scoring
+and opponent experiments with automated dependency waits. `return_bonus` defaults
+to 0.25; set it to zero for goal-only fine-tuning. Return success metrics continue
+to mean a successful return, not a goal. Use explicit actor transfer when changing
+rewards, rather than resume.
+
+New match presets use a training-only 50%/75%/100% opponent motion schedule over
+25%/25%/50% of the budget. Remove `curriculum` for a fixed-opponent control;
+loading old configs does not inject a schedule. Evaluations and ordinary playback
+always use full-strength opponent settings.
+
+Legacy matches retain twelve inputs. `observation_schema: opponent_position_v1`
+opts into sixteen inputs by appending opponent table-frame X/Y, detection validity,
+and age (seconds, capped at one). `environment_kwargs.opponent_sensor` records
+position noise, episode bias and sustained dropout settings. These measurements
+represent a planned camera capability, not exact opponent velocities or intentions.
+The new shared encoder/export contract does not wire opponent detections into the
+live hardware runner. Actor transfer zero-initializes the added input columns.

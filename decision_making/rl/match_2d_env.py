@@ -9,7 +9,8 @@ from decision_making.physics.gantry_motion import CubicGantry2D, MotionLimits
 class Match2DEnv(AirHockeyEnv):
     def __init__(self, *, episode_seconds=30., frame_skip=10,
                  limits=MotionLimits(), opponent_speed=1.5,
-                 opponent_acceleration=7., render_mode=None, workspace=None, vary_serves=False, action_mode="xy", arrival_time_range_s=None):
+                 opponent_acceleration=7., render_mode=None, workspace=None, vary_serves=False, action_mode="xy", arrival_time_range_s=None,
+                 observation_schema="goal_v1", opponent_sensor=None):
         if not all(np.isfinite(v) and v > 0 for v in
                    (episode_seconds, opponent_speed, opponent_acceleration)):
             raise ValueError('Duration and opponent motion limits must be positive and finite')
@@ -17,10 +18,25 @@ class Match2DEnv(AirHockeyEnv):
             raise ValueError('Use the policy viewer for rendering')
         if type(vary_serves) is not bool:
             raise ValueError('vary_serves must be a boolean')
+        from .opponent_observations import validate_schema, sensor_config
+        validate_schema(dict(environment="match_2d", observation_schema=observation_schema,
+                             environment_kwargs={} if opponent_sensor is None else dict(opponent_sensor=opponent_sensor)))
+        self.observation_schema = observation_schema
+        self.sensor_settings = sensor_config(opponent_sensor)
+        self.opponent_sensor = None
+        self.sensor_rng = None
+        self.full_opponent_speed = float(opponent_speed)
+        self.full_opponent_acceleration = float(opponent_acceleration)
+        self.pending_difficulty = (0, 1., 1.)
+        self.curriculum_phase = 0
+        self.active_opponent_speed = float(opponent_speed)
+        self.active_opponent_acceleration = float(opponent_acceleration)
         self.vary_serves = vary_serves
         self.initial_server = None
         self.initial_serve_position = None
         super().__init__(frame_skip=frame_skip, limits=limits, workspace=workspace)
+        if observation_schema == "opponent_position_v1":
+            self.observation_space = spaces.Box(-np.inf, np.inf, (16,), dtype=np.float32)
         radius = float(self.physics.model.geom('puck_geom').size[0])
         self.serve_x_bounds = (max(self.bounds[0, 0], self.opponent_bounds[0, 0], radius),
                                min(self.bounds[0, 1], self.opponent_bounds[0, 1], self.width-radius))
@@ -45,6 +61,17 @@ class Match2DEnv(AirHockeyEnv):
         self.controller_mode = 'defend'
         self.command_count = self.rejected_commands = 0
 
+    def set_opponent_difficulty(self, phase, speed_multiplier, acceleration_multiplier):
+        self.pending_difficulty = (phase, speed_multiplier, acceleration_multiplier)
+
+    def _observation(self):
+        obs = super()._observation()
+        if self.observation_schema == "opponent_position_v1":
+            state = self.physics.get_state()
+            obs = np.concatenate((obs, self.opponent_sensor.observe(
+                self.elapsed, (state["opponent_x"], state["opponent_y"]))))
+        return obs
+
     def _set_serve_x(self, x):
         self.park = (float(x), self.park[1])
         self.opponent_park = (float(x), self.opponent_park[1])
@@ -55,6 +82,8 @@ class Match2DEnv(AirHockeyEnv):
         if self.vary_serves:
             self._set_serve_x(self.np_random.uniform(*self.serve_x_bounds))
         super()._serve(player)
+        if self.opponent_sensor is not None:
+            self.opponent_sensor.reset_history()
         self.opponent_motion.reset(self.opponent_park)
         self.controller_mode = 'defend'
 
@@ -62,6 +91,17 @@ class Match2DEnv(AirHockeyEnv):
         # Seed once before choosing the server; the base reset initializes physics.
         import gymnasium as gym
         gym.Env.reset(self, seed=seed)
+        phase, speed, acceleration = self.pending_difficulty
+        self.curriculum_phase = phase
+        self.active_opponent_speed = self.full_opponent_speed * speed
+        self.active_opponent_acceleration = self.full_opponent_acceleration * acceleration
+        self.opponent_motion = CubicGantry2D(self.opponent_bounds, self.active_opponent_speed,
+            self.active_opponent_acceleration, self.active_opponent_acceleration, self.active_opponent_acceleration)
+        if self.observation_schema == "opponent_position_v1":
+            from .opponent_observations import OpponentSensor
+            if seed is not None or self.sensor_rng is None:
+                self.sensor_rng = np.random.default_rng(np.random.SeedSequence(seed, spawn_key=(9321,)))
+            self.opponent_sensor = OpponentSensor(self.sensor_settings, self.sensor_rng)
         options = dict(options or {})
         options.setdefault('server', self.np_random.choice(['robot', 'opponent']))
         if self.vary_serves:
@@ -105,7 +145,9 @@ class Match2DEnv(AirHockeyEnv):
     def _info(self, goal=None, scorer=None, goal_state=None):
         info = super()._info(goal, scorer, goal_state)
         difference = self.score['robot'] - self.score['opponent']
-        info.update(state=self.physics.get_state(), elapsed_seconds=self.elapsed,
+        info.update(curriculum_phase=self.curriculum_phase,
+                    opponent_speed=self.active_opponent_speed, opponent_acceleration=self.active_opponent_acceleration,
+                    state=self.physics.get_state(), elapsed_seconds=self.elapsed,
                     initial_server=self.initial_server, initial_serve_position=self.initial_serve_position,
                     controller_mode=self.controller_mode, goals_scored=self.score['robot'],
                     goals_conceded=self.score['opponent'], is_success=difference > 0,

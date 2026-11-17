@@ -5,8 +5,8 @@ or 4×128 hidden units. They use velocity v2's stationary-puck curriculum,
 interface version 5 (four actions), PPO search ranges, compact trial counts,
 one-million-step training budgets, confirmation seeds, and selection thresholds.
 Each architecture trains its own interception parents, return policies, and
-scripted-match policies, including transfer and scratch branches. Match training
-has no curriculum. Hidden layers cannot change during scratch tuning or transfer.
+scripted-match policies, including transfer and scratch branches. Newly generated match training uses the fixed easy-to-hard opponent curriculum;
+previously frozen campaigns retain their original settings. Hidden layers cannot change during scratch tuning or transfer.
 
 ## Generate locally
 

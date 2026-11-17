@@ -219,5 +219,63 @@ class ControllerTests(unittest.TestCase):
         self.assertEqual(self.c.state['mode'], 'active')
 
 
+    def dependency(self):
+        upstream = self.home / 'upstream'
+        upstream.mkdir()
+        (upstream/'bridge-train').mkdir()
+        m.write(upstream/'campaign.json', {'immutable': True})
+        dependency = dict(root=str(upstream), stages=['bridge-train'],
+            campaign_sha256=m.hashlib.sha256((upstream/'campaign.json').read_bytes()).hexdigest())
+        self.frozen['workflow'] = dict(stages=['experiment-match'], dependency=dependency)
+        m.write(self.root/'campaign.json',self.frozen)
+        self.c.config['campaign_sha256'] = m.hashlib.sha256((self.root/'campaign.json').read_bytes()).hexdigest()
+        return upstream, dependency
+
+    def test_external_dependency_waits_without_submission(self):
+        self.dependency()
+        self.c.tick()
+        self.callback.assert_called_once_with([],[],delay=True)
+        self.submit.assert_not_called()
+        self.notify.assert_not_called()
+        self.assertEqual(self.c.state['mode'],'active')
+
+    def test_external_dependency_releases_and_checks_hash(self):
+        root, dep = self.dependency()
+        checkpoint=root/'parent.pt';checkpoint.write_bytes(b'actor')
+        m.write(root/'bridge-train/collected.json',dict(candidates=[dict(checkpoint=str(checkpoint),
+            checkpoint_sha256=m.hashlib.sha256(b'actor').hexdigest())]))
+        self.c.tick()
+        self.assertEqual(self.commands,[('prepare','experiment-match')])
+        checkpoint.write_bytes(b'changed')
+        with self.assertRaisesRegex(RuntimeError,'changed'):
+            self.c.dependency_ready(dep)
+
+    def test_upstream_failure_notifies(self):
+        root, dep = self.dependency()
+        m.write(root/'bridge-train/tasks.json',dict(tasks=[{}]))
+        (root/'bridge-train/task_0000/attempt_0000').mkdir(parents=True)
+        m.write(root/'bridge-train/task_0000/attempt_0000/status.json',dict(state='failed'))
+        with self.assertRaisesRegex(RuntimeError,'Upstream task failed'):
+            self.c.tick()
+        self.notify.assert_called_once()
+        self.assertEqual(self.c.state['mode'],'blocked')
+
+    def test_elapsed_mail_body(self):
+        self.c.config['registered_at']=100
+        with patch.object(m.time,'time',return_value=90161), patch.object(m,'run',return_value='') as run:
+            m.Controller.notify(self.c,'complete','Done')
+        body=run.call_args.kwargs['input']
+        self.assertIn('1d 01h 01m 01s',body)
+        self.assertIn('queue, dependency and paused time',body)
+
+    def test_delayed_callback_and_deduplication(self):
+        m.Controller.callback(self.c,[],[],delay=True)
+        self.assertIn('--begin=now+5minutes',self.submit.call_args.args[0])
+        self.submit.reset_mock()
+        self.c.state['controllers']=[dict(job_id='123',status='submitted')]
+        m.Controller.callback(self.c,[],[dict(job_id=123)],delay=True)
+        self.submit.assert_not_called()
+
+
 if __name__ == '__main__':
     unittest.main()

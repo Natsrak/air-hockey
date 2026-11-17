@@ -16,7 +16,10 @@ class Return2DEnv(Interception2DEnv):
 
     supports_recovery = True
 
-    def __init__(self, **kwargs):
+    def __init__(self, *, return_bonus=.25, **kwargs):
+        if type(return_bonus) not in (int, float) or not np.isfinite(return_bonus) or return_bonus < 0:
+            raise ValueError("return_bonus must be finite and nonnegative")
+        self.return_bonus = float(return_bonus)
         if kwargs.get('continuous', False):
             raise ValueError('return_2d does not support automatic continuous-shot recovery')
         self.contacted = self.returned = False
@@ -64,7 +67,7 @@ class Return2DEnv(Interception2DEnv):
                 self.returned = True
                 if self.scenario_stats is not None:
                     self.scenario_stats['clearance_time'] = float(state['time'])
-                reward += .25
+                reward += self.return_bonus
             goal = self.physics.check_goal()
             if goal is not None:
                 self.goal_scored = goal == 'opponent'

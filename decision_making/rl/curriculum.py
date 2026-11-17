@@ -4,6 +4,10 @@ import math
 
 
 def preset(environment, reference_steps):
+    if environment == 'match_2d':
+        return dict(reference_steps=reference_steps, phases=[dict(end_fraction=end,
+            opponent_speed_multiplier=scale, opponent_acceleration_multiplier=scale)
+            for end, scale in ((.25, .5), (.5, .75), (1., 1.))])
     if environment not in ('interception_2d', 'return_2d'):
         raise ValueError('Curriculum supports interception_2d and return_2d')
     phases = [dict(end_fraction=.1, mixture={'possession':1.}, stationary_probability=1.),
@@ -19,6 +23,8 @@ def preset(environment, reference_steps):
 
 def validate(value, environment):
     from .hardware_scenarios import validate_mixture
+    if environment == 'match_2d':
+        return validate_match(value)
     if environment not in ('interception_2d','return_2d'):
         raise ValueError('Curriculum supports single-paddle 2D environments only')
     if not isinstance(value,dict) or set(value) != {'reference_steps','phases'}:
@@ -53,7 +59,32 @@ def phase_at(curriculum, completed_steps):
 
 def apply(env, curriculum, completed_steps):
     index, phase = phase_at(curriculum, completed_steps)
+    if 'opponent_speed_multiplier' in phase:
+        env.set_opponent_difficulty(index, phase['opponent_speed_multiplier'], phase['opponent_acceleration_multiplier'])
+        return index, phase
     env.scenario_mixture = phase['mixture']
     env.possession_stationary_probability = phase['stationary_probability']
     env.curriculum_phase = index
     return index, phase
+
+
+def validate_match(value):
+    if not isinstance(value, dict) or set(value) != {'reference_steps', 'phases'}:
+        raise ValueError('Invalid match curriculum fields')
+    if type(value['reference_steps']) is not int or value['reference_steps'] < 1:
+        raise ValueError('Invalid curriculum reference_steps')
+    if not isinstance(value['phases'], list) or not value['phases']:
+        raise ValueError('Match phases must be nonempty')
+    previous = (0., 0., 0.)
+    for phase in value['phases']:
+        keys = ('end_fraction', 'opponent_speed_multiplier', 'opponent_acceleration_multiplier')
+        if not isinstance(phase, dict) or set(phase) != set(keys):
+            raise ValueError('Invalid match phase fields')
+        current = tuple(phase[k] for k in keys)
+        if any(type(v) not in (int, float) or not math.isfinite(v) or not 0 < v <= 1 for v in current):
+            raise ValueError('Invalid match phase values')
+        if current[0] <= previous[0] or any(a < b for a, b in zip(current[1:], previous[1:])):
+            raise ValueError('Match phase progression must be nondecreasing')
+        previous = current
+    if previous != (1., 1., 1.):
+        raise ValueError('Match curriculum must finish at full strength')

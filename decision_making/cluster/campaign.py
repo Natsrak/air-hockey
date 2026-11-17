@@ -22,7 +22,8 @@ from .match_campaign import STAGES as MATCH_STAGES
 
 STAGES = ('pilot', 'interception-search', 'interception-confirm', 'parents',
           'return-search', 'return-confirm', 'pool', 'test')
-ALL_STAGES = STAGES + MATCH_STAGES
+from .scoring_campaigns import STAGES as SCORING_STAGES
+ALL_STAGES = STAGES + MATCH_STAGES + SCORING_STAGES
 DEPENDENCIES = dict(zip(STAGES[1:], STAGES[:-1]))
 EXTRA_STAGES = ('extension', 'validation', 'selection')
 
@@ -102,6 +103,9 @@ def stage_result(root, stage):
 
 
 def build_tasks(c, root, stage):
+    if c.get('workflow', {}).get('type') == 'scoring-comparison':
+        from .scoring_campaigns import tasks
+        return tasks(c, root, stage)
     if stage in MATCH_STAGES:
         from .match_campaign import tasks
         return tasks(c, root, stage)
@@ -330,7 +334,10 @@ def collect(root, stage):
                 raise ValueError(f'Task {i} is {state["state"]}; all tasks must complete before collection')
             outputs.append(read(Path(state['attempt']) / 'result.json'))
         result = dict(format_version=1, stage=stage)
-        if stage in MATCH_STAGES:
+        if c.get('workflow', {}).get('type') == 'scoring-comparison':
+            from .scoring_campaigns import collect as collect_scoring
+            result = collect_scoring(c, root, stage, outputs)
+        elif stage in MATCH_STAGES:
             from .match_campaign import collect as collect_match
             result = collect_match(c, root, stage, outputs)
         elif stage == 'validation':

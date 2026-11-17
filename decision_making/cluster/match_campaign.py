@@ -26,6 +26,8 @@ def resolve_match(c):
         config['execution'] = copy.deepcopy(source.get('execution', {}))
         config['training']['evaluate_every_updates'] = 10
     config['environment_kwargs']['vary_serves'] = True
+    from decision_making.rl.curriculum import preset
+    config['curriculum'] = preset('match_2d', config['training']['total_steps'])
     stage['config'] = config
     stage['selection'] = dict(min_win_rate=.5, tolerance=.05,
                               min_size=stage['selection']['min_size'], max_size=stage['selection']['max_size'])
@@ -156,6 +158,7 @@ def main():
     parser = argparse.ArgumentParser(description='Create a new match-enabled campaign config from a return campaign preset.')
     parser.add_argument('--config', type=Path, required=True)
     parser.add_argument('--output', type=Path, required=True)
+    parser.add_argument('--fixed-opponent', action='store_true', help='Omit the default opponent curriculum')
     args = parser.parse_args()
     if args.output.exists():
         raise FileExistsError(args.output)
@@ -165,6 +168,8 @@ def main():
     if 'match' not in c:
         c['match'] = True
         resolve_match(c)
+    if args.fixed_opponent:
+        c['match']['config'].pop('curriculum', None)
     write(args.output, c)
     print(args.output)
 
