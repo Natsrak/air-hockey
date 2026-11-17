@@ -16,7 +16,7 @@ def export(checkpoint_path, output_path):
     checkpoint = torch.load(io.BytesIO(source), map_location='cpu', weights_only=False)
     config = _resolve_config(checkpoint['config'], checkpoint=True)
     kw = config['environment_kwargs']
-    if (checkpoint.get('format_version') != 1 or config.get('interface_version') not in (3, 5)
+    if (checkpoint.get('format_version') != 1 or config.get('interface_version') not in (3, 5, 6)
             or config['environment'] not in ('interception_1d', 'interception_2d', 'return_2d', 'match_2d') or kw.get('continuous', False)
             or any(kw.get('initial_recovery_seconds', [0, 0]))):
         raise ValueError('Only single-shot interception_1d/interception_2d checkpoints are supported')
@@ -26,7 +26,7 @@ def export(checkpoint_path, output_path):
         observation_size = env.observation_space.shape[0]
         if observation_size not in (8, 12) or env.action_space.shape != (action_size,):
             raise ValueError('Unexpected environment interface')
-        meta = dict(format_version=1, interface=config['environment']+('_velocity_v5' if config['interface_version'] == 5 else '_v3'),
+        meta = dict(format_version=1, interface=config['environment']+('_velocity_time_v6' if config['interface_version'] == 6 else '_velocity_v5' if config['interface_version'] == 5 else '_v3'),
                     observation_size=observation_size, action_size=action_size,
                     source_sha256=hashlib.sha256(source).hexdigest(),
                     source_checkpoint=str(checkpoint_path),
@@ -35,6 +35,8 @@ def export(checkpoint_path, output_path):
                     hidden_sizes=config['network']['hidden_sizes'],
                     defense_y=getattr(env, 'defense_y', .207645), episode_seconds=env.episode_seconds,
                     control_period=env.dt*env.frame_skip, **vars(env.limits))
+        if config['interface_version'] == 6:
+            meta['arrival_time_range_s'] = env.arrival_time_range_s
         if action_size >= 2:
             meta.update(y_min=float(env.bounds[1, 0]), y_max=float(env.bounds[1, 1]),
                         contact_radius=float(getattr(env, 'contact_radius', .066)))
@@ -63,7 +65,10 @@ def export(checkpoint_path, output_path):
             policy = Policy(temporary)
             with torch.no_grad():
                 expected = torch.tanh(network.actor(torch.tensor(np.array(observations)))).numpy()
+            import time
+            inference_started = time.perf_counter()
             actual = np.array([policy.predict(obs) for obs in observations]).reshape(-1, action_size)
+            mean_inference_ms = (time.perf_counter()-inference_started)*1000/len(observations)
             error = float(np.max(np.abs(actual-expected)))
             if error > 2e-6:
                 raise ValueError('NumPy/PyTorch mismatch: '+str(error))
@@ -72,7 +77,7 @@ def export(checkpoint_path, output_path):
             with output.open('xb') as stream:
                 stream.write(temporary.read_bytes())
         return dict(output=str(output), observations_checked=len(observations),
-                    maximum_action_error=error, **meta)
+                    maximum_action_error=error, mean_numpy_inference_ms=mean_inference_ms, **meta)
     finally:
         env.close()
 

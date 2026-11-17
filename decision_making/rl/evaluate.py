@@ -31,13 +31,24 @@ def load_agent(checkpoint_path: Path, device: str = 'cpu'):
 def _episode(agent, env, seed, options, callback=None):
     observation, _ = env.reset(seed=int(seed), options=options)
     total, length = 0., 0
+    requested_times, accepted_times = [], []
     while True:
         if callback is not None:
             callback(observation.copy())
-        observation, reward, terminated, truncated, info = env.step(agent.predict(observation))
+        action = agent.predict(observation)
+        observation, reward, terminated, truncated, info = env.step(action)
+        if getattr(env, 'action_mode', None) == 'xy_velocity_time':
+            lo, hi = env.arrival_time_range_s
+            duration = float(lo + (np.clip(action[4], -1., 1.)+1)*.5*(hi-lo))
+            requested_times.append(duration)
+            if info.get('command_accepted', False):
+                accepted_times.append(duration)
         total += float(reward)
         length += 1
         if terminated or truncated:
+            if requested_times:
+                info['requested_durations_s'] = requested_times
+                info['accepted_durations_s'] = accepted_times
             return total, length, terminated, truncated, info
 
 
@@ -75,6 +86,7 @@ def evaluate(agent, env, seeds: Sequence[int], *, reset_options=None,
     match_results = []
     scenario_results = []
     command_count = rejected_commands = 0
+    requested_times, accepted_times = [], []
     was_training = agent.network.training
     agent.network.eval()
     if getattr(env, 'scenario_mixture', None) is not None and reset_options is None and options_schedule is None:
@@ -109,6 +121,8 @@ def evaluate(agent, env, seeds: Sequence[int], *, reset_options=None,
             else:
                 result = _episode(agent, env, seed, options, observation_callback)
             total, length, terminated, truncated, info = result
+            requested_times.extend(info.get('requested_durations_s', []))
+            accepted_times.extend(info.get('accepted_durations_s', []))
             command_count += info.get('command_count', 0)
             rejected_commands += info.get('rejected_commands', 0)
             if 'elapsed_seconds' in info:
@@ -150,6 +164,12 @@ def evaluate(agent, env, seeds: Sequence[int], *, reset_options=None,
             'mean_return': sum(returns) / count,
             'mean_length': sum(lengths) / count,
             'timeout_rate': sum(timeouts) / count}
+    if requested_times:
+        for label, values in (('requested', requested_times), ('accepted', accepted_times)):
+            metrics[label+'_duration_count'] = len(values)
+            if values:
+                for name, percentile in (('min', 0), ('p50', 50), ('p95', 95), ('max', 100)):
+                    metrics[label+'_duration_'+name+'_s'] = float(np.percentile(values, percentile))
     if command_count:
         metrics['command_rejection_rate'] = rejected_commands/command_count
     if getattr(env, 'continuous', False):

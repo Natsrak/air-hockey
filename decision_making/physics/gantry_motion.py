@@ -297,6 +297,46 @@ class VelocityGantry2D(CubicGantry2D):
         return c
 
 
+class TimedVelocityGantry2D(VelocityGantry2D):
+    """Explicit arrival duration; internal XY commands retain automatic timing."""
+    def command(self, target):
+        request = np.asarray(target, dtype=float)
+        if request.shape == (2,):
+            # The automatic planner's duplicate cache contains four values.
+            previous_request = self.request
+            if previous_request is not None and previous_request.shape == (5,):
+                self.request = None
+            accepted = super().command(request)
+            if not accepted:
+                self.request = previous_request
+            return accepted
+        if request.shape != (5,) or not np.isfinite(request).all() or request[4] < .001:
+            return False
+        p, velocity, duration = request[:2], request[2:4], float(request[4])
+        lim = self.limits
+        brake = max(abs(velocity.sum())/lim.max_acceleration,
+                    abs(velocity[0]-velocity[1])/lim.max_acceleration,
+                    abs(velocity[0])/lim.max_acceleration_x,
+                    abs(velocity[1])/lim.max_acceleration_y)
+        end = p + velocity*brake/2
+        if (np.any(p < self.bounds[:,0]) or np.any(p > self.bounds[:,1]) or
+                np.any(end < self.bounds[:,0]) or np.any(end > self.bounds[:,1])):
+            return False
+        old_proposed = getattr(self, '_proposed_velocity', np.zeros(2))
+        self._proposed_velocity = velocity
+        coefficients = self._candidate(*self.state(), p, duration)
+        self._proposed_velocity = old_proposed
+        if coefficients is None:
+            return False
+        self.coefficients = coefficients
+        self.target = p.copy()
+        self.duration, self.elapsed = duration, 0.
+        self.arrival_velocity = velocity.copy()
+        self.brake_seconds = brake
+        self.request = request.copy()
+        return True
+
+
 class _AxisView:
     """Read-only per-axis telemetry for the shared XY trajectory."""
     def __init__(self, motion, index):

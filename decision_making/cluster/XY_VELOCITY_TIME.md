@@ -1,0 +1,96 @@
+# Learned arrival-time experiment
+
+Version 6 outputs normalized `[x,y,vx,vy,t]`. Position and arrival velocity use
+version 5 scaling. Time maps linearly to 0.02–1.0 seconds after command receipt.
+It is arrival at the requested position and velocity, followed by braking and
+holding. Each accepted decision replaces the trajectory, even when the requested
+values repeat. An infeasible duration is rejected without changing the previous
+trajectory; no automatic-duration fallback or reward penalty is applied.
+
+Simulation evaluates the requested duration directly. The Pico subtracts its
+handoff delay from the receipt-relative duration. Transport latency, handoff,
+step quantization, and missed steps remain simulation limitations. Internal
+parking/centering commands still use automatic timing. No firmware changes are
+required. The existing live match runner still needs external goal events for
+score-aware observations.
+
+## Generate matched packages
+
+Run from the repository root, using fresh output directories:
+
+```sh
+.venv/bin/python -m decision_making.cluster.timed_curriculum \
+  --output-dir decision_making/runs/xy_velocity_time_v1_config
+.venv/bin/python -m decision_making.cluster.timed_curriculum \
+  --baseline --output-dir decision_making/runs/xy_velocity_time_baseline_config
+```
+
+Both packages use the v2 stationary-puck curriculum, fixed `[64,64]` actor and
+critic, identical search settings and budgets, and final-test seeds 50000–50599.
+Keep these seeds untouched during tuning. The generator accepts
+`--arrival-time-range-s MIN MAX`; defaults are 0.02 and 1.0, with positive,
+ordered bounds no greater than five seconds. Timing bounds are part of the
+transfer contract. Four-output checkpoints cannot initialize five-output runs.
+Reuse an old baseline only if resolved settings match, including evaluation.
+
+## Upload, prepare, and start automation
+
+On the Mac, use a new revision directory:
+
+```sh
+bash decision_making/cluster/setup_hardware.sh kdb98 xy_velocity_time_v1 \
+  decision_making/runs/xy_velocity_time_v1_config --reuse-resources
+```
+
+Setup prepares the pilot but submits no jobs. **Do not manually run its printed
+sbatch command.** Instead, on the cluster:
+
+```sh
+ssh kdb98@login.cs.duke.edu
+cd /usr/project/xtmp/kdb98/ECE459/xy_velocity_time_v1
+bash decision_making/cluster/start_timed_automation.sh
+```
+
+The helper registers the prepared campaign with the existing external
+`/usr/project/xtmp/kdb98/campaign_automation/controller.py`, using the checkout
+name as the unique instance name and `kdb98@duke.edu` as the recipient. Override
+`CAMPAIGN_AUTOMATION_DIR` and `CAMPAIGN_EMAIL` if necessary. It uses the controller
+from `tools/campaign_automation`, already installed outside frozen checkouts;
+it does not create a Codex scheduled task.
+
+The controller advances through all 13 enabled stages and emails on completion
+or actionable failure, with Slurm failure mail for controller crashes. It checks
+qualification and fingerprints, stops on failed tasks, and does not retry them
+silently. Do not manually submit stages while automation is active. Monitor with:
+
+```sh
+cd /usr/project/xtmp/kdb98/campaign_automation
+python3 controller.py status --name xy_velocity_time_v1
+```
+
+For a new matched baseline, repeat setup and automation with revision
+`xy_velocity_time_baseline` and its matching package. Review current v1/v2 results
+before committing to full training. Do not update active checkouts.
+
+## Verification and comparison
+
+```sh
+.venv/bin/python -m pytest decision_making/tests/test_timed_actions.py -q
+python3 -m unittest discover -s tools/campaign_automation -p 'test_*.py' -v
+```
+
+The timed tests cover motion rejection/preemption, compiled Pico planner parity,
+all three training stages, both transfers, incompatible transfer rejection,
+checkpoint reload, evaluation, and NumPy export. Smoke configs retain a 20,480
+transition budget to exercise curriculum phases; these are execution checks,
+not evidence of better learning.
+
+Evaluation reports and training CSVs include requested/accepted duration counts
+and min/median/95th percentile/max, alongside task scores and rejection rate.
+Compare stationary/drifting possession diagnostics and held-out match results.
+Live decision logs include inference milliseconds and requested duration;
+acknowledgements report accepted duration. Export reports also measure NumPy
+inference latency on the export machine; benchmark on the Nano before drawing
+hardware latency conclusions. Existing campaign reports retain timing and compute
+costs. Full cluster training, inbox delivery, and physical execution require
+running the deployment commands above; local tests do not establish those outcomes.

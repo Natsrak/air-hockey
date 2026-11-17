@@ -9,7 +9,7 @@ from decision_making.rl.interception_env import InterceptionEnv
 
 class Interception2DEnv(InterceptionEnv):
     """XY targets passed through a coordinated CoreXY cubic planner."""
-    def __init__(self, *, workspace=None, scenario_mixture=None, action_mode="xy", possession_stationary_probability=.5, **kwargs):
+    def __init__(self, *, workspace=None, scenario_mixture=None, action_mode="xy", arrival_time_range_s=None, possession_stationary_probability=.5, **kwargs):
         from dataclasses import replace
         from decision_making.physics.gantry_motion import MotionLimits
         from .hardware_scenarios import operating_bounds, validate_mixture
@@ -40,6 +40,9 @@ class Interception2DEnv(InterceptionEnv):
             if self.shot_sampler and set(self.shot_sampler.mixture)-{'direct', 'left_bank', 'right_bank'}:
                 raise ValueError('Scenario shot_mixture supports direct/left_bank/right_bank')
         self.action_mode = action_mode
+        from decision_making.hardware.actions import validate_arrival_time_range
+        self.arrival_time_range_s = validate_arrival_time_range(
+            [.02, 1.] if arrival_time_range_s is None else arrival_time_range_s)
         self.bounds = np.array([self.physics.model.actuator(f'mallet_{a}_target').ctrlrange
                                 for a in ('x', 'y')])
         self.planned_motion = True
@@ -50,12 +53,15 @@ class Interception2DEnv(InterceptionEnv):
                 raise ValueError('Operating workspace must fit simulation and contain defense_y')
             self.bounds = fixed_bounds
         from decision_making.physics.gantry_motion import VelocityGantry2D
-        motion_class = VelocityGantry2D if action_mode == "xy_velocity" else CubicGantry2D
+        motion_class = VelocityGantry2D if action_mode in ("xy_velocity", "xy_velocity_time") else CubicGantry2D
+        if action_mode == "xy_velocity_time":
+            from decision_making.physics.gantry_motion import TimedVelocityGantry2D
+            motion_class = TimedVelocityGantry2D
         self.xy_motion = motion_class(self.bounds, self.limits.max_speed,
                                        self.limits.max_acceleration, self.limits.max_acceleration_x,
                                        self.limits.max_acceleration_y)
         self.motion, self.y_motion = self.xy_motion.axis(0), self.xy_motion.axis(1)
-        self.action_space = spaces.Box(-1., 1., (4 if action_mode == "xy_velocity" else 2,), dtype=np.float32)
+        self.action_space = spaces.Box(-1., 1., (5 if action_mode == "xy_velocity_time" else 4 if action_mode == "xy_velocity" else 2,), dtype=np.float32)
         size = 8
         self.observation_space = spaces.Box(-np.inf, np.inf, (size,), dtype=np.float32)
 
@@ -84,6 +90,9 @@ class Interception2DEnv(InterceptionEnv):
         return np.array([super()._center()[0], self.defense_y])
 
     def _action_target(self, action):
+        if self.action_mode == "xy_velocity_time":
+            from decision_making.hardware.actions import decode_timed_action
+            return decode_timed_action(action, self.bounds, self.limits.max_speed, self.arrival_time_range_s)
         if self.action_mode == "xy_velocity":
             from decision_making.hardware.actions import decode_action
             return decode_action(action, self.bounds, self.limits.max_speed)

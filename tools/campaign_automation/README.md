@@ -2,8 +2,7 @@
 
 This standard-library controller runs on Duke's cluster. It lives outside the
 frozen training checkouts and never changes source, configuration, training
-budgets, qualification thresholds, or task retry flags. The production instances
-manage only velocity v1 and v2. Existing arrays are adopted by checkout, campaign
+budgets, qualification thresholds, or task retry flags. Instances can manage any compatible staged campaign; v1 and v2 are existing examples. Existing arrays are adopted by checkout, campaign
 root, and stage, rather than by their sometimes ambiguous job names.
 
 ## Use on the cluster
@@ -34,6 +33,11 @@ python3 controller.py start --name xy_velocity_v1 \
 For v2, substitute `xy_velocity_v2` in each location. Do not register the same
 root with another installation of the controller, or submit its stages manually
 while automation is active. Pause first if you need to intervene.
+
+For the five-output timed campaign, use the registration helper and setup steps in
+[XY_VELOCITY_TIME.md](../../decision_making/cluster/XY_VELOCITY_TIME.md). The same
+controller advances through interception, return, and match stages and sends
+completion/failure notifications for the new instance.
 
 ## Execution and failures
 

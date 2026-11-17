@@ -17,7 +17,7 @@ def report(**fields):
 
 
 def verify_workspace(meta, workspace):
-    if (meta.get('interface') == 'interception_2d_v3' or meta.get('action_size') == 4):
+    if (meta.get('interface') == 'interception_2d_v3' or meta.get('action_size') in (4, 5)):
         if workspace['ymin'] > meta['y_min']*1000+.1 or workspace['ymax'] < meta['y_max']*1000-.1:
             raise ValueError('Firmware workspace does not contain trained XY bounds')
     if (workspace['xmin'] > meta['x_min']*1000+.1
@@ -31,7 +31,7 @@ def runtime_limits(meta, workspace, clamp=False):
     if not clamp:
         verify_workspace(meta, workspace)
         return dict(meta)
-    if meta.get('interface') != 'interception_2d_v3' and meta.get('action_size') != 4:
+    if meta.get('interface') != 'interception_2d_v3' and meta.get('action_size') not in (4, 5):
         raise ValueError('Workspace clamping requires a 2D policy')
     result = dict(meta)
     for axis in ('x', 'y'):
@@ -51,7 +51,7 @@ def runtime_limits(meta, workspace, clamp=False):
 
 def constrain_target(target, limits):
     value = np.asarray(target, dtype=float)
-    if value.shape not in ((2,), (4,)) or not np.isfinite(value).all():
+    if value.shape not in ((2,), (4,), (5,)) or not np.isfinite(value).all():
         raise ValueError('Expected finite XY target')
     result = value.copy()
     result[:2] = np.clip(value[:2], [limits['x_min'], limits['y_min']], [limits['x_max'], limits['y_max']])
@@ -289,7 +289,9 @@ def main():
                             mallet = (policy.mid, m['defense_y'], 0., 0.)
                             reference = (policy.mid, 0., policy.mid, 0.)
                         observation = policy.observation(puck, mallet, reference, elapsed)
+                        inference_start = time.monotonic()
                         action = policy.predict(observation)
+                        inference_ms = (time.monotonic()-inference_start)*1000
                         target = policy.target(action)
                         requested_target = target
                         if args.clamp_to_workspace:
@@ -303,6 +305,9 @@ def main():
                                      observation=observation.tolist(), action=action, target_x_m=target[0] if policy.is_2d else target,
                                      frame_age_ms=(now-received)*1000, queued=queued,
                                      decision_lateness_ms=late*1000)
+                        entry['inference_ms'] = inference_ms
+                        if getattr(policy, 'timed_mode', False):
+                            entry['requested_duration_s'] = target[4]
                         if policy.is_2d:
                             entry['target_y_m'] = target[1]
                         emit(**entry)

@@ -48,6 +48,8 @@ METRIC_FIELDS = (
 ) + tuple(f'{kind}_{metric}' for kind in
           ('direct', 'left_bank', 'right_bank', 'multi_bank', 'corner', 'custom')
           for metric in ('success_rate', 'shots'))
+TIMING_METRIC_FIELDS = tuple(label+'_duration_'+metric for label in ('requested', 'accepted')
+                             for metric in ('count', 'min_s', 'p50_s', 'p95_s', 'max_s'))
 SCENARIO_METRIC_FIELDS = tuple(f'{kind}_{metric}' for kind in ('possession', 'recovery')
                                for metric in ('success_rate', 'shots')) + tuple(
     f'{kind}_scenario_{metric}' for kind in ('ordinary', 'fast', 'possession', 'recovery')
@@ -81,10 +83,16 @@ def _resolve_config(config: dict[str, Any], *, checkpoint=False) -> dict[str, An
     if set(config) - allowed:
         raise ValueError(f'Unknown configuration keys: {set(config) - allowed}')
     action_mode = config.get('environment_kwargs', {}).get('action_mode', 'xy')
-    if action_mode not in ('xy', 'xy_velocity') or (action_mode == 'xy_velocity' and config.get('environment') == 'interception_1d'):
+    if action_mode not in ('xy', 'xy_velocity', 'xy_velocity_time') or (action_mode != 'xy' and config.get('environment') == 'interception_1d'):
         raise ValueError('Invalid action_mode for environment')
+    if action_mode == 'xy_velocity_time':
+        from decision_making.hardware.actions import validate_arrival_time_range
+        kw = config['environment_kwargs']
+        kw['arrival_time_range_s'] = validate_arrival_time_range(kw.get('arrival_time_range_s', [.02, 1.]))
+    elif 'arrival_time_range_s' in config.get('environment_kwargs', {}):
+        raise ValueError('arrival_time_range_s requires xy_velocity_time')
     velocity_mode = action_mode == 'xy_velocity'
-    expected_version = 5 if velocity_mode else 4 if config.get('environment') in ('return_2d', 'match_2d') else 3
+    expected_version = 6 if action_mode == "xy_velocity_time" else 5 if velocity_mode else 4 if config.get('environment') in ('return_2d', 'match_2d') else 3
     if (type(config.get('interface_version')) is not int
             or config['interface_version'] != expected_version):
         raise ValueError(f'interface_version must be {expected_version}; observation contract changed. '
@@ -161,9 +169,9 @@ def _resolve_config(config: dict[str, Any], *, checkpoint=False) -> dict[str, An
         defaults = dict(episode_seconds=30., frame_skip=10, limits=asdict(MotionLimits()),
                         opponent_speed=1.5, opponent_acceleration=7., render_mode=None)
         kwargs = config.get('environment_kwargs', {})
-        if not isinstance(kwargs, dict) or set(kwargs) - (set(defaults) | {'workspace', 'vary_serves', 'action_mode'}):
+        if not isinstance(kwargs, dict) or set(kwargs) - (set(defaults) | {'workspace', 'vary_serves', 'action_mode', 'arrival_time_range_s'}):
             raise ValueError('Invalid match environment_kwargs')
-        for key in ('workspace', 'vary_serves', 'action_mode'):
+        for key in ('workspace', 'vary_serves', 'action_mode', 'arrival_time_range_s'):
             if key in kwargs:
                 defaults[key] = kwargs[key]
         defaults.update(kwargs)
@@ -190,7 +198,7 @@ def _resolve_config(config: dict[str, Any], *, checkpoint=False) -> dict[str, An
     # Opt-in keys must not alter resolved legacy checkpoint configurations.
     if not isinstance(kwargs, dict):
         raise ValueError('Invalid environment_kwargs')
-    for key in ('workspace', 'scenario_mixture', 'action_mode', 'possession_stationary_probability'):
+    for key in ('workspace', 'scenario_mixture', 'action_mode', 'arrival_time_range_s', 'possession_stationary_probability'):
         if key in kwargs and config['environment'] in ('interception_2d', 'return_2d'):
             defaults[key] = None
     if not isinstance(kwargs, dict) or set(kwargs) - set(defaults):
@@ -200,7 +208,7 @@ def _resolve_config(config: dict[str, Any], *, checkpoint=False) -> dict[str, An
             raise ValueError('limits must be an object')
         defaults['limits'] = asdict(MotionLimits(**kwargs['limits']))
     defaults.update({key: value for key, value in kwargs.items() if key != 'limits'})
-    if defaults.get('action_mode', 'xy') not in ('xy', 'xy_velocity'):
+    if defaults.get('action_mode', 'xy') not in ('xy', 'xy_velocity', 'xy_velocity_time'):
         raise ValueError('Invalid action_mode')
     if defaults.get('workspace') is not None:
         from .hardware_scenarios import operating_bounds
@@ -314,14 +322,14 @@ def create_run_directory(config: dict[str, Any], *,
         'platform': platform.platform(), 'versions': versions,
         'interface_version': config['interface_version'],
         'observation_size': observation_size,
-        'action_size': 4 if config['interface_version'] == 5 else 1 if config['environment'] == 'interception_1d' else 2,
+        'action_size': 5 if config['interface_version'] == 6 else 4 if config['interface_version'] == 5 else 1 if config['environment'] == 'interception_1d' else 2,
         'observation_preprocessing': 'environment_only',
         'action_preprocessing': 'tanh_gaussian', 'source_sha256': sources,
         'resume_resets_episode': True,
     }
     (run / 'metadata.json').write_text(json.dumps(metadata, indent=2) + '\n')
     with (run / 'metrics.csv').open('w', newline='') as stream:
-        fields = METRIC_FIELDS + (SCENARIO_METRIC_FIELDS if config['environment_kwargs'].get('scenario_mixture') else ())
+        fields = METRIC_FIELDS + (TIMING_METRIC_FIELDS if config['interface_version'] == 6 else ()) + (SCENARIO_METRIC_FIELDS if config['environment_kwargs'].get('scenario_mixture') else ())
         csv.writer(stream).writerow(fields)
     return run
 
@@ -566,7 +574,7 @@ def train(config: dict[str, Any], resume: Path | None = None, *,
                                  settings['evaluation_seed_start'] + settings['evaluation_episodes'])
         startup_seconds = time.perf_counter()-startup_started
         initial_evaluation = None
-        if (config['environment'] == 'match_2d' or config['interface_version'] == 5) and environment_steps == 0 and transfer_provenance is None:
+        if (config['environment'] == 'match_2d' or config['interface_version'] in (5, 6)) and environment_steps == 0 and transfer_provenance is None:
             rng_state = _capture_rng_state()
             try:
                 phase_start = time.perf_counter()
@@ -590,7 +598,7 @@ def train(config: dict[str, Any], resume: Path | None = None, *,
                         estimated_remaining_seconds=(remaining / rate if rate > 0 else None))
 
         with (run / 'metrics.csv').open('a', newline='') as stream:
-            fields = METRIC_FIELDS + (SCENARIO_METRIC_FIELDS if config['environment_kwargs'].get('scenario_mixture') else ())
+            fields = METRIC_FIELDS + (TIMING_METRIC_FIELDS if config['interface_version'] == 6 else ()) + (SCENARIO_METRIC_FIELDS if config['environment_kwargs'].get('scenario_mixture') else ())
             writer = csv.DictWriter(stream, fieldnames=fields)
             if initial_evaluation is not None:
                 writer.writerow(dict(environment_steps=0, update_count=0, **initial_evaluation))

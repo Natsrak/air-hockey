@@ -41,7 +41,7 @@ class ActionField:
 
 def planned_xy_interface(config, env):
     """Sensor XY v3 and goal-aware return v4; continuous transfer unsupported."""
-    expected_version = 5 if config.get('interface_version') == 5 else 4 if config['environment'] in ('return_2d', 'match_2d') else 3
+    expected_version = config['interface_version'] if config.get('interface_version') in (5, 6) else 4 if config['environment'] in ('return_2d', 'match_2d') else 3
     if config['interface_version'] != expected_version or getattr(env, 'continuous', False):
         raise ValueError('This adapter requires non-continuous interception v3 or return v4')
     fields = [ObservationField(f'{body}_{axis}') for body in ('puck', 'mallet')
@@ -50,9 +50,11 @@ def planned_xy_interface(config, env):
         fields.extend(ObservationField(name) for name in GOAL_FIELDS)
     actions = [ActionField(f'mallet_{axis}_target', float(bounds[0]), float(bounds[1]))
                for axis, bounds in zip(('x', 'y'), env.bounds)]
-    if config['interface_version'] == 5:
+    if config['interface_version'] in (5, 6):
         actions += [ActionField('mallet_'+axis+'_arrival', -env.limits.max_speed,
                                env.limits.max_speed, 'corexy_scaled_velocity') for axis in ('vx', 'vy')]
+    if config['interface_version'] == 6:
+        actions.append(ActionField('arrival_time_s', *env.arrival_time_range_s, 'normalized_duration_after_receipt'))
     if len(fields) != env.observation_space.shape[0] or len(actions) != env.action_space.shape[0]:
         raise ValueError('Environment interface changed; update the transfer adapter first')
     return fields, actions

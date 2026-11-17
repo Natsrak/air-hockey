@@ -9,14 +9,18 @@ class Policy:
     def __init__(self, path):
         with np.load(str(path), allow_pickle=False) as data:
             self.meta = json.loads(str(data['metadata'].item()))
-            if self.meta.get('format_version') != 1 or self.meta.get('interface') not in ('interception_1d_v3', 'interception_2d_v3', 'interception_2d_velocity_v5', 'return_2d_velocity_v5', 'match_2d_velocity_v5'):
+            if self.meta.get('format_version') != 1 or self.meta.get('interface') not in ('interception_1d_v3', 'interception_2d_v3', 'interception_2d_velocity_v5', 'return_2d_velocity_v5', 'match_2d_velocity_v5', 'interception_2d_velocity_time_v6', 'return_2d_velocity_time_v6', 'match_2d_velocity_time_v6'):
                 raise ValueError('Unsupported policy artifact')
             self.layers = [(data['w'+str(i)].copy(), data['b'+str(i)].copy())
                            for i in range(len(self.meta['hidden_sizes'])+1)]
-        self.velocity_mode = self.meta['interface'].endswith('_velocity_v5')
+        self.timed_mode = self.meta['interface'].endswith('_velocity_time_v6')
+        if self.timed_mode:
+            from decision_making.hardware.actions import validate_arrival_time_range
+            validate_arrival_time_range(self.meta['arrival_time_range_s'])
+        self.velocity_mode = self.timed_mode or self.meta['interface'].endswith('_velocity_v5')
         self.is_2d = self.velocity_mode or self.meta['interface'] == 'interception_2d_v3'
         self.observation_size = self.meta.get('observation_size', 8)
-        sizes = [self.observation_size]+self.meta['hidden_sizes']+[4 if self.velocity_mode else 2 if self.is_2d else 1]
+        sizes = [self.observation_size]+self.meta['hidden_sizes']+[5 if self.timed_mode else 4 if self.velocity_mode else 2 if self.is_2d else 1]
         for (w, b), ni, no in zip(self.layers, sizes, sizes[1:]):
             if w.shape != (no, ni) or b.shape != (no,) or not np.isfinite(w).all() or not np.isfinite(b).all():
                 raise ValueError('Invalid actor weights')
@@ -47,6 +51,11 @@ class Policy:
         return x.tolist() if self.is_2d else float(x[0])
 
     def target(self, action):
+        if self.timed_mode:
+            from decision_making.hardware.actions import decode_timed_action
+            return decode_timed_action(action, [[self.meta['x_min'], self.meta['x_max']],
+                [self.meta['y_min'], self.meta['y_max']]], self.meta['max_speed'],
+                self.meta['arrival_time_range_s']).tolist()
         if self.velocity_mode:
             from decision_making.hardware.actions import decode_action
             return decode_action(action, [[self.meta['x_min'], self.meta['x_max']],

@@ -18,11 +18,11 @@ def resolve_match(c):
     stage = copy.deepcopy(c['return'])
     config = read(REPO / 'decision_making/rl/configs/match_2d.json')
     source = c['return']['config']
-    for key in ('limits', 'workspace', 'frame_skip', 'action_mode'):
+    for key in ('limits', 'workspace', 'frame_skip', 'action_mode', 'arrival_time_range_s'):
         if key in source['environment_kwargs']:
             config['environment_kwargs'][key] = copy.deepcopy(source['environment_kwargs'][key])
-    if source['interface_version'] == 5:
-        config['interface_version'] = 5
+    if source['interface_version'] in (5, 6):
+        config['interface_version'] = source['interface_version']
         config['execution'] = copy.deepcopy(source.get('execution', {}))
         config['training']['evaluate_every_updates'] = 10
     config['environment_kwargs']['vary_serves'] = True

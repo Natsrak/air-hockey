@@ -16,7 +16,7 @@ def validate_state(state, meta):
     if not all(type(v) in (int, float) and math.isfinite(v) for v in values):
         raise RuntimeError('Invalid controller position/velocity')
     x, y = values[0]/1000, values[1]/1000
-    if not meta['x_min']-.0001 <= x <= meta['x_max']+.0001 or (not meta['y_min']-.0001 <= y <= meta['y_max']+.0001 if (meta.get('interface') == 'interception_2d_v3' or meta.get('action_size') == 4) else abs(y-meta['defense_y']) > .002):
+    if not meta['x_min']-.0001 <= x <= meta['x_max']+.0001 or (not meta['y_min']-.0001 <= y <= meta['y_max']+.0001 if (meta.get('interface') == 'interception_2d_v3' or meta.get('action_size') in (4, 5)) else abs(y-meta['defense_y']) > .002):
         raise RuntimeError('Gantry outside trained defensive segment')
     return (x, y, values[2], values[3])  # mm/ms is numerically m/s
 
@@ -31,7 +31,7 @@ class Controller:
         self.client, self.meta, self.clock, self.timeout = client, meta, clock, timeout
         validate_state(initial_state, meta)
         self.reference = Reference(initial_state['x_mm']/1000)
-        self.is_2d = (meta.get('interface') == 'interception_2d_v3' or meta.get('action_size') == 4)
+        self.is_2d = (meta.get('interface') == 'interception_2d_v3' or meta.get('action_size') in (4, 5))
         self.y_reference = Reference(initial_state['y_mm']/1000)
         self.state = initial_state
         self.state_at = self.heartbeat_at = clock()
@@ -42,7 +42,8 @@ class Controller:
         self.thread = None
         self.force_stop = False
         self.events = []
-        self.velocity_mode = meta.get("action_size") == 4
+        self.timed_mode = meta.get("action_size") == 5
+        self.velocity_mode = meta.get("action_size") in (4, 5)
         self.last_request = None
         self.receive_buffer = b''
 
@@ -72,6 +73,15 @@ class Controller:
             return validate_state(self.state, self.meta), self.reference.state(now)
 
     def target(self, x):
+        duration = 0.
+        if self.timed_mode and len(x) != 2:
+            if len(x) != 5:
+                raise ValueError("Expected five timed target values")
+            duration = x[4]
+            lo, hi = self.meta["arrival_time_range_s"]
+            if not math.isfinite(duration) or not lo <= duration <= hi:
+                raise ValueError("Invalid arrival duration")
+            x = x[:4]
         velocity = (0., 0.)
         if self.velocity_mode:
             if len(x) == 2:
@@ -96,8 +106,8 @@ class Controller:
             if not self.velocity_mode and abs(x-self.reference.target) < .00001 and abs(y-self.y_reference.target) < .00001:
                 return False
             if self.velocity_mode:
-                request = (x, y) + velocity
-                if self.last_request is not None and max(abs(a-b) for a,b in zip(request,self.last_request)) < 1e-10:
+                request = (x, y) + velocity + ((duration,) if self.timed_mode else ())
+                if duration == 0 and self.last_request is not None and max(abs(a-b) for a,b in zip(request,self.last_request)) < 1e-10:
                     return False
                 self.queued = request
             else:
@@ -138,6 +148,7 @@ class Controller:
             p = self.pending
             self.events.append(dict(event='move_rejected', id=p['id'], reason=message['reason'],
                                     target_x_m=p['x'], target_y_m=p.get('y', self.meta['defense_y']),
+                                    requested_duration_s=p.get('duration', 0.),
                                     previous_trajectory_preserved=True))
             self.pending = None
             return
@@ -156,12 +167,12 @@ class Controller:
                 brake = max(abs(vx+vy)/self.meta['max_acceleration'], abs(vx-vy)/self.meta['max_acceleration'], abs(vx)/self.meta.get('max_acceleration_x', self.meta['max_acceleration']), abs(vy)/self.meta.get('max_acceleration_y', self.meta['max_acceleration']))
                 self.reference.accept(p['x'], p['sent'], duration, vx, brake)
                 if self.velocity_mode:
-                    self.last_request = (p['x'], p['y'], vx, vy)
+                    self.last_request = (p['x'], p['y'], vx, vy) + ((p.get('duration', 0.),) if self.timed_mode else ())
                 self.y_reference.accept(p.get('y', self.meta['defense_y']), p['sent'], duration, vy, brake)
                 self.accepted_at = now
                 self.events.append(dict(event='accepted', id=p['id'], target_x_m=p['x'],
                                         target_y_m=p.get('y', self.meta['defense_y']),
-                                        duration_s=duration, ack_latency_s=now-p['sent']))
+                                        duration_s=duration, requested_duration_s=p.get('duration', 0.), ack_latency_s=now-p['sent']))
                 self.pending = None
             elif message.get('status') in ('DONE', 'PREEMPTED'):
                 raise RuntimeError('MOVE completed/preempted before acceptance')
@@ -177,6 +188,10 @@ class Controller:
             x, self.queued = self.queued, None
             y = self.meta['defense_y']
             velocity = (0., 0.)
+            duration = 0.
+            if self.timed_mode:
+                duration = x[4]
+                x = x[:4]
             if self.velocity_mode:
                 x, y, vx, vy = x
                 velocity = (vx, vy)
@@ -184,10 +199,10 @@ class Controller:
                 x, y = x
             ident = self.client.next_id
             self.client.next_id += 1
-            self.pending = dict(id=ident, x=x, y=y, sent=now, velocity=velocity)
+            self.pending = dict(id=ident, x=x, y=y, sent=now, velocity=velocity, duration=duration)
             packet = dict(id=ident, cmd='MOVE', x_mm=x*1000,
                             y_mm=y*1000, v_mm_ms=math.hypot(*velocity),
-                            angle_rad=math.atan2(velocity[1], velocity[0]) if any(velocity) else 0., t_ms=0)
+                            angle_rad=math.atan2(velocity[1], velocity[0]) if any(velocity) else 0., t_ms=duration*1000)
             if not self.velocity_mode:
                 packet.pop('angle_rad')
             self._send(packet)
