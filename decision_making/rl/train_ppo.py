@@ -45,6 +45,8 @@ METRIC_FIELDS = (
     'timeout_rate', 'evaluated_shots', 'contact_rate', 'successful_return_rate',
     'goals_scored', 'goals_conceded', 'goal_scored_rate', 'goal_conceded_rate',
     'elapsed_seconds', 'steps_per_second', 'estimated_remaining_seconds', 'command_rejection_rate',
+    'mean_path_length_m', 'mean_stationary_seconds', 'mean_contact_count',
+    'mean_goal_reward_total', 'mean_rejection_penalty_total',
 ) + tuple(f'{kind}_{metric}' for kind in
           ('direct', 'left_bank', 'right_bank', 'multi_bank', 'corner', 'custom')
           for metric in ('success_rate', 'shots'))
@@ -171,12 +173,14 @@ def _resolve_config(config: dict[str, Any], *, checkpoint=False) -> dict[str, An
         defaults = dict(episode_seconds=30., frame_skip=10, limits=asdict(MotionLimits()),
                         opponent_speed=1.5, opponent_acceleration=7., render_mode=None)
         kwargs = config.get('environment_kwargs', {})
-        if not isinstance(kwargs, dict) or set(kwargs) - (set(defaults) | {'workspace', 'vary_serves', 'action_mode', 'arrival_time_range_s', 'opponent_sensor'}):
+        if not isinstance(kwargs, dict) or set(kwargs) - (set(defaults) | {'workspace', 'vary_serves', 'action_mode', 'arrival_time_range_s', 'opponent_sensor', 'rejection_penalty_per_second'}):
             raise ValueError('Invalid match environment_kwargs')
         for key in ('workspace', 'vary_serves', 'action_mode', 'arrival_time_range_s'):
             if key in kwargs:
                 defaults[key] = kwargs[key]
         defaults.update(kwargs)
+        if 'rejection_penalty_per_second' in defaults:
+            number(defaults['rejection_penalty_per_second'], 'rejection_penalty_per_second')
         defaults['limits'] = asdict(MotionLimits(**defaults['limits']))
         integer(defaults['frame_skip'], 'frame_skip')
         for key in ('episode_seconds', 'opponent_speed', 'opponent_acceleration'):

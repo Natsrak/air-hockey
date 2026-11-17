@@ -45,6 +45,11 @@ def aggregate(records):
         result.update({kind+'_rate': float(np.mean([r['outcome'] == kind for r in records]))
                        for kind in ('win', 'loss', 'draw')})
         result.update(mean_score_difference=mean('score_difference'), timeout_rate=0.)
+        if all('command_count' in r for r in records):
+            result['command_rejection_rate'] = sum(r['rejected_commands'] for r in records)/max(1, sum(r['command_count'] for r in records))
+        for key in ('path_length_m', 'stationary_seconds', 'contact_count', 'goal_reward_total', 'rejection_penalty_total'):
+            if all(key in r for r in records):
+                result['mean_'+key] = mean(key)
     if 'scenario' in records[0]:
         result.update(mean_contact_count=mean('contact_count'),
                       command_rejection_rate=sum(r['rejected_commands'] for r in records)/max(1, sum(r['command_count'] for r in records)))

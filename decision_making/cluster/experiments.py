@@ -38,6 +38,9 @@ def code_fingerprint():
     files = {}
     for folder in ('cluster', 'rl', 'physics', 'hardware'):
         for path in sorted((REPO / 'decision_making' / folder).rglob('*')):
+            # Downloaded policy staging is generated data, never frozen source.
+            if folder == 'hardware' and 'testable_models' in path.relative_to(REPO / 'decision_making' / folder).parts:
+                continue
             if path.is_file() and path.suffix in ('.py', '.xml', '.json', '.stl'):
                 files[str(path.relative_to(REPO))] = checksum(path)
     return digest(files)

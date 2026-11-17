@@ -65,7 +65,11 @@ def export(checkpoint_path, output_path):
             np.savez(str(temporary), **arrays)
             policy = Policy(temporary)
             with torch.no_grad():
-                expected = torch.tanh(network.actor(torch.tensor(np.array(observations)))).numpy()
+                # Hardware and PPOAgent.predict process one observation at a
+                # time. Batched GEMM can use different float32 accumulation and
+                # spuriously fail parity for deeper actors near the tolerance.
+                expected = np.array([torch.tanh(network.actor(torch.tensor(obs))).numpy()
+                                     for obs in observations])
             import time
             inference_started = time.perf_counter()
             actual = np.array([policy.predict(obs) for obs in observations]).reshape(-1, action_size)

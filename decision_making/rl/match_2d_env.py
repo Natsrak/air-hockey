@@ -10,7 +10,12 @@ class Match2DEnv(AirHockeyEnv):
     def __init__(self, *, episode_seconds=30., frame_skip=10,
                  limits=MotionLimits(), opponent_speed=1.5,
                  opponent_acceleration=7., render_mode=None, workspace=None, vary_serves=False, action_mode="xy", arrival_time_range_s=None,
-                 observation_schema="goal_v1", opponent_sensor=None):
+                 observation_schema="goal_v1", opponent_sensor=None,
+                 rejection_penalty_per_second=0.):
+        if (type(rejection_penalty_per_second) not in (int, float)
+                or not np.isfinite(rejection_penalty_per_second) or rejection_penalty_per_second < 0):
+            raise ValueError('rejection_penalty_per_second must be finite and nonnegative')
+        self.rejection_penalty_per_second = float(rejection_penalty_per_second)
         if not all(np.isfinite(v) and v > 0 for v in
                    (episode_seconds, opponent_speed, opponent_acceleration)):
             raise ValueError('Duration and opponent motion limits must be positive and finite')
@@ -109,6 +114,11 @@ class Match2DEnv(AirHockeyEnv):
         self.initial_server = options['server']
         self.initial_serve_position = list(options.get('puck_position', self.serve_positions[self.initial_server]))
         self.command_count = self.rejected_commands = 0
+        self.rejection_reasons = {}
+        self.path_length_m = self.stationary_seconds = 0.
+        self.contact_count = 0
+        self._robot_contact = False
+        self.goal_reward_total = self.rejection_penalty_total = 0.
         self.elapsed = 0.
         self.controller_mode = 'defend'
         obs, _ = super().reset(seed=seed, options=options)
@@ -155,6 +165,10 @@ class Match2DEnv(AirHockeyEnv):
                     if self._finished else None)
         if self.action_mode in ('xy_velocity', 'xy_velocity_time'):
             info.update(command_count=self.command_count, rejected_commands=self.rejected_commands)
+        info.update(rejection_reasons=dict(self.rejection_reasons), path_length_m=self.path_length_m,
+                    stationary_seconds=self.stationary_seconds, contact_count=self.contact_count,
+                    contacted=self.contact_count > 0, goal_reward_total=self.goal_reward_total,
+                    rejection_penalty_total=self.rejection_penalty_total)
         return info
 
     def step(self, action):
@@ -173,6 +187,11 @@ class Match2DEnv(AirHockeyEnv):
         else:
             target = self.bounds[:, 0] + (np.clip(action, -1, 1) + 1) * .5 * np.diff(self.bounds)[:, 0]
         accepted = self.motion.command(target)
+        from .motion_diagnostics import command_reason
+        reason = command_reason(self.motion, target, accepted)
+        if not accepted:
+            self.rejection_reasons[reason] = self.rejection_reasons.get(reason, 0) + 1
+        started = self.elapsed
         self.command_count += 1
         self.rejected_commands += int(not accepted)
         self.opponent_motion.command(self._opponent_target(self.physics.get_state()))
@@ -180,9 +199,17 @@ class Match2DEnv(AirHockeyEnv):
         goal = scorer = goal_state = None
         reward = 0.
         for _ in range(self.frame_skip):
+            before = self.physics.get_state()
             robot, _ = self.motion.advance(self.dt)
             opponent, _ = self.opponent_motion.advance(self.dt)
             state = self.physics.step(mallet_target=tuple(robot), opponent_target=tuple(opponent))
+            distance = float(np.hypot(state['mallet_x']-before['mallet_x'], state['mallet_y']-before['mallet_y']))
+            self.path_length_m += distance
+            self.stationary_seconds += self.dt * int(distance / self.dt < .005)
+            pair = {self.physics.model.geom('puck_geom').id, self.physics.model.geom('mallet_geom').id}
+            contact = any({c.geom1, c.geom2} == pair and c.dist <= 0 for c in self.physics.data.contact)
+            self.contact_count += int(contact and not self._robot_contact)
+            self._robot_contact = contact
             self.elapsed += self.dt
             goal = self.physics.check_goal()
             if goal is not None:
@@ -193,11 +220,18 @@ class Match2DEnv(AirHockeyEnv):
                 self.goal_conceded = not self.goal_scored
                 reward = 1. if self.goal_scored else -1.
                 self._serve(goal)
+                self._robot_contact = False
                 break
             if self.elapsed >= self.episode_seconds - 1e-10:
                 break
         self.steps += 1
+        goal_reward = reward
+        penalty = -self.rejection_penalty_per_second * (self.elapsed-started) if not accepted else 0.
+        reward += penalty
+        self.goal_reward_total += goal_reward
+        self.rejection_penalty_total += penalty
         self._finished = self.elapsed >= self.episode_seconds - 1e-10
         info = self._info(goal, scorer, goal_state)
         info['command_accepted'] = accepted
+        info.update(command_reason=reason, goal_reward=goal_reward, rejection_penalty=penalty)
         return self._observation(), reward, False, self._finished, info

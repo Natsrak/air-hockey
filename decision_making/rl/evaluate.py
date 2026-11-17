@@ -152,6 +152,11 @@ def evaluate(agent, env, seeds: Sequence[int], *, reset_options=None,
                     episode_records[-1].update(outcome=info['outcome'],
                         initial_server=info['initial_server'], initial_serve_position=info['initial_serve_position'],
                         score_difference=info['goals_scored']-info['goals_conceded'])
+                    for key in ('command_count', 'rejected_commands', 'rejection_reasons',
+                                'path_length_m', 'stationary_seconds', 'contact_count',
+                                'goal_reward_total', 'rejection_penalty_total', 'elapsed_seconds'):
+                        if key in info:
+                            episode_records[-1][key] = info[key]
                 if 'scenario' in info.get('shot', {}):
                     episode_records[-1].update(info['shot'])
                     episode_records[-1].update({k: info[k] for k in (
@@ -195,6 +200,9 @@ def evaluate(agent, env, seeds: Sequence[int], *, reset_options=None,
                        mean_score_difference=sum(r['goals_scored'] - r['goals_conceded']
                                                  for r in match_results) / count,
                        timeout_rate=0.)
+        for key in ('path_length_m', 'stationary_seconds', 'contact_count', 'goal_reward_total', 'rejection_penalty_total'):
+            if all(key in r for r in match_results):
+                metrics['mean_'+key] = float(np.mean([r[key] for r in match_results]))
     for category in sorted({s['shot_type'] for s in shots}):
         group = [s for s in shots if s['shot_type'] == category]
         metrics[f'{category}_success_rate'] = sum(
