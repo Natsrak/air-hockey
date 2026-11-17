@@ -103,6 +103,9 @@ def stage_result(root, stage):
 
 
 def build_tasks(c, root, stage):
+    if c.get('workflow', {}).get('type') == 'velocity-recovery' and stage == 'interception-confirm':
+        return [dict(kind='train', config=task_config(c, 'interception', 1000000, seed),
+                     initialization=initialization()) for seed in c['confirmation_seeds']]
     if c.get('workflow', {}).get('type') == 'scoring-comparison':
         from .scoring_campaigns import tasks
         return tasks(c, root, stage)
@@ -208,6 +211,8 @@ def submission_command(root, stage, count, c):
         command += ['--account', s['account']]
     if s.get('gres'):
         command += ['--gres', s['gres']]
+    if s.get('nice'):
+        command += ['--nice=' + str(s['nice'])]
     command += ['decision_making/cluster/campaign.sbatch', '--root', str(root), '--stage', stage]
     return shlex.join(command)
 
