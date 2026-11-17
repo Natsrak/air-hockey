@@ -1,0 +1,190 @@
+"""Controller behavior tests; no Slurm commands or email are sent."""
+import importlib.util
+import json
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+spec = importlib.util.spec_from_file_location('controller', Path(__file__).with_name('controller.py'))
+m = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(m)
+
+
+class ControllerTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.home = Path(self.temp.name)
+        self.repo = self.home / 'repo'
+        self.root = self.repo / 'runs' / 'example'
+        self.root.mkdir(parents=True)
+        self.directory = self.home / 'state' / 'example'
+        self.directory.mkdir(parents=True)
+        self.frozen = dict(code_fingerprint=m.fingerprint(self.repo), slurm={'partition': 'test'})
+        m.write(self.root / 'campaign.json', self.frozen)
+        m.write(self.directory / 'config.json', dict(name='example', repo=str(self.repo),
+            root=str(self.root), email='test@example.com', partition='test',
+            campaign_sha256=m.hashlib.sha256((self.root / 'campaign.json').read_bytes()).hexdigest()))
+        self.c = m.Controller(self.directory)
+        self.jobs = []
+        self.queue = patch.object(m, 'queue', side_effect=lambda: self.jobs).start()
+        self.addCleanup(patch.stopall)
+        self.callback = patch.object(self.c, 'callback').start()
+        self.notify = patch.object(self.c, 'notify').start()
+        self.submit = patch.object(self.c, 'submit', return_value='123').start()
+        self.commands = []
+        patch.object(self.c, 'campaign', side_effect=self.campaign).start()
+
+    def campaign(self, command, stage):
+        self.commands.append((command, stage))
+        if command == 'collect':
+            m.write(self.root / stage / 'collected.json', {})
+            return '{}'
+        self.manifest(stage, ['pending', 'pending'])
+        return f'sbatch -p test --cpus-per-task=8 --array=0-1 decision_making/cluster/campaign.sbatch --root {self.root} --stage {stage}\n'
+
+    def manifest(self, stage, states):
+        directory = self.root / stage
+        directory.mkdir(exist_ok=True)
+        m.write(directory / 'tasks.json', {'tasks': [{} for _ in states]})
+        for i, state in enumerate(states):
+            if state != 'pending':
+                attempt = directory / f'task_{i:04d}' / 'attempt_0000'
+                attempt.mkdir(parents=True)
+                m.write(attempt / 'status.json', {'state': state})
+
+    def collected(self, stage, **extra):
+        (self.root / stage).mkdir(exist_ok=True)
+        m.write(self.root / stage / 'collected.json', extra)
+
+    def test_starts_next_stage_with_slurm_options_before_script(self):
+        self.collected('pilot')
+        self.c.tick()
+        self.assertEqual(self.commands, [('prepare', 'interception-search')])
+        argv, kind, stage = self.submit.call_args.args
+        self.assertLess(argv.index('--export=ALL'), argv.index('decision_making/cluster/campaign.sbatch'))
+        self.assertIn('--cpus-per-task=8', argv)
+        self.callback.assert_called_once_with(['123'], [])
+
+    def test_adopts_partial_active_array_without_resubmission(self):
+        self.manifest('pilot', ['complete', 'running'])
+        self.jobs = [dict(job_id=124, array_job_id={'set': True, 'number': 123},
+            command=str(self.repo / 'decision_making/cluster/campaign.sbatch'),
+            current_working_directory=str(self.repo),
+            submit_line=f'sbatch campaign.sbatch --root {self.root} --stage pilot')]
+        self.c.tick()
+        self.assertEqual(self.c.state['submissions'][0]['job_id'], '123')
+        self.submit.assert_not_called()
+        self.callback.assert_called_once_with(['123'], self.jobs)
+
+    def test_collection_then_next_stage(self):
+        self.manifest('pilot', ['complete', 'complete'])
+        self.c.tick()
+        self.assertEqual(self.commands, [('collect', 'pilot'), ('prepare', 'interception-search')])
+
+    def test_failed_or_disappeared_tasks_stop(self):
+        for states in (['complete', 'failed'], ['complete', 'pending'], ['running', 'pending']):
+            with self.subTest(states=states), tempfile.TemporaryDirectory() as alternate:
+                old = self.root
+                self.root = Path(alternate)
+                m.write(self.root / 'campaign.json', self.frozen)
+                self.c.config['root'] = str(self.root)
+                self.c.state['mode'] = 'active'
+                self.manifest('pilot', states)
+                with self.assertRaisesRegex(RuntimeError, 'no active Slurm jobs'):
+                    self.c.tick()
+                self.assertEqual(self.c.state['mode'], 'blocked')
+                self.root = old
+        self.submit.assert_not_called()
+
+    def test_previously_submitted_pending_tasks_are_not_retried(self):
+        self.manifest('pilot', ['pending', 'pending'])
+        self.c.state['submissions'].append(dict(stage='pilot', status='submitted', job_id='99'))
+        with self.assertRaisesRegex(RuntimeError, 'no automatic retry'):
+            self.c.tick()
+        self.submit.assert_not_called()
+
+    def test_uncertain_submission_stops_after_restart(self):
+        self.c.state['submissions'].append(dict(stage='pilot', status='uncertain', token='lost'))
+        self.c.save('intent')
+        recovered = m.Controller(self.directory)
+        with patch.object(recovered, 'notify'), self.assertRaisesRegex(RuntimeError, 'Uncertain submission'):
+            recovered.tick()
+        self.submit.assert_not_called()
+
+    def test_qualification_failure_stops(self):
+        self.collected('pilot', target_met=False)
+        with self.assertRaisesRegex(RuntimeError, 'qualification target unmet'):
+            self.c.tick()
+        self.submit.assert_not_called()
+
+    def test_changed_fingerprint_stops(self):
+        folder = self.repo / 'decision_making' / 'rl'
+        folder.mkdir(parents=True)
+        (folder / 'changed.py').write_text('changed = True\n')
+        with self.assertRaisesRegex(RuntimeError, 'fingerprint changed'):
+            self.c.tick()
+        self.submit.assert_not_called()
+
+    def test_changed_configuration_stops(self):
+        m.write(self.root / 'campaign.json', dict(self.frozen, pilot_steps=100))
+        with self.assertRaisesRegex(RuntimeError, 'configuration changed'):
+            self.c.tick()
+
+    def test_paused_and_blocked_do_not_advance(self):
+        for mode in ('paused', 'blocked', 'complete'):
+            self.c.state['mode'] = mode
+            self.c.tick()
+        self.submit.assert_not_called()
+        self.queue.assert_not_called()
+
+    def test_final_completion_notifies_once(self):
+        for stage in m.STAGES:
+            self.collected(stage)
+        self.c.tick()
+        self.c.tick()
+        self.assertEqual(self.c.state['mode'], 'complete')
+        self.notify.assert_called_once()
+
+    def test_match_enabled_continues_past_return_test(self):
+        self.frozen['match'] = {}
+        # Actual match configuration is nonempty, as in frozen campaigns.
+        self.frozen['match']['enabled'] = True
+        m.write(self.root / 'campaign.json', self.frozen)
+        self.c.config['campaign_sha256'] = m.hashlib.sha256((self.root / 'campaign.json').read_bytes()).hexdigest()
+        for stage in m.STAGES:
+            self.collected(stage)
+        self.c.tick()
+        self.assertEqual(self.commands, [('prepare', 'match-pilot')])
+
+    def test_submit_persists_intent_before_scheduler_and_id_after(self):
+        def scheduler(argv, **kwargs):
+            state = m.read(self.directory / 'state.json')
+            self.assertEqual(state['submissions'][-1]['status'], 'uncertain')
+            return '4321;cluster\n'
+        with patch.object(m, 'run', side_effect=scheduler):
+            result = m.Controller.submit(self.c, ['--wrap', 'true'], 'training', 'pilot')
+        self.assertEqual(result, '4321')
+        self.assertEqual(m.read(self.directory / 'state.json')['submissions'][-1]['job_id'], '4321')
+
+    def test_scheduler_timeout_retains_uncertain_intent(self):
+        with patch.object(m, 'run', side_effect=TimeoutError('scheduler timeout')):
+            with self.assertRaises(TimeoutError):
+                m.Controller.submit(self.c, ['--wrap', 'true'], 'training', 'pilot')
+        self.assertEqual(m.read(self.directory / 'state.json')['submissions'][-1]['status'], 'uncertain')
+
+    def test_live_callback_is_not_duplicated(self):
+        self.c.state['controllers'].append(dict(job_id='123', status='submitted'))
+        m.Controller.callback(self.c, ['987'], [dict(job_id=123)])
+        self.submit.assert_not_called()
+
+    def test_callback_uses_afterany_and_failure_email(self):
+        m.Controller.callback(self.c, ['987'], [])
+        args = self.submit.call_args.args[0]
+        self.assertIn('--dependency=afterany:987', args)
+        self.assertIn('--mail-type=FAIL', args)
+
+
+if __name__ == '__main__':
+    unittest.main()

@@ -1,0 +1,87 @@
+# Unattended velocity campaigns
+
+This standard-library controller runs on Duke's cluster. It lives outside the
+frozen training checkouts and never changes source, configuration, training
+budgets, qualification thresholds, or task retry flags. The production instances
+manage only velocity v1 and v2. Existing arrays are adopted by checkout, campaign
+root, and stage, rather than by their sometimes ambiguous job names.
+
+## Use on the cluster
+
+```bash
+ssh kdb98@login.cs.duke.edu
+cd /usr/project/xtmp/kdb98/campaign_automation
+python3 controller.py status --name xy_velocity_v1
+python3 controller.py status --name xy_velocity_v2
+python3 controller.py pause --name xy_velocity_v1
+python3 controller.py resume --name xy_velocity_v1
+```
+
+Pausing allows current training to finish but prevents the controller from
+submitting further work. Resume collects finished work and continues. Each
+campaign advances independently through the stages enabled in its frozen config,
+including match testing. Your laptop and SSH connection can disconnect.
+
+`start` registers a campaign on first use and is idempotent afterwards:
+
+```bash
+python3 controller.py start --name xy_velocity_v1 \
+  --repo /usr/project/xtmp/kdb98/ECE459/xy_velocity_v1 \
+  --root /usr/project/xtmp/kdb98/ECE459/xy_velocity_v1/decision_making/runs/xy_velocity_v1_campaign \
+  --email kdb98@duke.edu
+```
+
+For v2, substitute `xy_velocity_v2` in each location. Do not register the same
+root with another installation of the controller, or submit its stages manually
+while automation is active. Pause first if you need to intervene.
+
+## Execution and failures
+
+Each short controller allocation prepares and submits a stage, then submits its
+successor with `afterany` dependency on the entire array. It does not keep a CPU
+allocated while training runs. Submission uses argument lists, with Slurm options
+before the batch script, and removes inherited Slurm/SBATCH environment overrides.
+Preparation and collection always use the original checkout's Python environment.
+
+The controller checks both frozen source and configuration hashes. It skips
+collected stages and validates qualification before advancing. After an array
+finishes, all manifest tasks must be complete before collection. A failed,
+interrupted, or missing task blocks that campaign; tasks are never retried
+automatically. Fixing such a failure is a separate operator action. A healthy
+campaign continues independently.
+
+`state/NAME/state.json` contains mode, stage, submission IDs, callback IDs, and the
+latest error. `events.jsonl` records durable transitions. Batch controller logs
+are `state/NAME/controller-JOBID.out` and `.err`. Training logs remain in the
+original checkout. `status` is read-only.
+
+An intent is atomically saved and fsynced before every sbatch call. If its outcome
+is uncertain, the controller stops instead of risking another submission. An
+operator must inspect the journal token (`campaign-auto:TOKEN` in the job's Slurm
+comment), `squeue`, and `sacct` before repairing that journal record. Confirmed
+submissions must retain their job ID. Never delete an uncertain intent simply to
+make resume proceed. Cancelled/crashed callbacks can be restarted with `start`;
+already-submitted training is adopted, never blindly repeated.
+
+Notifications go to `kdb98@duke.edu` only on campaign completion or an actionable
+stop. Slurm FAIL mail covers controller crashes and failures to submit mail.
+Mail acceptance by the cluster is logged; inbox receipt must be checked by the
+recipient. `test-email --name NAME` submits a delivery-test message. Gmail is a
+fallback if Duke delivery is shown to fail; pause and update the instance email
+before resuming, noting already queued callbacks retain their Slurm mail address.
+
+## Validation
+
+```bash
+python3 -m unittest discover -s tools/campaign_automation -p 'test_*.py' -v
+```
+
+The tests mock Slurm and email, covering adoption, partial arrays, progression,
+failure stops, fingerprint/configuration changes, uncertain submissions, callback
+deduplication, pause, match continuation, and completion notification.
+
+`smoke_setup.py NEW_DIRECTORY` creates an isolated fake campaign with two tiny
+two-task arrays and two-second placeholder tasks, exercising actual scheduling,
+collection, successor submission, and email without training a policy. Add
+`--fail` to exercise the real failure stop. Its fixtures never point at production
+campaigns. Production state and smoke artifacts exist only on the cluster.
