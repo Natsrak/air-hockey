@@ -2,8 +2,8 @@
 # Run on your Mac: bash decision_making/cluster/setup_hardware.sh NETID hardware_v1
 set -euo pipefail
 
-usage() { echo "Usage: bash decision_making/cluster/setup_hardware.sh NETID NEW_DIR [CONFIG_DIR]" >&2; }
-[[ $# == 2 || $# == 3 ]] || { usage; exit 2; }
+usage() { echo "Usage: bash decision_making/cluster/setup_hardware.sh NETID NEW_DIR [CONFIG_DIR [--reuse-resources]]" >&2; }
+[[ $# == 2 || $# == 3 || $# == 4 ]] || { usage; exit 2; }
 [[ "$1" =~ ^[a-zA-Z][a-zA-Z0-9_-]*$ ]] || {
     echo 'NETID must start with a letter and contain only letters, digits, underscores, or hyphens.' >&2
     exit 2
@@ -19,7 +19,13 @@ remote="/usr/project/xtmp/$netid/ECE459/$2"
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 config_dir="${3:-$root/decision_making/runs/hardware_config}"
 setup_mode=legacy
-[[ $# == 3 ]] && setup_mode=benchmark
+[[ $# -ge 3 ]] && setup_mode=benchmark
+if [[ $# == 4 ]]; then
+    [[ "$4" == --reuse-resources ]] || { usage; exit 2; }
+    setup_mode=reuse
+fi
+campaign_name=hardware_campaign
+[[ "$setup_mode" == reuse ]] && campaign_name="${2}_campaign"
 for command in ssh rsync; do
     command -v "$command" >/dev/null || { echo "Missing command: $command" >&2; exit 1; }
 done
@@ -62,6 +68,7 @@ if [[ "$2" == benchmark ]]; then
     echo "Benchmark setup complete; campaign has not been frozen."
     exit 0
 fi
+if [[ "$2" == legacy ]]; then
 "$PYTHON" - <<'PY'
 import json
 from pathlib import Path
@@ -72,10 +79,15 @@ config['slurm']['concurrency'] = 9
 path.write_text(json.dumps(config, indent=2) + '\n')
 print('Campaign SLURM settings:', json.dumps(config['slurm']))
 PY
+fi
+campaign_root="$PWD/decision_making/runs/hardware_campaign"
+if [[ "$2" == reuse ]]; then
+    campaign_root="$PWD/decision_making/runs/${1##*/}_campaign"
+fi
 echo 'Preparing pilot (no jobs will be submitted):'
 "$PYTHON" -m decision_making.cluster.campaign prepare \
     --config decision_making/runs/hardware_config/campaign.json \
-    --root "$PWD/decision_making/runs/hardware_campaign" --stage pilot
+    --root "$campaign_root" --stage pilot
 REMOTE
 
 if [[ "$setup_mode" == benchmark ]]; then
@@ -87,7 +99,7 @@ export PYTHON="\$PWD/.venv/bin/python"
 
 Benchmark each allocation (1 is the serial reference):
 for CPUS in 1 2 4 8; do
-  sbatch -p compsci --cpus-per-task=\$CPUS --mem=8G --time=02:00:00 \
+  sbatch --job-name=$2-bench-\$CPUS -p compsci --cpus-per-task=\$CPUS --mem=8G --time=02:00:00 \
     decision_making/cluster/benchmark_velocity.sbatch \$CPUS
  done
 
@@ -116,7 +128,7 @@ ssh $cluster
 cd $remote
 export REPO_ROOT="\$PWD"
 export PYTHON="\$PWD/.venv/bin/python"
-export CAMPAIGN_ROOT="\$PWD/decision_making/runs/hardware_campaign"
+export CAMPAIGN_ROOT="\$PWD/decision_making/runs/$campaign_name"
 
 Run the sbatch command printed above in that shell. Then monitor:
 
@@ -137,7 +149,8 @@ STAGE=interception-search
 "\$PYTHON" -m decision_making.cluster.campaign report --root "\$CAMPAIGN_ROOT"
 
 Stage order: interception-search, interception-confirm, parents, return-search,
-return-confirm, pool, test. Inspect each report before continuing.
+return-confirm, pool, test; then, if matches are enabled: match-pilot, match-search,
+match-confirm, match-pool, match-test. Inspect each report before continuing.
 
 Keep this checkout unchanged through the final test. For another code revision,
 run this setup script on your Mac with a new directory name.

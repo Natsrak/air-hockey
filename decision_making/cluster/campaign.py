@@ -81,6 +81,8 @@ def resolve_campaign(path):
 def task_config(c, kind, steps, seed, template=None):
     config = copy.deepcopy(template or c[kind]['config'])
     config['seed'] = seed
+    if 'curriculum' in config:
+        config['curriculum']['reference_steps'] = steps
     config['training'].update(total_steps=steps,
         evaluation_seed_start=c['evaluation']['development']['seed_start'],
         evaluation_episodes=c['evaluation']['development']['episodes'])
@@ -194,7 +196,8 @@ def expand_trials(tasks, seed):
 def submission_command(root, stage, count, c):
     s = c['slurm']
     throttle = f'%{s["concurrency"]}' if s['concurrency'] else ''
-    command = ['sbatch', '-p', s['partition'], f'--cpus-per-task={s["cpus"]}',
+    job_name = ''.join(ch if ch.isalnum() or ch in '-_' else '_' for ch in (Path(root).name+'-'+stage))
+    command = ['sbatch', '--job-name='+job_name, '--output=slurm-%x-%A_%a.out', '-p', s['partition'], f'--cpus-per-task={s["cpus"]}',
                f'--mem={s["mem_gb"]}G', f'--time={s["time"]}',
                f'--array=0-{count-1}{throttle}']
     if s.get('account'):

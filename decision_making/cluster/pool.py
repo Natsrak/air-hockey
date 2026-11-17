@@ -62,6 +62,10 @@ def summarize(records, bootstrap_samples=1000):
                                        for server in sorted({r['initial_server'] for r in records})}
     result['by_shot'] = {kind: aggregate([r for r in records if r['shot_type'] == kind])
                          for kind in sorted({r['shot_type'] for r in records})}
+    possession = [r for r in records if r.get('possession_mode')]
+    if possession:
+        result['by_possession_mode'] = {kind: aggregate([r for r in possession if r['possession_mode'] == kind])
+                                        for kind in sorted({r['possession_mode'] for r in possession})}
     if 'scenario' in records[0]:
         result['by_scenario'] = {kind: aggregate([r for r in records if r['scenario'] == kind])
                                  for kind in sorted({r['scenario'] for r in records})}

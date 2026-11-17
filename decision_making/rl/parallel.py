@@ -6,15 +6,23 @@ import torch
 from .rollout_buffer import Transition
 
 
-def _worker(connection, config, seed):
+def _worker(connection, config, seed, completed_steps):
     env = None
     try:
         torch.set_num_threads(1)
         from .train_ppo import make_env
         env = make_env(config)
+        if 'curriculum' in config:
+            from .curriculum import apply
+            apply(env, config['curriculum'], completed_steps)
         connection.send(('ok', env.reset(seed=seed)[0]))
         while True:
             action = connection.recv()
+            if isinstance(action, dict):
+                from .curriculum import apply
+                apply(env, config['curriculum'], action['completed_steps'])
+                connection.send(('ok', None))
+                continue
             if action is None:
                 break
             obs, reward, terminated, truncated, info = env.step(action)
@@ -31,7 +39,7 @@ def _worker(connection, config, seed):
 
 
 class RolloutWorkers:
-    def __init__(self, config, count):
+    def __init__(self, config, count, completed_steps=0):
         context = mp.get_context('spawn')
         self.connections, self.processes = [], []
         self.returns = np.zeros(count)
@@ -39,7 +47,7 @@ class RolloutWorkers:
         try:
             for i in range(count):
                 parent, child = context.Pipe()
-                process = context.Process(target=_worker, args=(child, config, (config['seed']+i) % 2**32))
+                process = context.Process(target=_worker, args=(child, config, (config['seed']+i) % 2**32, completed_steps))
                 process.start()
                 child.close()
                 self.connections.append(parent)
@@ -57,6 +65,12 @@ class RolloutWorkers:
         if status != 'ok':
             raise RuntimeError(payload)
         return payload
+
+    def set_progress(self, completed_steps):
+        for connection in self.connections:
+            connection.send(dict(completed_steps=completed_steps))
+        for connection in self.connections:
+            self.receive(connection)
 
     def collect(self, agent, steps):
         completed = []
@@ -84,7 +98,10 @@ class RolloutWorkers:
                 self.lengths[i] += 1
                 if terminated or truncated:
                     completed.append(dict(return_=self.returns[i], length=int(self.lengths[i]),
-                                          success=bool(info.get('is_success', False))))
+                                          success=bool(info.get('is_success', False)),
+                                          curriculum_phase=info.get('curriculum_phase'),
+                                          contacted=bool(info.get('contacted',info.get('is_success',False))),
+                                          successful_return=bool(info.get('successful_return',False))))
                     completed[-1]['return'] = completed[-1].pop('return_')
                     self.returns[i] = self.lengths[i] = 0
             steps -= count

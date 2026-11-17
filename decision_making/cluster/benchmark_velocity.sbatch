@@ -1,5 +1,6 @@
 #!/bin/bash
 #SBATCH --job-name=velocity-benchmark
+#SBATCH --output=slurm-%x-%j.out
 set -euo pipefail
 source decision_making/cluster/common.sh
 "$PYTHON" -m decision_making.cluster.benchmark_velocity \

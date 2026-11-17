@@ -14,6 +14,8 @@ class Return2DEnv(Interception2DEnv):
     There is no opponent yet; this is a bridge from interception to match play.
     """
 
+    supports_recovery = True
+
     def __init__(self, **kwargs):
         if kwargs.get('continuous', False):
             raise ValueError('return_2d does not support automatic continuous-shot recovery')

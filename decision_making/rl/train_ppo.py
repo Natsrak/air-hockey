@@ -77,7 +77,7 @@ def _resolve_config(config: dict[str, Any], *, checkpoint=False) -> dict[str, An
         limits.setdefault('max_acceleration_x', motor)
         limits.setdefault('max_acceleration_y', motor)
     allowed = {'interface_version', 'environment', 'seed', 'environment_kwargs',
-               'network', 'ppo', 'training', 'early_stopping', 'execution'}
+               'network', 'ppo', 'training', 'early_stopping', 'execution', 'curriculum'}
     if set(config) - allowed:
         raise ValueError(f'Unknown configuration keys: {set(config) - allowed}')
     action_mode = config.get('environment_kwargs', {}).get('action_mode', 'xy')
@@ -108,6 +108,11 @@ def _resolve_config(config: dict[str, Any], *, checkpoint=False) -> dict[str, An
             raise ValueError('Invalid execution settings')
         for key, value in execution.items():
             integer(value, 'execution.'+key)
+    if 'curriculum' in config:
+        from .curriculum import validate
+        validate(config['curriculum'], config['environment'])
+        if config.get('environment_kwargs', {}).get('continuous', False) or not config.get('environment_kwargs', {}).get('scenario_mixture'):
+            raise ValueError('Curriculum requires non-continuous scenario environments')
     integer(config.get('seed'), 'seed', 0)
     if config['seed'] >= 2**32:
         raise ValueError('seed must be below 2**32 for NumPy global seeding')
@@ -185,7 +190,7 @@ def _resolve_config(config: dict[str, Any], *, checkpoint=False) -> dict[str, An
     # Opt-in keys must not alter resolved legacy checkpoint configurations.
     if not isinstance(kwargs, dict):
         raise ValueError('Invalid environment_kwargs')
-    for key in ('workspace', 'scenario_mixture', 'action_mode'):
+    for key in ('workspace', 'scenario_mixture', 'action_mode', 'possession_stationary_probability'):
         if key in kwargs and config['environment'] in ('interception_2d', 'return_2d'):
             defaults[key] = None
     if not isinstance(kwargs, dict) or set(kwargs) - set(defaults):
@@ -204,8 +209,8 @@ def _resolve_config(config: dict[str, Any], *, checkpoint=False) -> dict[str, An
     if defaults.get('scenario_mixture') is not None:
         from .hardware_scenarios import validate_mixture
         validate_mixture(defaults['scenario_mixture'])
-        if config['environment'] == 'interception_2d' and set(defaults['scenario_mixture']) - {'ordinary', 'fast'}:
-            raise ValueError('Interception scenarios must be incoming shots')
+        if config['environment'] == 'interception_2d' and set(defaults['scenario_mixture']) - {'ordinary', 'fast', 'possession'}:
+            raise ValueError('Interception scenarios support incoming shots and possession')
     integer(defaults['frame_skip'], 'frame_skip')
     number(defaults['episode_seconds'], 'episode_seconds', strict=True)
     number(defaults['defense_y'], 'defense_y')
@@ -353,6 +358,9 @@ def collect_rollout(agent, env, observation, episode_return: float,
                 'success': bool(info.get('is_success', False)),
                 'outcome': info.get('outcome'),
                 'terminated': bool(terminated), 'truncated': bool(truncated),
+                'curriculum_phase': info.get('curriculum_phase'),
+                'contacted': bool(info.get('contacted', info.get('is_success', False))),
+                'successful_return': bool(info.get('successful_return', False)),
             })
             observation, _ = env.reset()
             episode_return, episode_length = 0.0, 0
@@ -514,9 +522,6 @@ def train(config: dict[str, Any], resume: Path | None = None, *,
     try:
         torch.set_num_threads(1)
         env = make_env(config)
-        if config.get('execution', {}).get('rollout_workers', 1) > 1:
-            from .parallel import RolloutWorkers
-            workers = RolloutWorkers(config, config['execution']['rollout_workers'])
         evaluation_env = make_env(config)
         agent = PPOAgent(env.observation_space.shape[0], env.action_space.shape[0],
                          config, device=device)
@@ -530,6 +535,13 @@ def train(config: dict[str, Any], resume: Path | None = None, *,
             best_score_difference = restored.get('best_score_difference', -float('inf'))
             early_stopping_streak = restored['early_stopping_streak']
             transfer_provenance = restored.get('transfer_provenance')
+        if 'curriculum' in config:
+            from .curriculum import apply
+            apply(env, config['curriculum'], environment_steps)
+            observation, _ = env.reset(seed=seed)
+        if config.get('execution', {}).get('rollout_workers', 1) > 1:
+            from .parallel import RolloutWorkers
+            workers = RolloutWorkers(config, config['execution']['rollout_workers'], environment_steps)
         run = create_run_directory(config, output_root=output_root,
                                    device=device, resumed_from=resume)
         print(f'Run directory: {run}', flush=True)
@@ -594,12 +606,23 @@ def train(config: dict[str, Any], resume: Path | None = None, *,
                     break
                 steps = min(config['ppo']['rollout_steps'],
                             settings['total_steps'] - environment_steps)
+                curriculum_info = None
+                if 'curriculum' in config:
+                    from .curriculum import apply
+                    phase_index, phase_settings = apply(env, config['curriculum'], environment_steps)
+                    if workers is not None:
+                        workers.set_progress(environment_steps)
+                    curriculum_info = dict(environment_steps=environment_steps, phase=phase_index, **phase_settings)
                 phase_start = time.perf_counter()
                 if workers is not None:
                     completed = workers.collect(agent, steps)
                 else:
                     observation, episode_return, episode_length, completed = collect_rollout(
                         agent, env, observation, episode_return, episode_length, steps)
+                if curriculum_info is not None:
+                    curriculum_info['episodes'] = completed
+                    with (run/'curriculum.jsonl').open('a') as phase_log:
+                        phase_log.write(json.dumps(curriculum_info)+'\n')
                 phase_seconds['rollout'] += time.perf_counter()-phase_start
                 phase_start = time.perf_counter()
                 metrics = agent.update()

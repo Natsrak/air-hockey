@@ -9,7 +9,7 @@ from decision_making.rl.interception_env import InterceptionEnv
 
 class Interception2DEnv(InterceptionEnv):
     """XY targets passed through a coordinated CoreXY cubic planner."""
-    def __init__(self, *, workspace=None, scenario_mixture=None, action_mode="xy", **kwargs):
+    def __init__(self, *, workspace=None, scenario_mixture=None, action_mode="xy", possession_stationary_probability=.5, **kwargs):
         from dataclasses import replace
         from decision_making.physics.gantry_motion import MotionLimits
         from .hardware_scenarios import operating_bounds, validate_mixture
@@ -17,6 +17,10 @@ class Interception2DEnv(InterceptionEnv):
         if fixed_bounds is not None:
             kwargs['limits'] = replace(kwargs.get('limits', MotionLimits()),
                                        x_min=float(fixed_bounds[0, 0]), x_max=float(fixed_bounds[0, 1]))
+        if not np.isfinite(possession_stationary_probability) or not 0 <= possession_stationary_probability <= 1:
+            raise ValueError('Invalid possession stationary probability')
+        self.possession_stationary_probability = possession_stationary_probability
+        self.supports_possession = True
         self.scenario_mixture = scenario_mixture
         self.scenario_launch_y = kwargs.get('launch_y_range', (.75, 1.15))
         self.scenario_stats = None

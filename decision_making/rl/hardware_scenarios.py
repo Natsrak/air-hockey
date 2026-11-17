@@ -61,7 +61,7 @@ def reset_scenario(env, seed, options):
     import gymnasium as gym
     gym.Env.reset(env, seed=seed)
     options = dict(options or {})
-    if set(options) - {'scenario', 'shot_type', 'fast_band', 'launch_speed'}:
+    if set(options) - {'scenario', 'shot_type', 'fast_band', 'launch_speed', 'possession_mode'}:
         raise ValueError('Scenario resets accept scenario, shot_type, fast_band and launch_speed only')
     rng = env.np_random
     kinds = list(env.scenario_mixture)
@@ -69,8 +69,13 @@ def reset_scenario(env, seed, options):
     kind = options.get('scenario') or rng.choice(kinds, p=weights/weights.sum())
     if kind not in SCENARIOS:
         raise ValueError('Unknown scenario')
-    if kind in ('possession', 'recovery') and env.observation_space.shape != (12,):
-        raise ValueError('Possession/recovery require return_2d')
+    if kind == 'possession' and not getattr(env, 'supports_possession', False):
+        raise ValueError('Possession requires a supported 2D environment')
+    if kind == 'recovery' and not getattr(env, 'supports_recovery', False):
+        raise ValueError('Recovery requires return_2d')
+    possession_mode = options.get('possession_mode')
+    if possession_mode is not None and (kind != 'possession' or possession_mode not in ('stationary','drifting')):
+        raise ValueError('Invalid possession_mode')
     env.scenario_stats = dict(contact_count=0, command_count=0, rejected_commands=0,
                               clearance_time=None, incoming_speed=None)
     env._contact_active = False
@@ -116,7 +121,9 @@ def reset_scenario(env, seed, options):
             if kind == 'possession':
                 if np.linalg.norm(position-mallet) <= env.contact_radius+.015:
                     continue
-                speed = 0. if rng.random() < .5 else rng.uniform(.02, .35)
+                stationary = (possession_mode == 'stationary' if possession_mode is not None
+                              else rng.random() < getattr(env, 'possession_stationary_probability', .5))
+                speed = 0. if stationary else rng.uniform(.02, .35)
                 angle = rng.uniform(-np.pi, np.pi)
                 velocity = speed*np.array([np.cos(angle), np.sin(angle)])
                 env.physics.reset(puck_position=position, puck_velocity=velocity, mallet_position=mallet)
@@ -156,5 +163,9 @@ def reset_scenario(env, seed, options):
     env.shot_counts = {'contact': 0, 'miss': 0, 'timeout': 0}
     env.shot_results = []
     env.shot_metadata = dict(scenario=kind, shot_type=shot, launch_speed=float(speed), fast_band=band)
+    if kind == 'possession':
+        env.shot_metadata['possession_mode'] = 'stationary' if speed == 0 else 'drifting'
+    if hasattr(env, 'curriculum_phase'):
+        env.scenario_stats['curriculum_phase'] = env.curriculum_phase
     env._preparing = False
     return env._observation(), env._info()
