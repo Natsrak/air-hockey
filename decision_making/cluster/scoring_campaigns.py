@@ -58,6 +58,9 @@ def generate(source_root, output, *, steps=1000000, episodes=None):
                                      campaign_sha256=dep_hash),
                      source_root=str(source_root), source_campaign_sha256=checksum(source_root/'campaign.json')))
         c['slurm']['concurrency'] = 0
+        # Scoring experiments are primary work even when their source was a
+        # lower-priority architecture comparison.
+        c['slurm']['nice'] = 0
         write(root/'campaign.json', c)
     write(output/'experiment.json', dict(format_version=1, source_root=str(source_root),
         campaigns={name:str(root) for name,root in roots.items()}, training_jobs=18, transitions=18*steps,

@@ -113,9 +113,11 @@ def test_reward_change_cannot_resume(tmp_path):
     with pytest.raises(ValueError):_resolve_config(dict(a,observation_schema=SCHEMA))
 
 
-def source_fixture(tmp_path):
+def source_fixture(tmp_path, hidden_sizes=None):
     root=tmp_path/'source';root.mkdir()
-    source=config('return_2d');agent=PPOAgent(12,2,source)
+    source=config('return_2d')
+    if hidden_sizes is not None:source['network']['hidden_sizes']=list(hidden_sizes)
+    agent=PPOAgent(12,2,source)
     checkpoint=root/'parent.pt'
     save_checkpoint(checkpoint,agent,source,environment_steps=0,update_count=0,best_success_rate=0)
     parent=dict(id='source:0',seed=0,config=source,checkpoint=str(checkpoint),checkpoint_sha256=checksum(checkpoint),validation=dict(mean_return=.2))
@@ -127,8 +129,12 @@ def source_fixture(tmp_path):
     return root
 
 
-def test_real_four_campaign_workflow(tmp_path):
-    roots=experiment.generate(source_fixture(tmp_path),tmp_path/'experiments',steps=16,episodes=2)
+@pytest.mark.parametrize('hidden_sizes', [(8,8), (128,128,128,128)])
+def test_real_four_campaign_workflow(tmp_path, hidden_sizes):
+    source=source_fixture(tmp_path,hidden_sizes)
+    frozen=read(source/'campaign.json');frozen['slurm']['nice']=1000;write(source/'campaign.json',frozen)
+    roots=experiment.generate(source,tmp_path/'experiments',steps=16,episodes=2)
+    assert all(read(r/'campaign.json')['slurm']['nice']==0 for r in roots.values())
     # Downstream can be generated before any scoring artifacts exist.
     with pytest.raises(ValueError,match='prerequisite'):
         experiment.tasks(read(roots['C']/'campaign.json'),roots['C'],'experiment-match')
@@ -136,6 +142,8 @@ def test_real_four_campaign_workflow(tmp_path):
         root=roots[name];c=read(root/'campaign.json')
         for stage in c['workflow']['stages']:
             tasks=campaign.prepare(None,root,stage)['tasks']
+            if stage in ('bridge-train','experiment-match'):
+                assert all(t['config']['network']['hidden_sizes']==list(hidden_sizes) for t in tasks)
             for i in range(len(tasks)):campaign.run_task(root,stage,i)
             campaign.collect(root,stage)
     for seed in experiment.SEEDS:

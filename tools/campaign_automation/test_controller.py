@@ -260,6 +260,22 @@ class ControllerTests(unittest.TestCase):
         self.notify.assert_called_once()
         self.assertEqual(self.c.state['mode'],'blocked')
 
+    def test_completed_return_artifacts_survive_later_match_failure(self):
+        root, dep = self.dependency()
+        dep['stages'] = ['pool', 'test']
+        checkpoint=root/'parent.pt';checkpoint.write_bytes(b'actor')
+        record=dict(candidates=[dict(checkpoint=str(checkpoint),
+                    checkpoint_sha256=m.hashlib.sha256(b'actor').hexdigest())],target_met=True)
+        for stage in dep['stages']:
+            (root/stage).mkdir()
+            m.write(root/stage/'collected.json',record)
+        (root/'match-pool').mkdir()
+        m.write(root/'match-pool/collected.json',dict(target_met=False))
+        upstream=self.home/'state'/'producer';upstream.mkdir()
+        m.write(upstream/'config.json',dict(root=str(root)))
+        m.write(upstream/'state.json',dict(mode='blocked',reason='match-pool qualification failed'))
+        self.assertTrue(self.c.dependency_ready(dep))
+
     def test_elapsed_mail_body(self):
         self.c.config['registered_at']=100
         with patch.object(m.time,'time',return_value=90161), patch.object(m,'run',return_value='') as run:
