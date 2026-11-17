@@ -8,6 +8,16 @@ import math
 import numpy as np
 
 
+def _exceeds_motion_limit(value, limit):
+    """Ignore double-precision roundoff at an otherwise valid physical limit.
+
+    Cubic extrema can round above the configured speed or acceleration cap.
+    This is much tighter than firmware tolerance and does not admit meaningful
+    overspeed or acceleration violations.
+    """
+    return value > limit and not math.isclose(value, limit, rel_tol=1e-12, abs_tol=1e-12)
+
+
 @dataclass(frozen=True)
 class MotionLimits:
     x_min: float = 0.059864
@@ -29,7 +39,8 @@ class CubicGantry1D:
 
     For fixed Y, both CoreXY motor velocities equal X velocity. Search follows
     the firmware's 10 ms geometric scan and eight bisections, without its float
-    tolerance. A rejected command leaves the previous trajectory running.
+    tolerance (only double-precision roundoff is tolerated). A rejected command
+    leaves the previous trajectory running.
     """
     def __init__(self, limits=MotionLimits()):
         self.limits = limits
@@ -76,8 +87,8 @@ class CubicGantry1D:
                 position_times.append(float(root.real))
         positions = [c[0]+s*(c[1]+s*(c[2]+s*c[3])) for s in position_times]
         lim = self.limits
-        valid = (max(speeds) <= lim.max_speed and
-                 max(accelerations) <= min(lim.max_acceleration, lim.max_acceleration_x) and
+        valid = (not _exceeds_motion_limit(max(speeds), lim.max_speed) and
+                 not _exceeds_motion_limit(max(accelerations), min(lim.max_acceleration, lim.max_acceleration_x)) and
                  min(positions) >= lim.x_min-1e-10 and
                  max(positions) <= lim.x_max+1e-10)
         return c if valid else None
@@ -152,14 +163,14 @@ class CubicGantry2D(CubicGantry1D):
                 vertex = -m[2]/(3*m[3])
                 if 0 < vertex < t:
                     times.append(vertex)
-            if max(abs(m[1]+s*(2*m[2]+3*s*m[3])) for s in times) > self.limits.max_speed:
+            if _exceeds_motion_limit(max(abs(m[1]+s*(2*m[2]+3*s*m[3])) for s in times), self.limits.max_speed):
                 return None
-            if max(abs(2*m[2]), abs(2*m[2]+6*t*m[3])) > self.limits.max_acceleration:
+            if _exceeds_motion_limit(max(abs(2*m[2]), abs(2*m[2]+6*t*m[3])), self.limits.max_acceleration):
                 return None
         for axis in range(2):
             a = c[:, axis]
             axis_limit = (self.limits.max_acceleration_x, self.limits.max_acceleration_y)[axis]
-            if max(abs(2*a[2]), abs(2*a[2]+6*t*a[3])) > axis_limit:
+            if _exceeds_motion_limit(max(abs(2*a[2]), abs(2*a[2]+6*t*a[3])), axis_limit):
                 return None
             times = [0., t]
             for root in np.roots([3*a[3], 2*a[2], a[1]]):
@@ -277,14 +288,14 @@ class VelocityGantry2D(CubicGantry2D):
                 vertex = -m[2]/(3*m[3])
                 if 0 < vertex < t:
                     times.append(vertex)
-            if max(abs(m[1]+s*(2*m[2]+3*s*m[3])) for s in times) > self.limits.max_speed:
+            if _exceeds_motion_limit(max(abs(m[1]+s*(2*m[2]+3*s*m[3])) for s in times), self.limits.max_speed):
                 return None
-            if max(abs(2*m[2]), abs(2*m[2]+6*t*m[3])) > self.limits.max_acceleration:
+            if _exceeds_motion_limit(max(abs(2*m[2]), abs(2*m[2]+6*t*m[3])), self.limits.max_acceleration):
                 return None
         for axis in range(2):
             a = c[:, axis]
             axis_limit = (self.limits.max_acceleration_x, self.limits.max_acceleration_y)[axis]
-            if max(abs(2*a[2]), abs(2*a[2]+6*t*a[3])) > axis_limit:
+            if _exceeds_motion_limit(max(abs(2*a[2]), abs(2*a[2]+6*t*a[3])), axis_limit):
                 return None
             times = [0., t]
             for root in np.roots([3*a[3], 2*a[2], a[1]]):
