@@ -213,7 +213,7 @@ def test_action_recipe_and_matched_native_initialization(action_comparison):
             assert config['training']['total_steps'] == 1000000
             assert not config['early_stopping']['enabled'] and 'curriculum' not in config
             assert config['training']['checkpoint_every_updates']==10
-            assert config['environment_kwargs']['limits']['max_acceleration']==7.
+            assert config['environment_kwargs']['limits']['max_acceleration']==11.
             if kind != 'match':
                 assert config['environment_kwargs']['possession_stationary_probability']==.5
     assert comparison.action_config(production,'xy','interception')['environment_kwargs']['scenario_mixture']=={'ordinary':4/7,'fast':3/7}
@@ -363,3 +363,179 @@ def test_parallel_training_preserves_separate_rejection_cost(action_comparison,t
     episodes=[episode for line in (run/'training_episodes.jsonl').read_text().splitlines()
               for episode in json.loads(line)['episodes']]
     assert episodes and all(p['rejection_reasons'] for p in episodes)
+
+
+@pytest.fixture
+def action_resweep(tmp_path):
+    root=comparison.create_action_resweep(tmp_path/'resweep',seed_start=90000000,smoke=True)
+    return root,read(root/'campaign.json')
+
+
+def test_production_resweep_has_paired_broad_proposals_and_budgets():
+    spec=comparison.resweep_spec()
+    assert spec==comparison.resweep_spec()
+    assert spec['policies']=={'interception':'search','return':'search','match':'frozen-probe'}
+    assert len(spec['interception'])==len(spec['return_recipes'])==48
+    architectures={tuple(p['network']['hidden_sizes']) for p in spec['interception']}
+    assert architectures=={(32,32),(64,64),(128,128),(128,128,128,128)}
+    for architecture in architectures:
+        rows=[p for p in spec['interception'] if tuple(p['network']['hidden_sizes'])==architecture]
+        assert len(rows)==12
+        assert [p['anchor'] for p in rows[:3]]==['current','current-wide-exploration','historical-position-ppo']
+        assert rows[0]['network']['initial_std']==.1
+        assert rows[2]['ppo']['learning_rate']==.000976990190371873
+    assert spec['tuning_seeds']==[201,202,203]
+    assert spec['space']['ppo.learning_rate']['high']==.003
+    assert 2*48*3*1000000==288000000
+    assert 288000000+2*4*48*3*1000000+8*5*1000000==1480000000
+
+
+@pytest.mark.parametrize('change',['limits','task','ppo','proposal','policy','seeds','schedule','source'])
+def test_resweep_contract_is_strict(action_resweep,change):
+    root,c=action_resweep
+    if change=='limits':c['stage_configs']['match']['xy']['environment_kwargs']['limits']['max_acceleration_x']=7.
+    elif change=='task':c['stage_configs']['interception']['xy_velocity']['environment_kwargs']['scenario_mixture']={'ordinary':1.}
+    elif change=='ppo':c['stage_configs']['return']['xy']['ppo']['learning_rate']=.001
+    elif change=='proposal':c['workflow']['search']['interception'][0]['ppo']['gamma']=.8
+    elif change=='policy':c['workflow']['search']['policies']['return']='fixed'
+    elif change=='seeds':c['confirmation_seeds']=[201]
+    elif change=='schedule':c['evaluation']['validation']=c['evaluation']['return-ranking']
+    else:c['workflow']['initializations']['i00']['201']['xy']['source_sha256']='changed'
+    with pytest.raises(ValueError):comparison.resolve(c)
+
+
+def test_resweep_random_inputs_and_preparation_are_paired(action_resweep):
+    root,c=action_resweep
+    tasks=campaign.prepare(None,root,'interception-search')['tasks']
+    assert len(tasks)==4
+    assert c==comparison.resolve(c)
+    for recipe in c['workflow']['search']['interception']:
+        pair=c['workflow']['initializations'][recipe['id']]['201']
+        states=[torch.load(pair[mode]['source'],weights_only=False) for mode in comparison.ACTION_CONDITIONS]
+        comparison.matched_components(*states,initial_std=recipe['network']['initial_std'])
+        a,b=[next(t for t in tasks if t['condition']==mode and t['recipe_id']==recipe['id']) for mode in comparison.ACTION_CONDITIONS]
+        for key in ('ppo','network','seed'):assert a['config'][key]==b['config'][key]
+        assert a['seed_role']==b['seed_role']=='tuning'
+        assert a['config']['environment_kwargs']['limits']['max_acceleration_x']==11.
+    assert len({(t['search_branch'],t['trial_index']) for t in tasks})==4
+    assert campaign.prepare(None,root,'interception-search')['tasks']==tasks
+    with pytest.raises(ValueError,match='Collect prerequisite'):campaign.prepare(None,root,'return-search')
+
+
+def test_ranking_uses_all_seeds_and_selection_keeps_both_views():
+    candidates=[]
+    for mode in comparison.ACTION_CONDITIONS:
+        for recipe,values in [('i00-r00',[1.,-.5,-.5]),('i01-r00',[.2,.2,.2])]:
+            for seed,value in zip([201,202,203],values):
+                candidates.append(dict(condition=mode,pipeline_id=recipe,seed=seed,
+                    validation=dict(mean_return=value,successful_return_rate=.4,goal_conceded_rate=.1,command_rejection_rate=.02)))
+    ranked=comparison.rank_seed_groups(candidates,[201,202,203])
+    assert all(r[0]['id']=='i01-r00' for r in ranked.values())
+    selected=comparison.select_pipelines(ranked)
+    assert len(selected)==2
+    assert all(set(p['comparison_views'])=={'independently_tuned','matched_configuration'} for p in selected)
+    with pytest.raises(ValueError,match='complete, unique seed group'):comparison.rank_seed_groups(candidates[:-1],[201,202,203])
+    # Different interface winners and a jointly chosen pipeline remain explicit.
+    ranked['xy_velocity'][1]['mean_metrics']['mean_return']=.8
+    ranked['xy_velocity'].reverse()
+    selected=comparison.select_pipelines(ranked)
+    assert len(selected)==3
+    assert {p['pipeline_id'] for p in selected if 'matched_configuration' in p['comparison_views']}=={'i00-r00'}
+
+
+def test_resweep_end_to_end_native_transfers_views_and_dashboard(action_resweep,tmp_path):
+    from decision_making.cluster.model_bundle import create as bundle_create
+    root,c=action_resweep
+    for stage in comparison.RESWEEP_STAGES:
+        tasks=campaign.prepare(None,root,stage)['tasks']
+        for i in range(len(tasks)):campaign.run_task(root,stage,i)
+        result=campaign.collect(root,stage)
+        assert result['execution_complete']
+        if stage!='match-probe':assert result['target_met']
+        if stage=='interception-evaluation':
+            assert result['parent_recipes']==['i00','i01']
+        if stage=='selection':
+            assert result['selection_sha256']==digest(result['selected_pipelines'])
+    report=read(root/'comparison.json')
+    assert set(report['comparison_views'])=={'independently_tuned','matched_configuration'}
+    assert not report['target_met'] and not report['final_test_consumed']
+    for stage in ('interception-search','return-search','interception-confirm','return-confirm'):
+        candidates=campaign.stage_result(root,stage)['candidates']
+        assert len({p['task_suite_id'] for p in candidates})==1
+        assert len({p['evaluation_suite_id'] for p in candidates})==2
+        for p in candidates:
+            assert p['newly_trained_steps']==16
+            assert p['config']['environment_kwargs']['limits']['max_acceleration_x']==11.
+            assert p['seed_role']==('tuning' if stage.endswith('search') else 'confirmation')
+            with (Path(p['run_directory'])/'metrics.csv').open() as f:rows=list(csv.DictReader(f))
+            assert rows[0]['environment_steps']=='0' and rows[-1]['environment_steps']=='16'
+            if stage.startswith('return'):
+                initial=Path(p['run_directory']).parents[1]/'initialization/initialized.pt'
+                state=torch.load(initial,weights_only=False)
+                assert not state['agent']['optimizer']['state'] and state['environment_steps']==0
+                torch.testing.assert_close(state['agent']['network']['log_std'].exp(),
+                    torch.full_like(state['agent']['network']['log_std'],p['config']['network']['initial_std']))
+                assert p['inherited_steps']==16
+    selected=campaign.stage_result(root,'selection')['selected_pipelines']
+    assert len(campaign.stage_result(root,'return-confirm')['candidates'])==len(selected)
+    for view,data in report['comparison_views'].items():
+        assert len(data['paired_differences'])==1
+        for mode in comparison.ACTION_CONDITIONS:assert len(data['condition_summary'][mode]['mean_return']['per_seed'])==1
+    for p in report['candidates']:
+        assert p['match_probe']['evaluation_only'] and not p['qualified']
+        assert torch.load(p['checkpoint'],weights_only=False)['config']['environment']=='return_2d'
+        proxy=torch.load(p['match_probe']['checkpoint'],weights_only=False)
+        assert proxy['config']['environment']=='match_2d' and 'curriculum' not in proxy['config']
+        assert proxy['config']['environment_kwargs']['limits']['max_acceleration']==11.
+    from tools.campaign_dashboard.collect import collect
+    from tools.campaign_dashboard.model import normalize
+    with patch('tools.campaign_dashboard.collect.subprocess.run') as scheduler:
+        scheduler.return_value.returncode=0;scheduler.return_value.stdout='{"jobs":[]}'
+        snapshot=normalize(collect(dict(search_directories=[str(root)])))
+    view=snapshot['campaigns'][0]
+    assert view['comparison_results']==report['comparison_views']
+    assert len(view['search_rankings'])==2 and view['physical_limits']['max_acceleration_y']==7.
+    assert all(r['seed_role'] in ('tuning','confirmation') for r in view['runs'])
+    assert len(view['models'])==len(report['candidates'])
+    assert all(len({t['number'] for t in study['trials']})==len(study['trials']) for study in view['studies'])
+    file=tmp_path/'snapshot.json';write(file,snapshot)
+    output=tmp_path/'bundle';bundle_create(file,output,campaigns=['*'])
+    assert len(read(output/'manifest.json')['models'])==len(report['candidates'])
+
+
+def test_resweep_refits_deduplicate_parents_but_keep_distinct_return_recipes(action_resweep):
+    root,c=action_resweep
+    selected=[dict(condition='xy',pipeline_id='i00-r00',parent_recipe_id='i00',return_recipe_id='r00',comparison_views=['independently_tuned']),
+              dict(condition='xy',pipeline_id='i00-r01',parent_recipe_id='i00',return_recipe_id='r01',comparison_views=['matched_configuration']),
+              dict(condition='xy_velocity',pipeline_id='i00-r01',parent_recipe_id='i00',return_recipe_id='r01',comparison_views=['independently_tuned','matched_configuration'])]
+    def prerequisites(root,stage):
+        if stage=='selection':return dict(execution_complete=True,selected_pipelines=selected)
+        if stage=='parents':return dict(execution_complete=True,candidates=parents)
+        raise AssertionError(stage)
+    with patch('decision_making.cluster.campaign.stage_result',side_effect=prerequisites):
+        interception=comparison.resweep_tasks(c,root,'interception-confirm')
+        assert len(interception)==2
+        parents=[dict(id=f'parent:{i}',condition=t['condition'],recipe_id=t['recipe_id'],seed=t['seed'],
+            checkpoint=t['initialization']['source'],checkpoint_sha256=t['initialization']['source_sha256']) for i,t in enumerate(interception)]
+        returned=comparison.resweep_tasks(c,root,'return-confirm')
+    assert len(returned)==3
+    assert {t['initialization']['critic_seed'] for t in returned}=={700401}
+    xy=[t for t in returned if t['condition']=='xy']
+    assert xy[0]['initialization']['source_sha256']==xy[1]['initialization']['source_sha256']
+    assert xy[0]['config']['network']['initial_std']!=xy[1]['config']['network']['initial_std']
+    assert all(t['config']['network']['hidden_sizes']==[4,4] for t in returned)
+
+
+def test_historical_fixed_action_profile_keeps_recorded_motion(action_comparison):
+    root,c=action_comparison
+    c['workflow'].pop('motion_profile')
+    c['stage_configs']={kind:{mode:comparison.action_config(c,mode,kind) for mode in comparison.ACTION_CONDITIONS}
+                        for kind in ('interception','return','match')}
+    for seed,pair in c['workflow']['initializations'].items():
+        for mode,init in pair.items():
+            state=torch.load(init['source'],weights_only=False)
+            state['config']=comparison.action_config(c,mode,'interception',int(seed))
+            torch.save(state,init['source']);init['source_sha256']=checksum(init['source'])
+    resolved=comparison.resolve(c)
+    assert resolved['stage_configs']['return']['xy']['environment_kwargs']['limits']['max_acceleration_x']==7.
+    assert c['stage_configs']['match']['xy_velocity']['environment_kwargs']['limits']['max_speed']==1.5

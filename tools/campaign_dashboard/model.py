@@ -241,10 +241,13 @@ def normalize(bundle):
                     config_ = task.get('config', {})
                     params = dict(config_.get('ppo', {}))
                     params['hidden_sizes'] = str(config_.get('network', {}).get('hidden_sizes', []))
+                    if 'initial_std' in config_.get('network', {}):
+                        params['initial_std'] = config_['network']['initial_std']
                     status_ = latest.get(prefix + stage + f'/task_{index:04d}', {}).get('state', 'pending')
                     reconstructed.setdefault((stage, task.get('search_branch', 0)), []).append(dict(
                         number=task['trial_index'], params=params, value=candidate.get('score'),
-                        seed=config_.get('seed'), state='COMPLETE' if candidate else status_.upper()))
+                        seed=config_.get('seed'), condition=task.get('condition'),recipe_id=task.get('recipe_id'),
+                        parent_recipe_id=task.get('parent_recipe_id'),state='COMPLETE' if candidate else status_.upper()))
             if len(parts) == 2 and parts[-1] in ('collected.json', 'test_report.json', 'comparison.json', 'report.json'):
                 report = read(p)
                 # Test reports embed original candidates too; only the dedicated test suite is test evidence.
@@ -297,6 +300,9 @@ def normalize(bundle):
                     initialization=training_result.get('initialization', metadata.get('initialization', run_config.get('initialization'))),
                     revision=metadata.get('revision') or config.get('code_fingerprint'),
                     rows=sampled, config=run_config,condition=training_result.get('condition'),
+                    recipe_id=training_result.get('recipe_id'),parent_recipe_id=training_result.get('parent_recipe_id'),
+                    pipeline_id=training_result.get('pipeline_id'),seed_role=training_result.get('seed_role'),
+                    comparison_views=training_result.get('comparison_views',[]),
                     native_suite_id=training_result.get('evaluation_suite_id'),
                     suite_id=verified_task_suite(config,read(directory+'/evaluation_context.json'),training_result.get('condition')) or training_result.get('evaluation_suite_id') or suite_identity(run_config,read(directory+'/evaluation_context.json') or None,config.get('code_fingerprint')),
                     evaluation_note='Recorded common suite' if read(directory+'/evaluation_context.json') else 'Legacy evaluation settings'))
@@ -317,7 +323,8 @@ def normalize(bundle):
         if status == 'active' and state.get('dependency') and not related_jobs:
             status = 'waiting'
         for (stage, branch), trials in reconstructed.items():
-            studies.append(recorded_study(stage + ' · branch ' + str(branch), trials))
+            label = ' · '.join(str(v) for v in (trials[0].get('condition'),trials[0].get('parent_recipe_id')) if v)
+            studies.append(recorded_study(stage + ' · ' + (label or 'branch '+str(branch)), trials))
         for model in models:
             model['test'] = [s for s in scores if s['policy'] == model['policy'] and s['split'] == 'test']
         architectures = {'×'.join(map(str, r['architecture'])) for r in runs if r['architecture']}
@@ -347,7 +354,11 @@ def normalize(bundle):
             revision='corrected' if 'corrected' in root or 'recovery_20261117' in root else 'original / unspecified',
             family='fixed comparison' if config.get('workflow',{}).get('type')=='fixed-comparison' else 'scoring' if 'scoring' in root else 'timed' if 'time_' in root else 'hardware' if 'hardware' in root else 'velocity',
             architectures=sorted(architectures),
-            config=config, models=models,source_format='campaign',comparison_contract=config.get('comparison_contract')))
+            config=config, models=models,source_format='campaign',comparison_contract=config.get('comparison_contract'),
+            comparison_results=read(prefix+'comparison.json').get('comparison_views'),
+            search_rankings={stage:read(prefix+stage+'/collected.json').get('ranking') for stage in ('interception-evaluation','selection')
+                             if read(prefix+stage+'/collected.json').get('ranking')},
+            physical_limits=config.get('stage_configs',{}).get('interception',{}).get('xy',{}).get('environment_kwargs',{}).get('limits')))
     # Round-trip eliminates NaN/Infinity from partially written metrics or library output.
     import math
     def clean(value):
@@ -355,7 +366,8 @@ def normalize(bundle):
         if isinstance(value, dict): return {k: clean(v) for k, v in value.items()}
         if isinstance(value, list): return [clean(v) for v in value]
         return value
-    return clean(dict(schema_version=1, collected_at=bundle['collected_at'], campaigns=campaigns, warnings=warnings))
+    return clean(dict(schema_version=1, collected_at=bundle['collected_at'], campaigns=campaigns, warnings=warnings,
+                      curve_sampling=bundle.get('curve_sampling',{})))
 
 
 def recorded_study(name, trials):

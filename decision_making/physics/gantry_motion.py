@@ -20,6 +20,7 @@ def _exceeds_motion_limit(value, limit):
 
 @dataclass(frozen=True)
 class MotionLimits:
+    """Tuned SI defaults for new robot environments; saved overrides remain explicit."""
     x_min: float = 0.059864
     x_max: float = 0.603076
     max_speed: float = 1.5
@@ -126,8 +127,10 @@ class CubicGantry2D(CubicGantry1D):
     floating-point tolerances. No serial latency or step quantization is modeled.
     Like the firmware, this preserves position/velocity, not acceleration/jerk.
     """
-    def __init__(self, bounds, max_speed=1.5, max_acceleration=11.,
-                 max_acceleration_x=11., max_acceleration_y=7.):
+    def __init__(self, bounds, max_speed=MotionLimits.max_speed,
+                 max_acceleration=MotionLimits.max_acceleration,
+                 max_acceleration_x=MotionLimits.max_acceleration_x,
+                 max_acceleration_y=MotionLimits.max_acceleration_y):
         self.bounds = np.array(bounds, dtype=float, copy=True)
         if (self.bounds.shape != (2, 2) or not np.isfinite(self.bounds).all()
                 or np.any(self.bounds[:, 0] >= self.bounds[:, 1])):

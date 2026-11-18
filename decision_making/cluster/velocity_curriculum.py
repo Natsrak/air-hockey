@@ -20,7 +20,9 @@ def generate(output, curriculum=False):
         cfg = c[kind]['config']
         cfg['interface_version'] = 5
         cfg['environment_kwargs']['action_mode'] = 'xy_velocity'
-        cfg['environment_kwargs']['limits'].update(max_speed=1.5, max_acceleration=7., max_acceleration_x=7., max_acceleration_y=7.)
+        from dataclasses import asdict
+        from decision_making.physics.gantry_motion import MotionLimits
+        cfg['environment_kwargs']['limits'].update({k:v for k,v in asdict(MotionLimits()).items() if k.startswith('max_')})
         cfg['execution'] = dict(rollout_workers=4 if curriculum else 1, evaluation_workers=8 if curriculum else 1)
         if curriculum:
             from decision_making.rl.curriculum import preset

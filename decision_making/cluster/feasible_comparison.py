@@ -21,7 +21,7 @@ from decision_making.rl.evaluate import evaluation_context
 
 def resolve(c):
     if c.get('workflow', {}).get('comparison_kind') == 'action-interface':
-        return resolve_action_comparison(c)
+        return resolve_action_resweep(c) if c['workflow'].get('search') else resolve_action_comparison(c)
     from decision_making.rl.train_ppo import _resolve_config, require_approved_initialization
     from .pool import validate_interface, schedule
     c = copy.deepcopy(c)
@@ -160,7 +160,7 @@ def source_candidates(c, root):
 
 def tasks(c, root, stage):
     if c['workflow'].get('comparison_kind') == 'action-interface':
-        return action_tasks(c, root, stage)
+        return resweep_tasks(c, root, stage) if c['workflow'].get('search') else action_tasks(c, root, stage)
     from .campaign import stage_result
     w = c['workflow']
     if stage not in w['stages']:
@@ -196,7 +196,7 @@ def qualifies(metrics, baseline, rules):
 
 def collect(c, root, stage, outputs):
     if c['workflow'].get('comparison_kind') == 'action-interface':
-        return collect_action_comparison(c, root, stage, outputs)
+        return collect_action_resweep(c, root, stage, outputs) if c['workflow'].get('search') else collect_action_comparison(c, root, stage, outputs)
     from .campaign import training_collection
     rules=c['workflow']['qualification']
     if stage in PREPARATION_STAGES:
@@ -309,11 +309,17 @@ def main(argv=None):
     p.add_argument('--initializations',type=Path,help='JSON mapping paired seed to saved actor')
     p.add_argument('--seed-start',type=int,required=True)
     p.add_argument('--smoke',action='store_true')
+    p.add_argument('--search',action='store_true',help='Paired interception and return re-sweeps (action-interface only)')
     a=p.parse_args(argv)
     from decision_making.rl.train_ppo import load_config
     if a.comparison_kind == 'action-interface':
-        create_action_comparison(a.output, seed_start=a.seed_start, smoke=a.smoke)
+        if a.search:
+            create_action_resweep(a.output, seed_start=a.seed_start, smoke=a.smoke)
+        else:
+            create_action_comparison(a.output, seed_start=a.seed_start, smoke=a.smoke)
     else:
+        if a.search:
+            p.error('--search requires --comparison-kind action-interface')
         if a.initializations is None or a.config is None:
             p.error('Penalty comparison requires --config and --initializations')
         create(a.output,initializations=read(a.initializations),shared_config=load_config(a.config),seed_start=a.seed_start,smoke=a.smoke)
@@ -345,8 +351,16 @@ def action_config(c, condition, stage, seed=0, *, evaluation=False):
     config['environment_kwargs'] = dict(frame_skip=10, episode_seconds=(.04 if smoke else
         3. if stage == 'interception' else 10. if stage == 'return' else 30.),
         workspace=dict(bounds_m=[[.059864, .603076], [.060245, .634445]], margin_m=.002),
-        action_mode=condition, rejection_penalty_per_second=0. if evaluation else .5,
-        limits=dict(max_speed=1.5, max_acceleration=7., max_acceleration_x=7., max_acceleration_y=7.))
+        action_mode=condition, rejection_penalty_per_second=0. if evaluation else .5)
+    profile = c['workflow'].get('motion_profile')
+    if profile not in (None, 'tuned-11-11-7'):
+        raise ValueError('Unknown action comparison motion profile')
+    from dataclasses import asdict
+    from decision_making.physics.gantry_motion import MotionLimits
+    config['environment_kwargs']['limits'] = {k:v for k,v in asdict(MotionLimits()).items() if k.startswith('max_')}
+    if profile is None and not c['workflow'].get('search'):
+        # Frozen v1 fixed comparisons predate the canonical tuned motion limits.
+        config['environment_kwargs']['limits'].update(max_acceleration=7., max_acceleration_x=7., max_acceleration_y=7.)
     if stage == 'match':
         config['environment_kwargs'].update(opponent_speed=1.5, opponent_acceleration=7.)
     else:
@@ -389,7 +403,7 @@ def tensor_digest(state):
     return h.hexdigest()
 
 
-def matched_components(a, b):
+def matched_components(a, b, *, initial_std=.1):
     import torch
     left, right = a['agent']['network'], b['agent']['network']
     actor_keys = [k for k in left if k.startswith('actor.')]
@@ -401,8 +415,8 @@ def matched_components(a, b):
     for state in (a, b):
         if state['environment_steps'] or state['update_count'] or state['agent']['optimizer']['state']:
             raise ValueError('Random checkpoints must have zero counters and empty optimizers')
-        if not torch.allclose(state['agent']['network']['log_std'].exp(), torch.tensor(.1)):
-            raise ValueError('Random exploration must be 0.1')
+        if not torch.allclose(state['agent']['network']['log_std'].exp(), torch.tensor(initial_std)):
+            raise ValueError('Random exploration differs from its declared initialization')
     common = {k:v for k,v in left.items() if k != 'log_std'}
     return dict(matched_components_sha256=tensor_digest(common),
                 velocity_head_sha256=tensor_digest({k:right[k][2:] for k in head}),
@@ -525,6 +539,7 @@ def create_action_comparison(output, *, seed_start, smoke=False):
             for i,name in enumerate(ACTION_SUITES)},
         slurm=dict(partition='compsci', cpus=8, mem_gb=8, time='1-00:00:00', concurrency=0, account=None, gres=None),
         workflow=dict(type='fixed-comparison', comparison_kind='action-interface', smoke_only=smoke,
+            motion_profile='tuned-11-11-7',
             conditions=list(ACTION_CONDITIONS), allowed_differences=['interface_version','environment_kwargs.action_mode'],
             initializations={}, qualification=dict(min_success_rate=.4,min_return=0.,max_conceded_rate=.25,
                 max_rejection_rate=.05,max_success_drop=.05)))
@@ -611,6 +626,8 @@ def evaluation_proxies(task, root):
             raise ValueError('Probe source changed')
         original, original_hash = p['checkpoint'], p['checkpoint_sha256']
         config = copy.deepcopy(task['config']); config['seed'] = p['seed']
+        if task.get('native_architecture'):
+            config['network'] = copy.deepcopy(checkpoint_state(original, original_hash)['config']['network'])
         checkpoint = transfer_checkpoint(original, config, root/p['id'].replace(':','_'),
             diagnostic_seed_start=task['diagnostic_seed_start'])
         if read(checkpoint.parent/'transfer.json')['source_sha256'] != original_hash:
@@ -668,20 +685,7 @@ def collect_action_comparison(c, root, stage, outputs):
                 p['match_probe'] = next(q for q in candidates if q['id']==p['id'])
             result['target_met'] = any(p['qualified'] for p in finals)
             result['qualification_status'] = 'experimental eligibility; simulation only'
-            # Export every final native return actor. Proxies are diagnostics only.
-            import shutil
-            destination = root/stage/'export'; destination.mkdir(parents=True,exist_ok=True)
-            for p in finals:
-                target = destination/(p['id'].replace(':','_')+'.pt')
-                if checksum(p['checkpoint']) != p['checkpoint_sha256']:
-                    raise ValueError('Final actor changed before export')
-                if target.exists() and checksum(target) != p['checkpoint_sha256']:
-                    raise ValueError('Frozen export changed')
-                if not target.exists():
-                    shutil.copyfile(p['checkpoint'],target)
-                p['checkpoint'] = str(target)
-                p['export_note'] = 'Native v4 .pt; NumPy export unsupported' if p['condition']=='xy' else 'Native v5'
-            write(destination/'pool.json',dict(selected=finals,qualification=result['qualification_status']))
+            export_action_actors(root/stage/'export',finals,result['qualification_status'])
             import numpy as np
             metrics = ('successful_return_rate','goal_scored_rate','goal_conceded_rate','mean_return',
                        'timeout_rate','command_rejection_rate','mean_path_length_m','mean_stationary_seconds','mean_contact_count')
@@ -710,6 +714,445 @@ def collect_action_comparison(c, root, stage, outputs):
                 all_seeds_retained=True, final_test_consumed=False,
                 uncertainty='Seed variation reported separately; episode bootstrap intervals remain in each validation record'))
     return result
+
+
+# Opt-in stage-wise search. Existing fixed manifests retain their original recipe.
+RESWEEP_STAGES = ('interception-search', 'interception-evaluation', 'return-search',
+                 'selection', 'interception-confirm', 'parents', 'return-confirm', 'validation', 'match-probe')
+RESWEEP_SUITES = ('interception-development', 'return-development', 'interception-ranking',
+                 'return-ranking', 'parents', 'validation', 'match-probe',
+                 'return-preparation', 'match-preparation', 'test')
+RESWEEP_SPACE = {
+    'ppo.learning_rate': dict(type='float', low=1e-5, high=3e-3, log=True),
+    'ppo.gamma': dict(type='categorical', choices=[.97, .99, .995]),
+    'ppo.gae_lambda': dict(type='float', low=.9, high=.99),
+    'ppo.clip_epsilon': dict(type='float', low=.1, high=.3),
+    'ppo.rollout_steps': dict(type='categorical', choices=[1024, 2048, 4096]),
+    'ppo.batch_size': dict(type='categorical', choices=[32, 64, 128]),
+    'ppo.update_epochs': dict(type='categorical', choices=[3, 5, 10]),
+    'network.initial_std': dict(type='categorical', choices=[.05, .1, .2, .4, __import__('math').exp(-.5), .8])}
+RETURN_RULES = dict(min_success_rate=.4, min_return=0., max_conceded_rate=.25,
+                    max_rejection_rate=.05, max_success_drop=.05)
+
+
+def resweep_spec(smoke=False):
+    """Same frozen proposal table for both interfaces, independent of job order."""
+    import optuna
+    from .sweep import sample_config
+    from decision_making.rl.train_ppo import load_config
+    base = load_config(Path(__file__).resolve().parents[1]/'rl/configs/interception_2d.json')
+    base['network']['initial_std'] = .1
+    anchors = []
+    for name, std in [('current', .1), ('current-wide-exploration', __import__('math').exp(-.5)),
+                      ('historical-position-ppo', __import__('math').exp(-.5))]:
+        cfg = copy.deepcopy(base); cfg['network']['initial_std'] = std
+        if name == 'historical-position-ppo':
+            cfg['ppo'].update(learning_rate=.000976990190371873, gae_lambda=.9398179045471956,
+                clip_epsilon=.2753404979622641, rollout_steps=4096, batch_size=32)
+        anchors.append((name,cfg))
+    def table(architectures, per_architecture, seed, prefix):
+        study = optuna.create_study(sampler=optuna.samplers.RandomSampler(seed=seed))
+        result = []
+        for architecture in architectures:
+            for index in range(per_architecture):
+                if index < len(anchors):
+                    label,cfg = anchors[index]; cfg=copy.deepcopy(cfg)
+                else:
+                    label='sampled';cfg=sample_config(study.ask(),base,RESWEEP_SPACE)
+                cfg['network']['hidden_sizes'] = architecture
+                if smoke:
+                    cfg['ppo'].update(rollout_steps=8,batch_size=8,update_epochs=1)
+                result.append(dict(id=f'{prefix}{len(result):02d}', anchor=label,
+                                   ppo=cfg['ppo'], network=cfg['network']))
+        return result
+    return dict(version=1, sampler_seed=20261118, tuning_seeds=[201] if smoke else [201,202,203],
+        policies={'interception':'search','return':'search','match':'frozen-probe'},
+        space=copy.deepcopy(RESWEEP_SPACE),
+        interception=table([[4,4]] if smoke else [[32,32],[64,64],[128,128],[128]*4],
+                           2 if smoke else 12,20261118,'i'),
+        return_recipes=table([[4,4]] if smoke else [[128]*4],2 if smoke else 48,20261119,'r'),
+        parent_top_k=2, anchor_provenance=dict(source='downloaded_interception/pool.json, selected parent PPO configuration',
+            inheritance='hyperparameters only; no actor weights or physical limits'))
+
+
+def resweep_config(c, mode, kind, seed=0, *, recipe=None, parent=None, evaluation=False):
+    from decision_making.rl.train_ppo import _resolve_config
+    cfg = action_config(c,mode,kind,seed,evaluation=evaluation)
+    if recipe:
+        cfg['ppo'] = copy.deepcopy(recipe['ppo'])
+        cfg['network'] = copy.deepcopy(recipe['network'])
+        if parent:
+            cfg['network']['hidden_sizes'] = list(parent['network']['hidden_sizes'])
+    return _resolve_config(cfg)
+
+
+def materialize_pair(c, root, recipe, seed, phase):
+    """Prepared native random inputs, also used for fresh confirmation refits."""
+    import torch
+    from decision_making.rl.ppo_agent import PPOAgent
+    from decision_making.rl.train_ppo import save_checkpoint
+    configs = [resweep_config(c,m,'interception',seed,recipe=recipe) for m in ACTION_CONDITIONS]
+    paths = [Path(root)/'initializations'/phase/f'{recipe["id"]}_{seed}_{m}.pt' for m in ACTION_CONDITIONS]
+    if any(p.exists() for p in paths) and not all(p.exists() for p in paths):
+        raise ValueError('Incomplete paired initialization; do not overwrite prepared inputs')
+    if not all(p.exists() for p in paths):
+        with torch.random.fork_rng():
+            torch.manual_seed(seed)
+            a,b = [PPOAgent(8,n,cfg) for n,cfg in zip((2,4),configs)]
+            left,right = a.network.actor.state_dict(),b.network.actor.state_dict()
+            with torch.no_grad():
+                for key in left:
+                    if left[key].shape == right[key].shape:right[key].copy_(left[key])
+                    else:right[key].zero_();right[key][:2].copy_(left[key])
+            b.network.actor.load_state_dict(right)
+            b.network.critic.load_state_dict(a.network.critic.state_dict())
+            for path,agent,cfg in zip(paths,(a,b),configs):
+                save_checkpoint(path,agent,cfg,environment_steps=0,update_count=0,best_success_rate=0.)
+    states = [checkpoint_state(p) for p in paths]
+    if any(s['config'] != cfg or s.get('transfer_provenance') for s,cfg in zip(states,configs)):
+        raise ValueError('Prepared random configuration or lineage changed')
+    proof = matched_components(*states,initial_std=recipe['network']['initial_std'])
+    return {mode:dict(initialization(path),mode='matched-random') for mode,path in zip(ACTION_CONDITIONS,paths)},proof
+
+
+def resolve_action_resweep(c):
+    from .pool import schedule
+    from decision_making.rl.train_ppo import _resolve_config,make_env
+    from decision_making.rl.transfer import planned_xy_interface
+    c=copy.deepcopy(c);w=c['workflow'];smoke=w.get('smoke_only',False)
+    if w['search'] != resweep_spec(smoke):raise ValueError('Undeclared search policy or proposal table')
+    if (w['conditions'] != list(ACTION_CONDITIONS) or w.get('motion_profile')!='tuned-11-11-7'
+            or w['allowed_differences'] != ['interface_version','environment_kwargs.action_mode']
+            or w['qualification'] != RETURN_RULES):
+        raise ValueError('Undeclared action comparison contract')
+    if c['confirmation_seeds'] != ([401] if smoke else [401,402,403,404,405]):
+        raise ValueError('Confirmation seeds must be fresh and complete')
+    if c.get('search_seed') != 20261118 or c.get('parallel_trials'):
+        raise ValueError('Use the frozen paired search table, not a second trial expansion')
+    if set(c['evaluation']) != set(RESWEEP_SUITES)|{'probe_limit','bootstrap_samples'}:
+        raise ValueError('Missing or undeclared search schedules')
+    ranges=[]
+    for name in RESWEEP_SUITES:
+        suite=c['evaluation'][name];schedule(suite)
+        expected=100 if name.endswith('development') else 600 if name=='test' else 300
+        if suite['episodes'] != (6 if smoke else expected):raise ValueError('Changed evaluation budget')
+        a,b=suite['seed_start'],suite['seed_start']+suite['episodes']
+        if b>2**32 or any(max(a,x)<min(b,y) for x,y in ranges):raise ValueError('Evaluation schedules overlap')
+        ranges.append((a,b))
+    for key in ('cpus','mem_gb'):
+        if type(c['slurm'][key]) is not int or c['slurm'][key]<1:raise ValueError('Invalid Slurm resources')
+    if type(c['slurm']['concurrency']) is not int or c['slurm']['concurrency']<0:raise ValueError('Invalid concurrency')
+    for key in ('probe_limit','bootstrap_samples'):
+        if type(c['evaluation'][key]) is not int or c['evaluation'][key]<1:raise ValueError('Invalid evaluation setting')
+    native={};identities={}
+    for kind in ('interception','return','match'):
+        native[kind]={}
+        for mode in ACTION_CONDITIONS:
+            cfg=resweep_config(c,mode,kind)
+            if _resolve_config(c['stage_configs'][kind][mode])!=cfg:raise ValueError('Undeclared physical/task/PPO difference')
+            env=make_env(cfg)
+            try:
+                fields,actions=planned_xy_interface(cfg,env)
+                if env.physics.model.opt.timestep != .002 or len(fields)!=(8 if kind=='interception' else 12):
+                    raise ValueError('Unexpected physics or observations')
+                native[kind][mode]=dict(interface_version=cfg['interface_version'],observations=[f.name for f in fields],
+                    actions=[vars(a) for a in actions],limits=cfg['environment_kwargs']['limits'],timestep=.002)
+            finally:env.close()
+        if native[kind]['xy']['observations']!=native[kind]['xy_velocity']['observations']:raise ValueError('Observation mismatch')
+    for name in RESWEEP_SUITES:
+        kind=('interception' if name in ('interception-development','interception-ranking','parents') else
+              'match' if name in ('match-probe','match-preparation') else 'return')
+        contexts=[action_task_context(resweep_config(c,m,kind,evaluation=True),c['evaluation'][name]) for m in ACTION_CONDITIONS]
+        if contexts[0]!=contexts[1]:raise ValueError('Paired task schedules differ')
+        identities[name]=digest(contexts[0])
+    recipes=w['search']['interception'];sources=w['initializations'];proofs={}
+    if set(sources)!={r['id'] for r in recipes}:raise ValueError('Missing random input recipes')
+    for recipe in recipes:
+        groups=sources[recipe['id']]
+        if set(groups)!=set(map(str,w['search']['tuning_seeds'])):raise ValueError('Missing tuning seeds')
+        for seed in w['search']['tuning_seeds']:
+            pair=groups[str(seed)]
+            if set(pair)!=set(ACTION_CONDITIONS):raise ValueError('Missing native random input')
+            states=[]
+            for mode in ACTION_CONDITIONS:
+                init=pair[mode]
+                if init['mode']!='matched-random':raise ValueError('Search must start from native random inputs')
+                state=checkpoint_state(init['source'],init['source_sha256'])
+                if state.get('transfer_provenance') or state['config']!=resweep_config(c,mode,'interception',seed,recipe=recipe):
+                    raise ValueError('Random input configuration or lineage changed')
+                states.append(state)
+            proofs[f'{recipe["id"]}:{seed}']=matched_components(*states,initial_std=recipe['network']['initial_std'])
+    w['stages']=list(RESWEEP_STAGES)
+    steps=16 if smoke else 1000000
+    tuning=len(w['search']['tuning_seeds']);n=len(recipes);r=len(w['search']['return_recipes'])
+    c['code_fingerprint']=code_fingerprint()
+    c['comparison_contract']=dict(kind='action-interface',search_version=1,code_fingerprint=c['code_fingerprint'],
+        native_interfaces=native,task_suite_ids=identities,evaluation_suites=c['evaluation'],
+        search_sha256=digest(w['search']),stage_configs_sha256=digest(c['stage_configs']),
+        matched_initialization=proofs,all_seeds_required=True,qualification=RETURN_RULES,
+        critic_seeds={str(s):700000+s for s in w['search']['tuning_seeds']+c['confirmation_seeds']},
+        budgets=dict(interception_search=2*n*tuning*steps,return_search_max=2*min(4,n)*r*tuning*steps,
+            confirmation_max=8*len(c['confirmation_seeds'])*steps),
+        architecture_parameter_counts=resweep_parameter_counts(w['search']['interception']),
+        comparison_views=['independently_tuned','matched_configuration'],
+        historical_note='Earlier 7/7 acceleration campaign uses different dynamics; not a matched tuning control.')
+    return c
+
+
+def resweep_parameter_counts(recipes):
+    result={}
+    for recipe in recipes:
+        hidden=recipe['network']['hidden_sizes'];key='x'.join(map(str,hidden))
+        counts={}
+        for kind,inputs in [('interception',8),('return',12),('match',12)]:
+            counts[kind]={}
+            for mode,outputs in zip(ACTION_CONDITIONS,(2,4)):
+                actor=[inputs,*hidden,outputs];critic=[inputs,*hidden,1]
+                a=sum((x+1)*y for x,y in zip(actor,actor[1:]))
+                v=sum((x+1)*y for x,y in zip(critic,critic[1:]))
+                counts[kind][mode]=dict(actor=a,critic=v,exploration=outputs,total=a+v+outputs)
+        result[key]=counts
+    return result
+
+
+def create_action_resweep(output, *, seed_start, smoke=False):
+    output=Path(output).resolve()
+    if output.exists():raise FileExistsError(output)
+    c=dict(format_version=2,device='cpu',search_seed=20261118,
+        confirmation_seeds=[401] if smoke else [401,402,403,404,405],
+        evaluation={name:dict(seed_start=seed_start+i*10000,episodes=6 if smoke else
+            100 if name.endswith('development') else 600 if name=='test' else 300)
+            for i,name in enumerate(RESWEEP_SUITES)},
+        slurm=dict(partition='compsci',cpus=2,mem_gb=8,time='1-00:00:00',concurrency=0,account=None,gres=None),
+        workflow=dict(type='fixed-comparison',comparison_kind='action-interface',motion_profile='tuned-11-11-7',
+            smoke_only=smoke,conditions=list(ACTION_CONDITIONS),qualification=copy.deepcopy(RETURN_RULES),
+            allowed_differences=['interface_version','environment_kwargs.action_mode'],search=resweep_spec(smoke),initializations={}))
+    c['evaluation'].update(probe_limit=1024,bootstrap_samples=10 if smoke else 1000)
+    c['stage_configs']={kind:{mode:resweep_config(c,mode,kind) for mode in ACTION_CONDITIONS}
+                        for kind in ('interception','return','match')}
+    for recipe in c['workflow']['search']['interception']:
+        groups={}
+        for seed in c['workflow']['search']['tuning_seeds']:
+            groups[str(seed)]=materialize_pair(c,output,recipe,seed,'tuning')[0]
+        c['workflow']['initializations'][recipe['id']]=groups
+    c=resolve(c);write(output/'campaign.json',c);write(output/'comparison_contract.json',c['comparison_contract'])
+    return output
+
+
+def resweep_tasks(c,root,stage):
+    from .campaign import stage_result
+    w=c['workflow'];search=w['search']
+    if stage not in RESWEEP_STAGES:raise ValueError('Unknown search stage')
+    index=RESWEEP_STAGES.index(stage)
+    if index and not stage_result(root,RESWEEP_STAGES[index-1]).get('execution_complete'):
+        raise ValueError('Execution prerequisite unmet')
+    parents={r['id']:r for r in search['interception']}
+    returns={r['id']:r for r in search['return_recipes']}
+    def train(mode,kind,seed,recipe,init,**metadata):
+        parent=parents[metadata['parent_recipe_id']] if kind=='return' else None
+        return dict(kind='train',condition=mode,seed=seed,initialization=init,
+            config=resweep_config(c,mode,kind,seed,recipe=recipe,parent=parent),
+            evaluation_config=resweep_config(c,mode,kind,seed,recipe=recipe,parent=parent,evaluation=True),**metadata)
+    def transfer(parent):
+        return dict(initialization(parent['checkpoint'],reset_exploration=True),
+            critic_seed=c['comparison_contract']['critic_seeds'][str(parent['seed'])],
+            diagnostic_seed_start=c['evaluation']['return-preparation']['seed_start'],source_candidate_id=parent['id'])
+    if stage=='interception-search':
+        return [dict(train(mode,'interception',seed,recipe,w['initializations'][recipe['id']][str(seed)][mode],
+                    recipe_id=recipe['id'],role='search',seed_role='tuning'),
+                    trial_index=i*len(search['tuning_seeds'])+j,search_branch=ACTION_CONDITIONS.index(mode))
+                for mode in ACTION_CONDITIONS for i,recipe in enumerate(search['interception'])
+                for j,seed in enumerate(search['tuning_seeds'])]
+    if stage=='return-search':
+        previous=stage_result(root,'interception-evaluation'); tasks=[]
+        for branch,parent_id in enumerate(previous['parent_recipes']):
+            for mode in ACTION_CONDITIONS:
+                for i,recipe in enumerate(search['return_recipes']):
+                    for j,seed in enumerate(search['tuning_seeds']):
+                        parent=next(p for p in previous['candidates'] if (p['condition'],p['recipe_id'],p['seed'])==(mode,parent_id,seed))
+                        tasks.append(dict(train(mode,'return',seed,recipe,transfer(parent),parent_recipe_id=parent_id,
+                            recipe_id=recipe['id'],pipeline_id=parent_id+'-'+recipe['id'],role='search',seed_role='tuning'),
+                            trial_index=i*len(search['tuning_seeds'])+j,search_branch=2*branch+ACTION_CONDITIONS.index(mode)))
+        return tasks
+    if stage in ('interception-confirm','return-confirm'):
+        selected=stage_result(root,'selection')['selected_pipelines'];tasks=[]
+        if stage=='interception-confirm':
+            keys=sorted({(s['condition'],s['parent_recipe_id']) for s in selected})
+            for mode,parent_id in keys:
+                for seed in c['confirmation_seeds']:
+                    pair,_=materialize_pair(c,root,parents[parent_id],seed,'confirmation')
+                    views=sorted({v for p in selected if (p['condition'],p['parent_recipe_id'])==(mode,parent_id) for v in p['comparison_views']})
+                    tasks.append(train(mode,'interception',seed,parents[parent_id],pair[mode],recipe_id=parent_id,
+                        role='fresh_confirmation',seed_role='confirmation',comparison_views=views))
+        else:
+            confirmed=stage_result(root,'parents')['candidates']
+            for selection in selected:
+                for seed in c['confirmation_seeds']:
+                    mode,parent_id=selection['condition'],selection['parent_recipe_id']
+                    parent=next(p for p in confirmed if (p['condition'],p['recipe_id'],p['seed'])==(mode,parent_id,seed))
+                    tasks.append(train(mode,'return',seed,returns[selection['return_recipe_id']],transfer(parent),
+                        parent_recipe_id=parent_id,recipe_id=selection['return_recipe_id'],pipeline_id=selection['pipeline_id'],
+                        comparison_views=selection['comparison_views'],role='fresh_confirmation',seed_role='confirmation'))
+        return tasks
+    source_stage={'interception-evaluation':'interception-search','selection':'return-search',
+                  'parents':'interception-confirm','validation':'return-confirm','match-probe':'return-confirm'}[stage]
+    kind='interception' if stage in ('interception-evaluation','parents') else 'match' if stage=='match-probe' else 'return'
+    suite_name={'interception-evaluation':'interception-ranking','selection':'return-ranking'}.get(stage,stage)
+    tasks=[]
+    for p in stage_result(root,source_stage)['candidates']:
+        candidate=copy.deepcopy(p);mode=p['condition'];candidates=[candidate]
+        if stage=='validation':
+            path=Path(p['run_directory']).parents[1]/'initialization/initialized.pt'
+            reference=dict(candidate,id='pre-return:'+p['id'],role='pre_return_reference',checkpoint=str(path),checkpoint_sha256=checksum(path))
+            candidates.append(reference)
+        if stage=='match-probe':
+            # Keep identities/provenance, but avoid mislabeling return metrics as match scores.
+            candidate.pop('validation',None)
+        tasks.append(dict(kind='evaluate',condition=mode,candidates=candidates,
+            config=resweep_config(c,mode,kind,evaluation=True),suite=c['evaluation'][suite_name],probes=False,
+            evaluation_proxy=stage=='match-probe',native_architecture=True,
+            diagnostic_seed_start=c['evaluation']['match-preparation']['seed_start']))
+    return tasks
+
+
+def rank_seed_groups(candidates,seeds, *, interception=False):
+    """Configuration scores include every declared seed, never the best seed."""
+    import numpy as np
+    groups={}
+    for p in candidates:
+        key=(p['condition'],p['recipe_id'] if interception else p['pipeline_id'])
+        groups.setdefault(key,[]).append(p)
+    ranked={mode:[] for mode in ACTION_CONDITIONS}
+    for (mode,identifier),group in groups.items():
+        if len(group)!=len(seeds) or sorted(p['seed'] for p in group)!=sorted(seeds):
+            raise ValueError('Ranking requires a complete, unique seed group')
+        keys=('success_rate','command_rejection_rate','mean_return') if interception else (
+              'mean_return','successful_return_rate','goal_conceded_rate','command_rejection_rate')
+        means={k:float(np.mean([p['validation'][k] for p in group])) for k in keys}
+        order=((-means['success_rate'],means['command_rejection_rate'],-means['mean_return'],identifier) if interception else
+            (-means['mean_return'],-means['successful_return_rate'],means['goal_conceded_rate'],means['command_rejection_rate'],identifier))
+        ranked[mode].append(dict(id=identifier,mean_metrics=means,order=order))
+    for mode in ranked:ranked[mode].sort(key=lambda r:r['order'])
+    return ranked
+
+
+def select_pipelines(ranked):
+    maps={mode:{r['id']:r for r in ranked[mode]} for mode in ACTION_CONDITIONS}
+    if not all(maps.values()) or set(maps['xy'])!=set(maps['xy_velocity']):raise ValueError('Paired pipeline coverage differs')
+    def common_key(identifier):
+        values=[maps[m][identifier]['mean_metrics'] for m in ACTION_CONDITIONS]
+        return (-sum(v['mean_return'] for v in values)/2,-min(v['mean_return'] for v in values),
+                sum(v['command_rejection_rate'] for v in values),identifier)
+    common=min(maps['xy'],key=common_key);selected={}
+    for mode in ACTION_CONDITIONS:
+        for view,identifier in [('independently_tuned',ranked[mode][0]['id']),('matched_configuration',common)]:
+            key=(mode,identifier)
+            parent,recipe=identifier.split('-')
+            selected.setdefault(key,dict(condition=mode,pipeline_id=identifier,parent_recipe_id=parent,
+                return_recipe_id=recipe,comparison_views=[]))['comparison_views'].append(view)
+    return list(selected.values())
+
+
+def collect_action_resweep(c,root,stage,outputs):
+    from .campaign import training_collection,stage_result
+    candidates=[copy.deepcopy(p) for o in outputs for p in o.get('candidates',o.get('evaluation',{}).get('candidates',[]))]
+    manifest=read(root/stage/'tasks.json')['tasks']
+    if len(outputs)!=len(manifest):raise ValueError('Incomplete task collection')
+    expected_ids=([f'{stage}:{i}' for i in range(len(manifest))] if stage in
+        ('interception-search','return-search','interception-confirm','return-confirm') else
+        [p['id'] for task in manifest for p in task['candidates']])
+    if len(candidates)!=len(expected_ids) or sorted(p['id'] for p in candidates)!=sorted(expected_ids) or len(set(expected_ids))!=len(expected_ids):
+        raise ValueError('Every declared lineage must be collected exactly once')
+    result=dict(format_version=2,stage=stage,candidates=candidates,execution_complete=True,target_met=True,
+        qualification_status='not assessed',advancement_basis='execution prerequisites; configuration ranking only')
+    training=manifest[0]['kind']=='train'
+    if training:
+        result.update(training_collection(stage,candidates))
+        name=('interception' if stage.startswith('interception') else 'return')+'-development'
+    else:
+        # Full per-task reports remain in attempts. Collected identity evidence
+        # shares identical configs/schedules rather than repeating 300 resets
+        # and candidate metadata thousands of times in a large search.
+        evidence={}
+        for output in outputs:
+            evaluation=output['evaluation']
+            identity=dict(config=evaluation['config'],suite=evaluation['suite'])
+            summary=evidence.setdefault(digest(identity),dict(identity,candidates=[]))
+            summary['candidates'].extend(dict(id=p['id']) for p in evaluation['candidates'])
+        result['evaluations']=list(evidence.values())
+        name={'interception-evaluation':'interception-ranking','selection':'return-ranking'}.get(stage,stage)
+    for p in candidates:p['task_suite_id']=c['comparison_contract']['task_suite_ids'][name]
+    if stage=='interception-evaluation':
+        result['ranking']=rank_seed_groups(candidates,c['workflow']['search']['tuning_seeds'],interception=True)
+        result['parent_recipes']=sorted({p['id'] for ranking in result['ranking'].values() for p in ranking[:c['workflow']['search']['parent_top_k']]})
+    if stage=='selection':
+        result['ranking']=rank_seed_groups(candidates,c['workflow']['search']['tuning_seeds'])
+        result['selected_pipelines']=select_pipelines(result['ranking'])
+        result['selection_sha256']=digest(result['selected_pipelines'])
+    if stage=='parents':
+        for p in candidates:p['interception_qualification']=dict(passed=p['validation']['success_rate']>=.8,diagnostic_only=True)
+    if stage=='validation':
+        references={(p['condition'],p['pipeline_id'],p['seed']):p['validation'] for p in candidates if p['role']=='pre_return_reference'}
+        for p in candidates:
+            if p['role']=='pre_return_reference':continue
+            p['experimental_eligible']=bool(not c['workflow']['smoke_only'] and return_eligible(
+                p['validation'],references[p['condition'],p['pipeline_id'],p['seed']],c['workflow']['qualification']))
+        result['qualification_status']='recorded; apply after match probe'
+    if stage=='match-probe':
+        validation=stage_result(root,'validation')['candidates']
+        finals=[copy.deepcopy(p) for p in validation if p['role']!='pre_return_reference']
+        for p in finals:
+            p['qualified']=p['experimental_eligible'];p['match_probe']=next(q for q in candidates if q['id']==p['id'])
+        result['target_met']=any(p['qualified'] for p in finals)
+        result['qualification_status']='experimental eligibility; simulation only'
+        export_action_actors(root/stage/'export',finals,result['qualification_status'])
+        views={view:summarize_action_view([p for p in finals if view in p['comparison_views']],c['confirmation_seeds'])
+               for view in c['comparison_contract']['comparison_views']}
+        write(root/'comparison.json',dict(contract=c['comparison_contract'],candidates=finals,
+            pre_return_references=[p for p in validation if p['role']=='pre_return_reference'],
+            selection=stage_result(root,'selection')['selected_pipelines'],comparison_views=views,
+            target_met=result['target_met'],all_seeds_retained=True,final_test_consumed=False,
+            uncertainty='Seed variation and paired differences are separate from per-actor episode bootstrap intervals.'))
+    return result
+
+
+def return_eligible(v,base,rules):
+    return (v['successful_return_rate']>=rules['min_success_rate'] and v['mean_return']>=rules['min_return'] and
+        v['goal_conceded_rate']<=rules['max_conceded_rate'] and v['command_rejection_rate']<=rules['max_rejection_rate'] and
+        v['successful_return_rate']>=base['successful_return_rate']-rules['max_success_drop'])
+
+
+def export_action_actors(destination,finals,qualification):
+    import shutil
+    destination.mkdir(parents=True,exist_ok=True)
+    for p in finals:
+        target=destination/(p['id'].replace(':','_')+'.pt')
+        if checksum(p['checkpoint'])!=p['checkpoint_sha256']:raise ValueError('Final actor changed before export')
+        if target.exists() and checksum(target)!=p['checkpoint_sha256']:raise ValueError('Frozen export changed')
+        if not target.exists():shutil.copyfile(p['checkpoint'],target)
+        p['checkpoint']=str(target)
+        p['export_note']='Native v4 .pt; NumPy export unsupported' if p['condition']=='xy' else 'Native v5'
+    write(destination/'pool.json',dict(selected=finals,qualification=qualification))
+
+
+def summarize_action_view(finals,seeds):
+    import numpy as np
+    metrics=('successful_return_rate','goal_scored_rate','goal_conceded_rate','mean_return','timeout_rate',
+             'command_rejection_rate','mean_path_length_m','mean_stationary_seconds','mean_contact_count')
+    match_metrics=('win_rate','loss_rate','draw_rate','mean_score_difference')
+    def stats(values):return dict(per_seed=values,mean=float(np.mean(values)),seed_std=float(np.std(values,ddof=1)) if len(values)>1 else 0.)
+    summary={};paired=[]
+    for mode in ACTION_CONDITIONS:
+        group=sorted([p for p in finals if p['condition']==mode],key=lambda p:p['seed'])
+        if [p['seed'] for p in group]!=list(seeds):raise ValueError('Incomplete confirmation view')
+        summary[mode]={k:stats([p['validation'][k] for p in group]) for k in metrics}
+        summary[mode]['match']={k:stats([p['match_probe']['validation'][k] for p in group]) for k in match_metrics}
+    for seed in seeds:
+        a,b=[next(p for p in finals if p['condition']==mode and p['seed']==seed) for mode in ACTION_CONDITIONS]
+        paired.append(dict(seed=seed,direction='xy_velocity minus xy',
+            return_differences={k:b['validation'][k]-a['validation'][k] for k in metrics},
+            match_differences={k:b['match_probe']['validation'][k]-a['match_probe']['validation'][k] for k in match_metrics}))
+    return dict(condition_summary=summary,paired_differences=paired)
 
 
 if __name__=='__main__':main()

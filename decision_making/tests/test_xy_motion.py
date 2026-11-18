@@ -144,3 +144,34 @@ def test_axis_limits_require_positive_finite_values(field, value):
     from decision_making.physics.gantry_motion import MotionLimits
     with pytest.raises(ValueError):
         MotionLimits(**{field: value})
+
+
+@pytest.mark.parametrize('kind',['interception','return','match'])
+@pytest.mark.parametrize('mode',['xy','xy_velocity'])
+def test_canonical_tuned_limits_in_new_environments_and_configs(kind,mode):
+    from pathlib import Path
+    from decision_making.rl.train_ppo import load_config,make_env
+    from decision_making.physics.gantry_motion import MotionLimits
+    from decision_making.rl.interception_2d_env import Interception2DEnv
+    from decision_making.rl.return_2d_env import Return2DEnv
+    from decision_making.rl.match_2d_env import Match2DEnv
+    config=load_config(Path('decision_making/rl/configs')/(kind+'_2d.json'))
+    config['environment_kwargs']['action_mode']=mode
+    config['interface_version']=5 if mode=='xy_velocity' else 3 if kind=='interception' else 4
+    expected=(1.5,11.,11.,7.)
+    default=MotionLimits()
+    assert (default.max_speed,default.max_acceleration,default.max_acceleration_x,default.max_acceleration_y)==expected
+    for env in (make_env(config),{'interception':Interception2DEnv,'return':Return2DEnv,'match':Match2DEnv}[kind](action_mode=mode)):
+        try:
+            limits=env.limits
+            assert (limits.max_speed,limits.max_acceleration,limits.max_acceleration_x,limits.max_acceleration_y)==expected
+        finally:env.close()
+
+
+def test_fresh_velocity_generator_inherits_canonical_motion_limits(tmp_path):
+    from decision_making.cluster.velocity_curriculum import generate
+    from decision_making.cluster.experiments import read
+    output=generate(tmp_path/'velocity')
+    for kind in ('interception','return','match'):
+        limits=read(output/(kind+'.json'))['environment_kwargs']['limits']
+        assert [limits[k] for k in ('max_speed','max_acceleration','max_acceleration_x','max_acceleration_y')]==[1.5,11.,11.,7.]

@@ -1,5 +1,7 @@
 """Read-only, standard-library collector; also executed over SSH via stdin."""
 import json
+import csv
+import io
 import os
 from pathlib import Path
 import subprocess
@@ -17,23 +19,44 @@ SKIP = {'source', 'checkpoints', '.git', '.venv', '__pycache__', 'evaluation'}
 def collect(config):
     files, warnings, roots, registrations = {}, [], set(), []
     total = 0
+    total_limit = 180_000_000
+    curve_sampling = {}
 
-    def read(path):
+    def read(path, *, large_search=False):
         nonlocal total
         key = str(path)
         if key in files:
             return
-        limit = 24_000_000 if path.name == 'journal.log' else 5_000_000
+        bulk = large_search and path.name in ('tasks.json','collected.json','comparison.json','campaign.json','comparison_contract.json')
+        limit = 128_000_000 if bulk else 24_000_000 if path.name == 'journal.log' else 5_000_000
         try:
             if path.stat().st_size > limit:
                 warnings.append('Artifact too large: ' + key)
                 return
             data = path.read_text()
+            if large_search and path.name == 'metrics.csv':
+                rows=list(csv.DictReader(io.StringIO(data)))
+                if rows:
+                    # Preserve every development evaluation, endpoints, and at
+                    # most 64 evenly spaced training rows. Source files stay intact.
+                    keep={i for i,row in enumerate(rows) if row.get('success_rate')}
+                    keep.update((len(rows)-1)*i//63 for i in range(64))
+                    fields=[k for k in rows[0] if k in ('environment_steps','elapsed_seconds','steps_per_second',
+                        'success_rate','mean_return','successful_return_rate','win_rate','goal_scored_rate',
+                        'goal_conceded_rate','command_rejection_rate','mean_score_difference','timeout_rate',
+                        'raw_std_min','raw_std_max','training_mean_task_reward_total','training_mean_rejection_penalty_total',
+                        'mean_path_length_m','mean_stationary_seconds','mean_contact_count')]
+                    stream=io.StringIO();writer=csv.DictWriter(stream,fieldnames=fields,extrasaction='ignore')
+                    writer.writeheader();writer.writerows(rows[i] for i in sorted(keep));data=stream.getvalue()
+                    curve_sampling[key]=dict(source_rows=len(rows),retained_rows=len(keep),
+                        note='All development evaluations plus endpoints and up to 64 training samples; full CSV remains on source.')
+            if bulk:
+                data=json.dumps(json.loads(data),separators=(',',':'))
             total += len(data.encode())
-            if total > 180_000_000:
-                raise RuntimeError('Snapshot exceeds 180 MB collection limit')
+            if total > total_limit:
+                raise RuntimeError(f'Snapshot exceeds {total_limit//1000000} MB collection limit')
             files[key] = data
-        except (OSError, UnicodeError) as e:
+        except (OSError, UnicodeError, ValueError) as e:
             warnings.append(key + ': ' + str(e))
 
     for home in config.get('controller_homes', []):
@@ -72,13 +95,19 @@ def collect(config):
         if not Path(root).is_dir():
             warnings.append('Missing campaign directory: ' + root)
             continue
+        try:
+            large_search = bool(json.loads((Path(root)/'campaign.json').read_text()).get('workflow',{}).get('search'))
+        except (OSError,ValueError):
+            large_search = False
+        if large_search:
+            total_limit = 256_000_000
         for directory, dirs, names in os.walk(root):
             dirs[:] = [d for d in dirs if d not in SKIP and not Path(directory, d).is_symlink()]
             for name in names:
                 if name in NAMES:
                     p = Path(directory, name)
                     if not p.is_symlink():
-                        read(p)
+                        read(p,large_search=large_search)
     jobs = []
     try:
         result = subprocess.run(['squeue', '--me', '--json'], capture_output=True, text=True, timeout=25)
@@ -90,7 +119,7 @@ def collect(config):
     except (OSError, ValueError, subprocess.TimeoutExpired) as e:
         warnings.append('Scheduler unavailable: ' + str(e))
     return dict(collected_at=datetime.now(timezone.utc).isoformat(), files=files,
-                roots=sorted(roots), registrations=registrations, jobs=jobs, warnings=warnings)
+                roots=sorted(roots), registrations=registrations, jobs=jobs, warnings=warnings,curve_sampling=curve_sampling)
 
 
 if __name__ == '__main__':

@@ -17,6 +17,29 @@ class DashboardTests(unittest.TestCase):
             {'comparison_contract': {'kind': 'action-interface'}},
             {'evaluations': {'variant': {}}}, {}))
 
+    def test_resweep_collection_bounds_curves_and_reads_large_manifests(self):
+        import csv,io
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            (root/'campaign.json').write_text(json.dumps({'workflow':{'search':{'version':1}}}))
+            bulk={'candidates':[],'padding':'x'*6000000}
+            (root/'collected.json').write_text(json.dumps(bulk))
+            stream=io.StringIO();writer=csv.DictWriter(stream,fieldnames=['environment_steps','success_rate','raw_std_min','actor_loss'])
+            writer.writeheader()
+            for i in range(1001):writer.writerow(dict(environment_steps=i,success_rate=.5 if i%100==0 else '',raw_std_min=.1,actor_loss=.2))
+            source=stream.getvalue();(root/'metrics.csv').write_text(source)
+            with patch('tools.campaign_dashboard.collect.subprocess.run') as scheduler:
+                scheduler.return_value.returncode=0;scheduler.return_value.stdout='{"jobs":[]}'
+                result=collect(dict(search_directories=[str(root)]))
+            rows=list(csv.DictReader(io.StringIO(result['files'][str(root/'metrics.csv')])))
+            self.assertLessEqual(len(rows),75)
+            self.assertEqual([int(r['environment_steps']) for r in rows if r['success_rate']],list(range(0,1001,100)))
+            self.assertEqual((rows[0]['environment_steps'],rows[-1]['environment_steps']),('0','1000'))
+            self.assertEqual(result['curve_sampling'][str(root/'metrics.csv')]['source_rows'],1001)
+            self.assertEqual((root/'metrics.csv').read_bytes(),source.encode())
+            self.assertEqual(json.loads(result['files'][str(root/'collected.json')]),bulk)
+            self.assertFalse(result['warnings'])
+
     def bundle(self):
         root = '/cluster/corrected_demo_campaign'
         files = {}

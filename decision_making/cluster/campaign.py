@@ -316,7 +316,8 @@ def run_task(root, stage, index, *, retry=False):
                 result = run_experiment(task['config'], task['initialization'], attempt / 'training', c['device'],
                                         **({'evaluation_config': task['evaluation_config']} if 'evaluation_config' in task else {}))
                 result.update(id=f'{stage}:{index}', selected_from=task.get('selected_from'))
-                for key in ('condition', 'seed', 'role'):
+                for key in ('condition', 'seed', 'role', 'recipe_id', 'parent_recipe_id',
+                            'pipeline_id', 'comparison_views', 'seed_role', 'trial_index', 'search_branch'):
                     if key in task:
                         result[key] = task[key]
                 result['score'] = result['metrics']['success_rate' if (task['config']['environment'].startswith('interception') or task['config']['environment'] == 'match_2d') else 'mean_return']

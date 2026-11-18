@@ -165,3 +165,16 @@ x/y/vx/vy. Both variants share the canonical table and contact settings.
 The original one-mallet XML is saved unchanged in
 `decision_making/old/air_hockey_single_mallet_before_two_player_2026-11-11.xml`.
 See `decision_making/rl/README.md` for the three separate task interfaces.
+
+## Canonical gantry motion limits
+
+`gantry_motion.MotionLimits` is the source of defaults for newly constructed
+interception, return, and match robot planners: speed **1.5 m/s**, CoreXY motor
+acceleration **11 m/s²**, X acceleration **11 m/s²**, and Y acceleration **7 m/s²**.
+The coupled motor constraints still apply during diagonal motion and checked
+braking. Planner constructors and new velocity-campaign generators inherit these
+values rather than maintaining separate speed/acceleration defaults.
+
+Explicit environment overrides and saved checkpoints keep their recorded values.
+Legacy motor-only checkpoints retain their original feasible envelope when
+loaded; these defaults do not reinterpret or certify historical policies.

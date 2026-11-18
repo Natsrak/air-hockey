@@ -251,3 +251,88 @@ and register through
 Update the category README with campaign path, recipe, registration, and actual
 job IDs after submission. Uploads require explicit user approval. Do not modify
 historical checkouts, frozen campaigns, or `learning_followup_20261117_01` jobs.
+
+## Stage-wise action-interface re-sweeps
+
+New environments use the canonical `MotionLimits` defaults: **1.5 m/s speed,
+11 m/s² CoreXY motor acceleration, 11 m/s² X acceleration, and 7 m/s² Y
+acceleration**. Fresh velocity campaigns inherit these defaults. New fixed action
+comparisons explicitly record `motion_profile: tuned-11-11-7`; historical fixed
+manifests without that profile retain their 7/7/7 recipe. Checkpoints retain
+explicit saved limits, and legacy motor-only checkpoint loading preserves its
+original envelope. The scripted opponent retains its separate 1.5 m/s / 7 m/s²
+settings. No hardware command is part of generation or training.
+
+Use the existing helper's opt-in search mode for scratch comparisons:
+
+```bash
+python -m decision_making.cluster.feasible_comparison \
+  --comparison-kind action-interface --search --seed-start 90000000 \
+  --output decision_making/runs/xy_vs_xy_velocity_resweep_01
+```
+
+The frozen manifest declares search before both interception and transferred
+return. Existing fixed comparisons and penalty experiments keep their own
+contracts; `--search` does not silently change them. No separate runner or
+submission chain is generated. Use the existing controller once per campaign.
+
+Interception uses 48 shared configurations (12 each of 2×32, 2×64, 2×128, 4×128),
+three tuning seeds 201/202/203, and both native interfaces. The first three recipes
+per architecture anchor current PPO/std 0.1, current PPO/std exp(-0.5), and the
+saved successful position-policy PPO/std exp(-0.5). The remaining proposals are
+frozen deterministic random samples. Search includes initial/reset std, learning
+rate, gamma, GAE, clipping, rollout size, batch size, and update epochs; exploration
+remains trainable. Both interfaces receive identical proposals and seed budgets.
+
+Rank final interception actors on a dedicated 300-episode tuning suite using mean
+success across all three seeds. Carry the union of the top two recipes per
+interface into return search for both interfaces, without a performance gate.
+Each parent branch receives 48 return PPO/exploration configurations, three tuning
+seeds, both interfaces, and one million transitions per run. Return inherits its
+parent architecture and actor, with a fresh optimizer/critic and sampled reset
+std. Critic seeds depend only on the training seed. All selection uses exact
+final actors and complete seed groups; no pruning or favorable seed selection.
+
+Return tuning ranks complete pipelines on a separate 300-episode suite by mean
+unshaped reward, then successful returns, fewer concessions, fewer rejections,
+and stable ID. Freeze one winner per interface and one jointly selected shared
+pipeline. Refit from scratch on fresh seeds 401–405, deduplicating identical
+pipelines and shared interception parents. Shared selection maximizes pooled
+return, breaking ties by the worse-condition mean, rejection, and stable ID.
+
+Canonical stages, in order:
+
+`interception-search → interception-evaluation → return-search → selection →
+interception-confirm → parents → return-confirm → validation → match-probe`
+
+Interception search allocates 288 million transitions; return search up to 1.152
+billion; fresh confirmation up to 40 million: **at most 1.48 billion**, excluding
+explicit retries. No array throttle is set. Execution failures keep the standard
+blocking/retry behavior and are never silently replaced or dropped. Inherited
+compute is recorded separately from new training.
+
+Reserve ten disjoint seed blocks at 90000000 + 10000×index: interception and return
+development (100 episodes each), interception and return tuning ranking,
+confirmed interception diagnostics, return validation, match probe, return
+preparation, match preparation (300 reserved episodes each), and final testing
+(600 reserved episodes, unconsumed). Audit captured reservations before rollout.
+Development evaluation records the actual step-zero actor. Match probing is
+frozen, balanced serving, and uses native evaluation-only proxies with no match
+training. Validate each final actor and its own frozen pre-return initialization;
+probe every actor before applying the existing simulation eligibility criteria.
+
+The standard dashboard retains native suite IDs, verifies shared task suite IDs,
+and shows recipe/parent, architecture, tuning versus confirmation, both comparison
+views, and physical limits. Final inventories retain every native return actor,
+including v4 `.pt` files with unsupported NumPy export. Historical 7/7 campaigns
+have different dynamics and must not be presented as a matched tuning control.
+
+`--smoke --search` runs a tiny, explicitly nonqualifying fixture through all nine
+stages. It is a local/runtime verification tool, not a production registration.
+
+Large re-sweeps share repeated evaluation identity evidence in collected reports.
+The dashboard collector compacts large JSON manifests and keeps all development
+evaluation rows, curve endpoints, and up to 64 evenly spaced training rows per
+CSV. Sampling provenance is included in the snapshot; complete CSVs and per-task
+evaluation reports remain unchanged on the cluster. Large-search collection has
+a bounded 256 MB snapshot limit and accepts bulk manifests up to 128 MB.

@@ -75,6 +75,17 @@ class ControllerTests(unittest.TestCase):
             self.c.tick()
         self.assertEqual(self.c.state['mode'],'blocked')
 
+    def test_resweep_refits_after_tuning_then_probes_without_a_performance_gate(self):
+        stages=['interception-search','interception-evaluation','return-search','selection',
+                'interception-confirm','parents','return-confirm','validation','match-probe']
+        self.frozen['workflow']=dict(type='fixed-comparison',comparison_kind='action-interface',
+                                    search={'version':1},stages=stages)
+        m.write(self.root/'campaign.json',self.frozen)
+        self.c.config['campaign_sha256']=m.hashlib.sha256((self.root/'campaign.json').read_bytes()).hexdigest()
+        for stage in stages[:4]:self.collected(stage,target_met=True,execution_complete=True)
+        self.c.tick()
+        self.assertEqual(self.commands,[('prepare','interception-confirm')])
+
     def test_starts_next_stage_with_slurm_options_before_script(self):
         self.collected('pilot')
         self.c.tick()
