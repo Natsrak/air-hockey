@@ -5,11 +5,14 @@ from gymnasium import spaces
 from decision_making.physics.gantry_motion import CubicGantry2D
 from decision_making.hardware.observations import encode_observation
 from decision_making.rl.interception_env import InterceptionEnv
+from .rejection import account_step, validate_rate
 
 
 class Interception2DEnv(InterceptionEnv):
     """XY targets passed through a coordinated CoreXY cubic planner."""
-    def __init__(self, *, workspace=None, scenario_mixture=None, action_mode="xy", arrival_time_range_s=None, possession_stationary_probability=.5, **kwargs):
+    def __init__(self, *, workspace=None, scenario_mixture=None, action_mode="xy", arrival_time_range_s=None, possession_stationary_probability=.5, rejection_penalty_per_second=0., **kwargs):
+        self.rejection_penalty_per_second = validate_rate(rejection_penalty_per_second)
+        self._reset_accounting()
         from dataclasses import replace
         from decision_making.physics.gantry_motion import MotionLimits
         from .hardware_scenarios import operating_bounds, validate_mixture
@@ -66,10 +69,35 @@ class Interception2DEnv(InterceptionEnv):
         self.observation_space = spaces.Box(-np.inf, np.inf, (size,), dtype=np.float32)
 
     def reset(self, *, seed=None, options=None):
+        self._reset_accounting()
         if self.scenario_mixture is not None:
             from .hardware_scenarios import reset_scenario
-            return reset_scenario(self, seed, options)
-        return super().reset(seed=seed, options=options)
+            result = reset_scenario(self, seed, options)
+        else:
+            result = super().reset(seed=seed, options=options)
+        self._reset_accounting()
+        return result[0], self._info()
+
+    def _reset_accounting(self):
+        self.task_reward_total = self.rejection_penalty_total = 0.
+        self.path_length_m = self.stationary_seconds = 0.
+        self.policy_command_count = self.policy_rejected_commands = self.movement_contacts = 0
+        self.rejection_reasons = {}
+        self._movement_contact_active = False
+        self._capture_policy_request = False
+        self._policy_request = None
+
+    def _movement_info(self):
+        return dict(task_reward_total=self.task_reward_total,
+                    rejection_penalty_total=self.rejection_penalty_total,
+                    path_length_m=self.path_length_m, stationary_seconds=self.stationary_seconds,
+                    contact_count=self.movement_contacts, command_count=self.policy_command_count,
+                    rejected_commands=self.policy_rejected_commands,
+                    rejection_reasons=dict(self.rejection_reasons))
+
+    @account_step
+    def step(self, action):
+        return super().step(action)
 
     def _observation(self):
         return encode_observation(*self._sensor_values())
@@ -81,6 +109,7 @@ class Interception2DEnv(InterceptionEnv):
             info['target_y'] = self.y_motion.target
         if self.scenario_stats is not None:
             info.update(self.scenario_stats)
+        info.update(self._movement_info())
         return info
 
     def _reset_motion(self, mallet_x):
@@ -100,14 +129,31 @@ class Interception2DEnv(InterceptionEnv):
 
     def _command(self, target):
         accepted = self.xy_motion.command(target)
+        if self._capture_policy_request:
+            from .motion_diagnostics import command_reason
+            reason = command_reason(self.xy_motion, target, accepted)
+            self._policy_request = accepted, reason
+            self._capture_policy_request = False
+            self.policy_command_count += 1
+            self.policy_rejected_commands += int(not accepted)
+            if not accepted:
+                self.rejection_reasons[reason] = self.rejection_reasons.get(reason, 0) + 1
         if self.scenario_stats is not None and not self._preparing:
             self.scenario_stats['command_count'] += 1
             self.scenario_stats['rejected_commands'] += int(not accepted)
         return accepted
 
     def _advance(self):
+        before = self.physics.get_state()
         target, _ = self.xy_motion.advance(self.dt)
         state = self.physics.step(mallet_target=tuple(target))
+        if not self._preparing:
+            distance = float(np.hypot(state['mallet_x']-before['mallet_x'], state['mallet_y']-before['mallet_y']))
+            self.path_length_m += distance
+            self.stationary_seconds += self.dt * int(distance/self.dt < .005)
+            contact = self._contact()
+            self.movement_contacts += int(contact and not self._movement_contact_active)
+            self._movement_contact_active = contact
         if self.scenario_stats is not None and not self._preparing:
             contact = self._contact()
             self.scenario_stats['contact_count'] += int(contact and not self._contact_active)

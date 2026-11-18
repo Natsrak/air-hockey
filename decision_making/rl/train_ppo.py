@@ -46,7 +46,7 @@ METRIC_FIELDS = (
     'goals_scored', 'goals_conceded', 'goal_scored_rate', 'goal_conceded_rate',
     'elapsed_seconds', 'steps_per_second', 'estimated_remaining_seconds', 'command_rejection_rate',
     'mean_path_length_m', 'mean_stationary_seconds', 'mean_contact_count',
-    'mean_goal_reward_total', 'mean_rejection_penalty_total',
+    'mean_goal_reward_total', 'mean_task_reward_total', 'mean_rejection_penalty_total',
 ) + tuple(f'{kind}_{metric}' for kind in
           ('direct', 'left_bank', 'right_bank', 'multi_bank', 'corner', 'custom')
           for metric in ('success_rate', 'shots'))
@@ -138,8 +138,11 @@ def _resolve_config(config: dict[str, Any], *, checkpoint=False) -> dict[str, An
     }
     for section, keys in required.items():
         values = config.get(section)
-        if not isinstance(values, dict) or set(values) != keys:
+        permitted = keys | ({'initial_std'} if section == 'network' else set())
+        if not isinstance(values, dict) or not keys <= set(values) or set(values) - permitted:
             raise ValueError(f'{section} must contain exactly: {sorted(keys)}')
+    if 'initial_std' in config['network']:
+        number(config['network']['initial_std'], 'network.initial_std', strict=True)
     sizes = config['network']['hidden_sizes']
     if not isinstance(sizes, list):
         raise ValueError('network.hidden_sizes must be a list')
@@ -210,7 +213,7 @@ def _resolve_config(config: dict[str, Any], *, checkpoint=False) -> dict[str, An
     # Opt-in keys must not alter resolved legacy checkpoint configurations.
     if not isinstance(kwargs, dict):
         raise ValueError('Invalid environment_kwargs')
-    for key in ('workspace', 'scenario_mixture', 'action_mode', 'arrival_time_range_s', 'possession_stationary_probability'):
+    for key in ('workspace', 'scenario_mixture', 'action_mode', 'arrival_time_range_s', 'possession_stationary_probability', 'rejection_penalty_per_second'):
         if key in kwargs and config['environment'] in ('interception_2d', 'return_2d'):
             defaults[key] = None
     if not isinstance(kwargs, dict) or set(kwargs) - set(defaults):
@@ -231,6 +234,8 @@ def _resolve_config(config: dict[str, Any], *, checkpoint=False) -> dict[str, An
         validate_mixture(defaults['scenario_mixture'])
         if config['environment'] == 'interception_2d' and set(defaults['scenario_mixture']) - {'ordinary', 'fast', 'possession'}:
             raise ValueError('Interception scenarios support incoming shots and possession')
+    if 'rejection_penalty_per_second' in defaults:
+        number(defaults['rejection_penalty_per_second'], 'rejection_penalty_per_second')
     integer(defaults['frame_skip'], 'frame_skip')
     number(defaults['episode_seconds'], 'episode_seconds', strict=True)
     number(defaults['defense_y'], 'defense_y')
@@ -429,6 +434,15 @@ def save_checkpoint(path: Path, agent, config: dict[str, Any], *,
             temporary.unlink(missing_ok=True)
 
 
+def require_approved_initialization(state):
+    """Failed supervised artifacts are diagnostic, including through transfers."""
+    item=state.get('transfer_provenance')
+    while item is not None:
+        if item.get('kind')=='supervised_actor_initialization' and not item.get('passed',False):
+            raise ValueError('Supervised closed-loop qualification failed; initialization is blocked')
+        item=item.get('parent_transfer')
+
+
 def load_checkpoint(path: Path, agent, config: dict[str, Any], *,
                     device: str = 'cpu') -> dict[str, Any]:
     """Restore a TRUSTED checkpoint after initialization; reset episodes separately.
@@ -444,6 +458,7 @@ def load_checkpoint(path: Path, agent, config: dict[str, Any], *,
     state = torch.load(Path(path), map_location='cpu', weights_only=False)
     if state.get('format_version') != 1:
         raise ValueError('Unsupported checkpoint format')
+    require_approved_initialization(state)
     saved = _resolve_config(state['config'], checkpoint=True)
     comparable = copy.deepcopy(config)
     if config['training']['total_steps'] < saved['training']['total_steps']:
@@ -622,8 +637,15 @@ def train(config: dict[str, Any], resume: Path | None = None, *,
                 writer.writerow(dict(environment_steps=0, update_count=0, **initial_evaluation))
                 stream.flush()
             if transfer_provenance is not None and environment_steps == 0:
+                # Supervised closed-loop reports retain diagnostic fields that
+                # are not PPO CSV columns. Keep the full report in provenance;
+                # project only the initialization row onto the CSV schema.
+                baseline = dict(transfer_provenance['evaluation']['transferred_policy'])
+                if 'rejection_rate' in baseline:
+                    baseline.setdefault('command_rejection_rate', baseline['rejection_rate'])
                 writer.writerow(dict(environment_steps=0, update_count=0,
-                                     **transfer_provenance['evaluation']['transferred_policy']))
+                                     **{key: value for key, value in baseline.items()
+                                        if key in fields and key not in ('environment_steps', 'update_count')}))
                 stream.flush()
             while environment_steps < settings['total_steps']:
                 if (early['enabled'] and environment_steps >= early['minimum_steps']

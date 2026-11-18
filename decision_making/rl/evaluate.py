@@ -84,6 +84,7 @@ def evaluate(agent, env, seeds: Sequence[int], *, reset_options=None,
     shots = []
     return_results = []
     match_results = []
+    movement_results = []
     scenario_results = []
     command_count = rejected_commands = 0
     requested_times, accepted_times = [], []
@@ -127,6 +128,8 @@ def evaluate(agent, env, seeds: Sequence[int], *, reset_options=None,
             rejected_commands += info.get('rejected_commands', 0)
             if 'elapsed_seconds' in info:
                 match_results.append(info)
+            if 'path_length_m' in info:
+                movement_results.append(info)
             returns.append(total)
             lengths.append(length)
             successes.append(bool(info.get('is_success', False)))
@@ -157,6 +160,11 @@ def evaluate(agent, env, seeds: Sequence[int], *, reset_options=None,
                                 'goal_reward_total', 'rejection_penalty_total', 'elapsed_seconds'):
                         if key in info:
                             episode_records[-1][key] = info[key]
+                for key in ('path_length_m', 'stationary_seconds', 'contact_count',
+                            'task_reward_total', 'rejection_penalty_total', 'command_count',
+                            'rejected_commands', 'rejection_reasons'):
+                    if key in info:
+                        episode_records[-1][key] = info[key]
                 if 'scenario' in info.get('shot', {}):
                     episode_records[-1].update(info['shot'])
                     episode_records[-1].update({k: info[k] for k in (
@@ -203,6 +211,9 @@ def evaluate(agent, env, seeds: Sequence[int], *, reset_options=None,
         for key in ('path_length_m', 'stationary_seconds', 'contact_count', 'goal_reward_total', 'rejection_penalty_total'):
             if all(key in r for r in match_results):
                 metrics['mean_'+key] = float(np.mean([r[key] for r in match_results]))
+    for key in ('path_length_m', 'stationary_seconds', 'contact_count', 'task_reward_total', 'rejection_penalty_total'):
+        if movement_results and all(key in r for r in movement_results):
+            metrics['mean_'+key] = float(np.mean([r[key] for r in movement_results]))
     for category in sorted({s['shot_type'] for s in shots}):
         group = [s for s in shots if s['shot_type'] == category]
         metrics[f'{category}_success_rate'] = sum(

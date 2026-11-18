@@ -57,6 +57,11 @@ def aggregate(records):
             values = [r[key] for r in records if r.get(key) is not None]
             result['mean_'+key] = float(np.mean(values)) if values else None
         result['incoming_region_reached_rate'] = float(np.mean([r.get('incoming_speed') is not None for r in records]))
+    for key in ('path_length_m', 'stationary_seconds', 'contact_count', 'task_reward_total', 'rejection_penalty_total'):
+        if all(key in r for r in records):
+            result['mean_'+key] = mean(key)
+    if all('command_count' in r for r in records):
+        result['command_rejection_rate'] = sum(r['rejected_commands'] for r in records)/max(1, sum(r['command_count'] for r in records))
     return result
 
 

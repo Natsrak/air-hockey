@@ -37,6 +37,10 @@ class PPOAgent:
             hidden_sizes=tuple(config["network"]["hidden_sizes"]),
         ).to(self.device)
 
+        if 'initial_std' in config['network']:
+            with torch.no_grad():
+                self.network.log_std.fill_(float(np.log(config['network']['initial_std'])))
+
         self.optimizer = optim.Adam(
             self.network.parameters(),
             lr=self.ppo_config["learning_rate"],

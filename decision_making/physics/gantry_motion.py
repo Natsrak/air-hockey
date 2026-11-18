@@ -214,6 +214,11 @@ class CubicGantry2D(CubicGantry1D):
         return [value for axis in range(2) for value in
                 (position[axis], velocity[axis], self.target[axis], self.remaining)]
 
+    def preview(self, target):
+        """Run the exact command path on a private copy, without planner mutation."""
+        import copy
+        return copy.deepcopy(self).command(target)
+
     def axis(self, index):
         return _AxisView(self, index)
 

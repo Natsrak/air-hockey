@@ -76,3 +76,10 @@ Episode intervals and three-seed training variation must be interpreted separate
 these exercise transfer, training, reload, metrics and gating, not learning quality.
 Never report smoke results as production evidence. Tasks fail on existing outputs;
 there are no silent retries or duplicate submissions.
+
+## New feasible-learning experiment
+
+The independent teacher-first implementation and controlled 2x2 comparison are
+in [FEASIBLE_LEARNING.md](FEASIBLE_LEARNING.md). This does not replace or change
+the match-only .01/second experiment above. Its current job status remains
+operator supplied; the new workflow does not inspect existing jobs.

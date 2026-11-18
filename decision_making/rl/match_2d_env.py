@@ -12,10 +12,8 @@ class Match2DEnv(AirHockeyEnv):
                  opponent_acceleration=7., render_mode=None, workspace=None, vary_serves=False, action_mode="xy", arrival_time_range_s=None,
                  observation_schema="goal_v1", opponent_sensor=None,
                  rejection_penalty_per_second=0.):
-        if (type(rejection_penalty_per_second) not in (int, float)
-                or not np.isfinite(rejection_penalty_per_second) or rejection_penalty_per_second < 0):
-            raise ValueError('rejection_penalty_per_second must be finite and nonnegative')
-        self.rejection_penalty_per_second = float(rejection_penalty_per_second)
+        from .rejection import validate_rate
+        self.rejection_penalty_per_second = validate_rate(rejection_penalty_per_second)
         if not all(np.isfinite(v) and v > 0 for v in
                    (episode_seconds, opponent_speed, opponent_acceleration)):
             raise ValueError('Duration and opponent motion limits must be positive and finite')
@@ -226,12 +224,14 @@ class Match2DEnv(AirHockeyEnv):
                 break
         self.steps += 1
         goal_reward = reward
-        penalty = -self.rejection_penalty_per_second * (self.elapsed-started) if not accepted else 0.
+        from .rejection import rejection_cost
+        penalty = rejection_cost(self.rejection_penalty_per_second, accepted, self.elapsed-started)
         reward += penalty
         self.goal_reward_total += goal_reward
         self.rejection_penalty_total += penalty
         self._finished = self.elapsed >= self.episode_seconds - 1e-10
         info = self._info(goal, scorer, goal_state)
         info['command_accepted'] = accepted
-        info.update(command_reason=reason, goal_reward=goal_reward, rejection_penalty=penalty)
+        info.update(command_reason=reason, goal_reward=goal_reward, task_reward=goal_reward,
+                    task_reward_total=self.goal_reward_total, rejection_penalty=penalty)
         return self._observation(), reward, False, self._finished, info

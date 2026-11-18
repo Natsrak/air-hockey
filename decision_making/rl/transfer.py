@@ -157,9 +157,11 @@ def transfer_checkpoint(source_path: Path, target_config: dict, output_dir: Path
     state = torch.load(io.BytesIO(data), map_location='cpu', weights_only=False)
     if state.get('format_version') != 1:
         raise ValueError('Unsupported checkpoint format')
+    from .train_ppo import require_approved_initialization
+    require_approved_initialization(state)
     adapter_name, adapter = select_adapter(state['config'], target_config)
     source_config, target_config = _resolve_config(state['config'], checkpoint=True), _resolve_config(target_config)
-    if source_config['network'] != target_config['network']:
+    if source_config['network']['hidden_sizes'] != target_config['network']['hidden_sizes']:
         raise ValueError('Actor hidden layers must match; use the source network.hidden_sizes')
     settings = target_config['training']
     count = settings['evaluation_episodes'] if evaluation_episodes is None else evaluation_episodes

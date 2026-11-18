@@ -14,6 +14,8 @@ def export(checkpoint_path, output_path):
     from decision_making.hardware.policy import Policy
     source = Path(checkpoint_path).read_bytes()
     checkpoint = torch.load(io.BytesIO(source), map_location='cpu', weights_only=False)
+    from decision_making.rl.train_ppo import require_approved_initialization
+    require_approved_initialization(checkpoint)
     config = _resolve_config(checkpoint['config'], checkpoint=True)
     kw = config['environment_kwargs']
     if (checkpoint.get('format_version') != 1 or config.get('interface_version') not in (3, 5, 6)
@@ -36,6 +38,8 @@ def export(checkpoint_path, output_path):
                     hidden_sizes=config['network']['hidden_sizes'],
                     defense_y=getattr(env, 'defense_y', .207645), episode_seconds=env.episode_seconds,
                     control_period=env.dt*env.frame_skip, **vars(env.limits))
+        if checkpoint.get('transfer_provenance') is not None:
+            meta['initialization_provenance'] = checkpoint['transfer_provenance']
         if config['interface_version'] == 6:
             meta['arrival_time_range_s'] = env.arrival_time_range_s
         if action_size >= 2:

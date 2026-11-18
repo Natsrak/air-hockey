@@ -4,6 +4,7 @@ from gymnasium import spaces
 from decision_making.hardware.observations import encode_goal_features
 
 from .interception_2d_env import Interception2DEnv
+from .rejection import account_step
 
 
 class Return2DEnv(Interception2DEnv):
@@ -47,6 +48,7 @@ class Return2DEnv(Interception2DEnv):
         self.goal_scored = self.goal_conceded = False
         return super().reset(seed=seed, options=options)
 
+    @account_step
     def step(self, action):
         if self._finished:
             raise RuntimeError('Call reset() before stepping a new episode')
