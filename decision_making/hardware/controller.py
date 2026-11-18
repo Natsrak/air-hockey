@@ -6,7 +6,7 @@ import time
 from decision_making.hardware.policy import Reference
 
 
-def validate_state(state, meta):
+def validate_state(state, meta, workspace=None):
     if (state.get('homed') is not True or state.get('position_source') != 'switch_homing'
             or state.get('homing', False) or state.get('faults', 0) or state.get('limits', 0)
             or state.get('recovery_failed', False)
@@ -16,6 +16,11 @@ def validate_state(state, meta):
     if not all(type(v) in (int, float) and math.isfinite(v) for v in values):
         raise RuntimeError('Invalid controller position/velocity')
     x, y = values[0]/1000, values[1]/1000
+    if workspace is not None:
+        if not (workspace['xmin']-.1 <= values[0] <= workspace['xmax']+.1
+                and workspace['ymin']-.1 <= values[1] <= workspace['ymax']+.1):
+            raise RuntimeError('Gantry outside firmware workspace')
+        return (x, y, values[2], values[3])
     if not meta['x_min']-.0001 <= x <= meta['x_max']+.0001 or (not meta['y_min']-.0001 <= y <= meta['y_max']+.0001 if (meta.get('interface') == 'interception_2d_v3' or meta.get('action_size') in (4, 5)) else abs(y-meta['defense_y']) > .002):
         raise RuntimeError('Gantry outside trained defensive segment')
     return (x, y, values[2], values[3])  # mm/ms is numerically m/s
@@ -27,9 +32,11 @@ class Controller:
     At most one outstanding MOVE. Watchdog runs even if the camera/main thread
     blocks. USB/OS failures can still prevent STOP; this is not a hardware watchdog.
     """
-    def __init__(self, client, meta, initial_state, timeout=.12, clock=time.monotonic):
+    def __init__(self, client, meta, initial_state, timeout=.12, clock=time.monotonic,
+                 workspace=None):
         self.client, self.meta, self.clock, self.timeout = client, meta, clock, timeout
-        validate_state(initial_state, meta)
+        self.workspace = dict(workspace) if workspace is not None else None
+        validate_state(initial_state, meta, self.workspace)
         self.reference = Reference(initial_state['x_mm']/1000)
         self.is_2d = (meta.get('interface') == 'interception_2d_v3' or meta.get('action_size') in (4, 5))
         self.y_reference = Reference(initial_state['y_mm']/1000)
@@ -70,7 +77,7 @@ class Controller:
             self.check()
             if now-self.state_at > self.timeout:
                 raise RuntimeError('Stale controller telemetry')
-            return validate_state(self.state, self.meta), self.reference.state(now)
+            return validate_state(self.state, self.meta, self.workspace), self.reference.state(now)
 
     def target(self, x):
         duration = 0.
@@ -155,7 +162,7 @@ class Controller:
         if message.get('status') == 'ERROR' or message.get('event') == 'limit_recovery_failed':
             raise RuntimeError('Firmware rejected command: '+str(message))
         if message.get('type') == 'state':
-            validate_state(message, self.meta)
+            validate_state(message, self.meta, self.workspace)
             self.state, self.state_at = message, now
         if self.pending is not None and message.get('id') == self.pending['id']:
             if message.get('status') == 'ACCEPTED':

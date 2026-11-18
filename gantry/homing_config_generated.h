@@ -4,7 +4,7 @@
 namespace home_settings {
 constexpr bool ENABLED=true;
 constexpr bool REQUIRE_ALL_REFERENCE=false;
-constexpr const char *DIGEST="2a2050a5b9ac7bf0";
+constexpr const char *DIGEST="c51adec0aefc0aff";
 const LimitSwitch SWITCHES[] = {
   {17, 'y', -1, true, "top_left", true},
   {13, 'y', 1, true, "top_right", true},
@@ -19,8 +19,8 @@ const AxisConfig AXES[] = {
   {'x', 65536u, 2048u, {-1, 54.864f, 30.0f, 3.0f, 15.0f, 573.212f, 10.0f, 10.0f, 5.0f, 30000u, 20u}},
   {'y', 132096u, 12288u, {-1, 55.245f, 30.0f, 3.0f, 15.0f, 604.2f, 10.0f, 10.0f, 5.0f, 31000u, 20u}},
 };
-constexpr float XMIN=59.864f;
-constexpr float XMAX=603.076f;
-constexpr float YMIN=60.245f;
-constexpr float YMAX=634.445f;
+constexpr float XMIN=54.864f;
+constexpr float XMAX=608.076f;
+constexpr float YMIN=55.245f;
+constexpr float YMAX=639.445f;
 } // namespace home_settings

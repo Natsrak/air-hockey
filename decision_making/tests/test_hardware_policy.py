@@ -38,6 +38,31 @@ def state(**updates):
     return value
 
 
+def test_telemetry_uses_firmware_workspace_without_expanding_model_targets():
+    meta = dict(META, interface='interception_2d_velocity_v5', action_size=4,
+                y_min=.062245, y_max=.632445)
+    workspace = dict(xmin=54.864, xmax=608.076, ymin=55.245, ymax=639.445)
+    # The previous abort at Y=62 mm is within the physical workspace.
+    assert validate_state(state(y_mm=62), meta, workspace)[1] == .062
+    for key, value in [('x_mm', 54.864), ('x_mm', 608.076),
+                       ('y_mm', 55.245), ('y_mm', 639.445)]:
+        validate_state(state(**{key: value}), meta, workspace)
+    for key, value in [('x_mm', 54.7), ('x_mm', 608.2),
+                       ('y_mm', 55.1), ('y_mm', 639.6)]:
+        with pytest.raises(RuntimeError, match='firmware workspace'):
+            validate_state(state(**{key: value}), meta, workspace)
+    with pytest.raises(RuntimeError, match='Unsafe controller state'):
+        validate_state(state(limits=1), meta, workspace)
+    controller = Controller(None, meta, state(), workspace=workspace)
+    with pytest.raises(ValueError, match='Target outside trained workspace'):
+        controller.target((.3, .06, 0., 0.))
+    controller.state = state(y_mm=62)
+    controller.snapshot(controller.state_at)
+    controller.state = state(y_mm=55)
+    with pytest.raises(RuntimeError, match='firmware workspace'):
+        controller.snapshot(controller.state_at)
+
+
 def test_numpy_actor_matches_torch(policy):
     torch = pytest.importorskip('torch')
     for observation in np.random.RandomState(3).normal(size=(100, 8)):

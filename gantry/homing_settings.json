@@ -150,10 +150,10 @@
     }
   },
   "measured_safe_workspace_mm": {
-    "xmin": 59.864,
-    "xmax": 603.076,
-    "ymin": 60.245,
-    "ymax": 634.445
+    "xmin": 54.864,
+    "xmax": 608.076,
+    "ymin": 55.245,
+    "ymax": 639.445
   },
   "mechanical_clearance_notes": "Fill in whether X or Y must home first, obstacles, and whether both endpoints should be measured. GPIO entries are Pico GP numbers, not physical header pin numbers.",
   "notes": [
@@ -168,7 +168,8 @@
     "Homing speed increased at user request: seek 20 mm/s, latch 2 mm/s, backoff/clear 10 mm/s. Travel bounds, reference coordinates, and 5 mm clearance unchanged; phase timeouts recomputed for new speeds.",
     "User selected use_first_pressed_reference: either switch in a Y reference group is sufficient to latch the shared measured endpoint coordinate. Normal protection remains stop-on-any. Any difference between first-pressed and original both-pressed positions remains a possible homing offset.",
     "Limit recovery now stops immediately and attempts HOME once, with no automatic park. Homing seek/latch/backoff increased to 30/3/15 mm/s; bounds, debounce and clearance unchanged; phase timeouts recomputed with 10 s margin.",
-    "Current GPIO remap: top_left=17, top_right=13, bottom_left=10, bottom_right=12, top_middle=16, bottom_middle=11. Old pin lists above are historical. Electrical confirmation is pending for the new assignments; measurements and motion signs are unchanged."
+    "Current GPIO remap: top_left=17, top_right=13, bottom_left=10, bottom_right=12, top_middle=16, bottom_middle=11. Old pin lists above are historical. Electrical confirmation is pending for the new assignments; measurements and motion signs are unchanged.",
+    "2026-11-18: user removed the 5 mm normal-workspace inset. Bounds now equal measured switch endpoints; homing release/clearance is unchanged."
   ],
   "endpoint_groups": {
     "y_min": [
@@ -234,10 +235,9 @@
     }
   },
   "review_pending": [
-    "Verify powered homing direction and first-switch Y reference accuracy in first slow homing run",
-    "Confirm 5 mm inset normal workspace and phase bounds mechanically; derived from switch endpoints, not independently measured workspace"
+    "Verify powered homing direction and first-switch Y reference accuracy in first slow homing run"
   ],
   "paired_switch_policy": "use_first_pressed_reference",
   "pin_role_overrides": {},
-  "workspace_source": "Provisional normal workspace derived from user-measured switch endpoints inset 5 mm; clearance margin is a first-test setting, not an additional physical measurement."
+  "workspace_source": "Normal workspace reaches measured switch endpoints with no inset. Interrupt-based limit stopping and HOME-only recovery remain enabled; homing retains 5 mm post-release clearance."
 }

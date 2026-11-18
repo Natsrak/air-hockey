@@ -70,6 +70,19 @@ class SettingsTests(unittest.TestCase):
         c=fixture(); c['enabled']=False
         text,errors=render(c)
         self.assertTrue(errors); self.assertIn('ENABLED=false',text)
+    def test_workspace_can_reach_but_not_exceed_switch_endpoints(self):
+        c=fixture()
+        for axis in ('x', 'y'):
+            for end in ('min', 'max'):
+                c['measured_safe_workspace_mm'][axis+end] = c['endpoint_measurements'][axis+'_'+end]['paddle_center_coordinate_mm']
+        text, errors = render(c)
+        self.assertEqual(errors, [])
+        self.assertIn('XMIN=54.864f', text)
+        self.assertIn('YMIN=55.245f', text)
+        for key, delta in [('xmin', -.01), ('xmax', .01), ('ymin', -.01), ('ymax', .01)]:
+            outside=copy.deepcopy(c)
+            outside['measured_safe_workspace_mm'][key] += delta
+            self.assertTrue(validate(outside), key)
     def test_host_reads_switches_without_motion_by_default(self):
         port=FakePort(); run(port)
         self.assertEqual([m['cmd'] for m in port.writes],['SWITCHES'])

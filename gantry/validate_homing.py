@@ -83,8 +83,8 @@ def validate(c):
             low=ends.get(axis+'_min',{}).get('paddle_center_coordinate_mm')
             high=ends.get(axis+'_max',{}).get('paddle_center_coordinate_mm')
             if type(low) in [int,float] and type(high) in [int,float]:
-                if not low<workspace[axis+'min']<workspace[axis+'max']<high:
-                    errors.append(axis+': normal workspace must be strictly inside measured switch endpoints')
+                if not low<=workspace[axis+'min']<workspace[axis+'max']<=high:
+                    errors.append(axis+': normal workspace must be within measured switch endpoints')
             a=c.get('axes',{}).get(axis,{})
             endpoint=a.get('home_endpoint')
             coordinate=ends.get(endpoint,{}).get('paddle_center_coordinate_mm')

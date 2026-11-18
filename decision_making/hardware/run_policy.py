@@ -152,7 +152,7 @@ def main():
                               acceleration_y=m['max_acceleration_y']*1000)
             client.move_and_wait(policy.mid, m['defense_y'], 0, timeout=10)
             initial = idle_state(client, query)
-            controller = Controller(client, execution, initial)
+            controller = Controller(client, execution, initial, workspace=settings['workspace_mm'])
             controller.start()
         else:
             print('CAMERA ONLY: stationary virtual mallet; no serial port opened', flush=True)

@@ -1,5 +1,24 @@
 # Run trained interception policies
 
+## Current workspace and selected-model deployment settings (2026-11-18)
+
+Normal firmware bounds now reach the measured switch endpoints with no 5 mm
+inset: X=54.864–608.076 mm, Y=55.245–639.445 mm. Rebuild and flash to apply
+these bounds. Homing still pulls off 5 mm after switch release. Limit interrupts
+and HOME-only recovery remain enabled.
+
+Powered telemetry is checked against the running firmware's workspace with
+0.1 mm numerical tolerance. Model targets retain their trained bounds; leaving
+the trained target rectangle alone no longer aborts physical execution.
+Full planned paths, including braking, must remain inside the firmware workspace.
+
+`models/new_d3w128_interception.npz` has explicit deployment overrides of
+11 m/s² per motor and X, and 7 m/s² Y. Its actor weights and trained target
+bounds are unchanged. The artifact records original training accelerations
+(7/7/7) in `deployment_override_provenance`; these overrides change execution
+dynamics and do not establish the model's training success rate on hardware.
+Other model artifacts retain their existing settings.
+
 ## Full workflow: Mac transfer, Nano flash, continuous RL demo
 
 Use `gantry` firmware on the Pico and the policy runner on the Nano. Close the
