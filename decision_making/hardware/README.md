@@ -123,6 +123,19 @@ and other firmware operations.
 
 ## Runner details
 
+### Goal-directed arrival
+
+Add `--aim-at-goal` to request that each policy move reaches
+its target at 0.2 m/s, heading from that target toward the center of the
+offensive goal. Use `--goal-directed-speed-m-s` to choose a different speed.
+Omit both options for the original stopped arrival. Parking and return-to-center
+moves still arrive stopped.
+
+The Pico brakes after reaching a target with nonzero arrival speed, so it
+needs room past the target. It can reject an infeasible move. The host still
+checks the reported position against the defensive bounds, including the
+narrow Y band for 1D policies.
+
 ### Control whenever a puck is visible
 
 After transferring the latest hardware directory, run on the Nano:

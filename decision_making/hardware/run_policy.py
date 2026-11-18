@@ -73,6 +73,11 @@ def main():
                         help='Continuous mode: control reliable pucks on the defensive side of the trigger, without requiring a crossing')
     parser.add_argument('--start-on-approach', action='store_true',
                         help='After centering, start on a measured incoming puck anywhere visible without a trigger crossing')
+    aim = parser.add_mutually_exclusive_group()
+    aim.add_argument('--goal-directed-speed-m-s', type=float, default=0,
+                     help='Policy MOVE arrival speed toward the offensive goal center (default 0)')
+    aim.add_argument('--aim-at-goal', dest='goal_directed_speed_m_s', action='store_const', const=.2,
+                     help='Aim policy moves at the offensive goal center using 0.2 m/s arrival speed')
     parser.add_argument('--seconds', type=float, default=60, help='Session duration; 0 is unlimited with --continuous')
     parser.add_argument('--trigger-y-mm', type=float, default=877.57)
     parser.add_argument('--downsample', type=int, choices=(1, 2, 4, 8), default=2)
@@ -90,6 +95,8 @@ def main():
         parser.error('Finite positive --seconds (or 0 with --continuous) and finite trigger required')
     policy = Policy(args.policy)
     m = policy.meta
+    if not np.isfinite(args.goal_directed_speed_m_s) or not 0 <= args.goal_directed_speed_m_s <= m['max_speed']:
+        parser.error('--goal-directed-speed-m-s must be finite and between 0 and the model speed limit')
     execution = dict(m)
     if args.clamp_to_workspace and (not args.execute or not policy.is_2d):
         parser.error('--clamp-to-workspace requires --execute and a 2D policy')
@@ -111,6 +118,12 @@ def main():
 
     vision, _ = load_settings(args.config)
     measurements = json.loads((ROOT/'puckTracking/configs/rink_measurements.json').read_text())
+    goal = None
+    policy_move_options = {}
+    if args.goal_directed_speed_m_s:
+        table = measurements['table']
+        goal = (table['width_mm']/2000, table['length_mm']/1000)
+        policy_move_options = dict(goal=goal, arrival_speed=args.goal_directed_speed_m_s)
     if abs(measurements['landmarks_mm']['defensive_upper'][1]/1000-m['defense_y']) > .0001:
         raise ValueError('Camera defensive line differs from trained line')
     camera = LatestCamera(args.source)
@@ -159,7 +172,8 @@ def main():
         emit(event='ready', policy=m, calibration=profile, execute=args.execute,
                trigger_y_mm=args.trigger_y_mm, execution_limits=execution,
                clamp_to_workspace=args.clamp_to_workspace,
-               control_when_visible=args.control_when_visible)
+               control_when_visible=args.control_when_visible,
+               offensive_goal_m=goal, goal_directed_speed_m_s=args.goal_directed_speed_m_s)
         tracker = PuckTracker()
         coast = PuckCoast(args.tracking_grace_ms/1000.)
         start = time.monotonic()
@@ -296,7 +310,7 @@ def main():
                         requested_target = target
                         if args.clamp_to_workspace:
                             target = constrain_target(target, execution)
-                        queued = controller.target(target) if controller else False
+                        queued = controller.target(target, **policy_move_options) if controller else False
                         entry = dict(event='decision', monotonic_s=now, elapsed_s=elapsed,
                                      target_clamped=target != requested_target,
                                      requested_target_m=requested_target,
