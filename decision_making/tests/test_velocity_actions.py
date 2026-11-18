@@ -250,3 +250,19 @@ def test_velocity_campaign_has_no_array_throttle(config_dir,tmp_path):
     output = tmp_path/'selected.json'
     select(package,[report],output)
     assert read(output)['slurm']['concurrency'] == 0
+
+
+def test_position_and_zero_velocity_motion_share_preemption_and_rejection():
+    from decision_making.physics.gantry_motion import CubicGantry2D
+    bounds=[[.06,.60],[.06,.63]]
+    a=CubicGantry2D(bounds,1.5,7.,7.,7.)
+    b=VelocityGantry2D(bounds,1.5,7.,7.,7.)
+    for motion in (a,b):motion.reset([.2,.2])
+    # Repeated requests, changing targets while moving, and rejected requests
+    # must leave the same accepted physical trajectory in both planners.
+    for target in ([.4,.4],[.4,.4],[.3,.35],[2.,2.],[.25,.3]):
+        accepted=[a.command(target),b.command([*target,0.,0.])]
+        assert accepted[0]==accepted[1]
+        for _ in range(4):
+            left=a.advance(.02);right=b.advance(.02)
+            for x,y in zip(left,right):np.testing.assert_allclose(x,y,atol=1e-12,rtol=0)

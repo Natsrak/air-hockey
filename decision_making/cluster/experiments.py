@@ -153,6 +153,11 @@ def run_experiment(config, init, root, device='cpu', *, evaluation_config=None):
     root = Path(root).resolve()
     root.mkdir(parents=True, exist_ok=False)
     config = _resolve_config(copy.deepcopy(config))
+    if init['mode'] == 'matched-random':
+        state = checkpoint_state(init['source'], init['source_sha256'])
+        if (state['environment_steps'] != 0 or state['update_count'] != 0
+                or state['agent']['optimizer']['state'] or _resolve_config(state['config']) != config):
+            raise ValueError('Matched random initialization must be an unchanged zero-step checkpoint')
     if init['mode'] != 'resume':
         config['early_stopping']['enabled'] = False
     else:
@@ -169,12 +174,15 @@ def run_experiment(config, init, root, device='cpu', *, evaluation_config=None):
         evaluation_config = _resolve_config(evaluation_config)
         write(root / 'evaluation_config.json', evaluation_config)
     started = time.monotonic()
-    resume = Path(init['source']) if init['mode'] == 'resume' else None
+    resume = Path(init['source']) if init['mode'] in ('resume', 'matched-random') else None
     with (root / 'training.log').open('w') as log:
         if init['mode'] == 'transfer':
             command = [sys.executable, '-u', '-m', 'decision_making.rl.transfer',
                        '--source', init['source'], '--target-config', str(root / 'config.json'),
                        '--output-dir', str(root / 'initialization')]
+            for key, flag in [('critic_seed', '--critic-seed'), ('diagnostic_seed_start', '--diagnostic-seed-start')]:
+                if key in init:
+                    command += [flag, str(init[key])]
             if init['reset_exploration']:
                 command.append('--reset-exploration')
             subprocess.run(command, cwd=REPO, stdout=log, stderr=subprocess.STDOUT, check=True)

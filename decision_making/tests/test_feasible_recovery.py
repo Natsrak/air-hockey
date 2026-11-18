@@ -189,3 +189,177 @@ def test_controller_and_campaign_share_source_fingerprint_rules(tmp_path):
     assert fingerprint(tmp_path)==before
     source.write_text('changed source')
     assert fingerprint(tmp_path)!=before
+
+
+@pytest.fixture
+def action_comparison(tmp_path):
+    root = comparison.create_action_comparison(tmp_path/'action',seed_start=80000000,smoke=True)
+    return root, read(root/'campaign.json')
+
+
+def test_action_recipe_and_matched_native_initialization(action_comparison):
+    root,c = action_comparison
+    assert c['workflow']['stages'] == list(comparison.ACTION_STAGES)
+    for seed in (101,102,103):
+        states = [torch.load(c['workflow']['initializations'][str(seed)][mode]['source'],weights_only=False)
+                  for mode in comparison.ACTION_CONDITIONS]
+        assert comparison.matched_components(*states) == c['comparison_contract']['matched_initialization'][str(seed)]
+    production = copy.deepcopy(c);production['workflow']['smoke_only']=False
+    for kind,version in [('interception',3),('return',4),('match',4)]:
+        for mode in comparison.ACTION_CONDITIONS:
+            config = comparison.action_config(production,mode,kind)
+            assert config['interface_version'] == (5 if mode=='xy_velocity' else version)
+            assert config['network'] == dict(hidden_sizes=[128]*4,initial_std=.1)
+            assert config['training']['total_steps'] == 1000000
+            assert not config['early_stopping']['enabled'] and 'curriculum' not in config
+            assert config['training']['checkpoint_every_updates']==10
+            assert config['environment_kwargs']['limits']['max_acceleration']==7.
+            if kind != 'match':
+                assert config['environment_kwargs']['possession_stationary_probability']==.5
+    assert comparison.action_config(production,'xy','interception')['environment_kwargs']['scenario_mixture']=={'ordinary':4/7,'fast':3/7}
+
+
+@pytest.mark.parametrize('change',['physics','ppo','schedule','action','observations','seed','head','optimizer'])
+def test_action_contract_rejects_undeclared_changes(action_comparison,change):
+    root,c=action_comparison
+    if change=='physics':c['stage_configs']['return']['xy_velocity']['environment_kwargs']['limits']['max_acceleration']=8.
+    elif change=='ppo':c['stage_configs']['return']['xy']['ppo']['learning_rate']=.004
+    elif change=='schedule':c['evaluation']['validation']=c['evaluation']['return-development']
+    elif change=='action':c['stage_configs']['return']['xy']['interface_version']=5
+    elif change=='observations':c['stage_configs']['return']['xy']['observation_schema']='opponent_position_v1'
+    elif change=='seed':c['confirmation_seeds']=[101,102]
+    else:
+        init=c['workflow']['initializations']['101']['xy_velocity'];path=Path(init['source'])
+        state=torch.load(path,weights_only=False)
+        if change=='head':state['agent']['network']['actor.4.bias'][2]=1.
+        else:state['agent']['optimizer']['state']={0:{'step':1}}
+        torch.save(state,path);init['source_sha256']=checksum(path)
+    with pytest.raises(ValueError):comparison.resolve(c)
+
+
+@pytest.mark.parametrize('kind,options',[
+    ('interception',{'scenario':'ordinary','shot_type':'left_bank'}),
+    ('interception',{'scenario':'fast','fast_band':2,'shot_type':'right_bank'}),
+    ('return',{'scenario':'possession','possession_mode':'stationary'}),
+    ('return',{'scenario':'possession','possession_mode':'drifting'}),
+    ('return',{'scenario':'recovery'})])
+def test_native_action_physical_reset_parity(action_comparison,kind,options):
+    import numpy as np
+    from decision_making.rl.train_ppo import make_env
+    _,c=action_comparison
+    envs=[make_env(comparison.action_config(c,mode,kind)) for mode in comparison.ACTION_CONDITIONS]
+    try:
+        observations=[e.reset(seed=102,options=options)[0] for e in envs]
+        np.testing.assert_allclose(*observations,rtol=0,atol=1e-12)
+        assert envs[0].physics.model.opt.timestep==envs[1].physics.model.opt.timestep==.002
+        assert envs[0].action_space.shape==(2,) and envs[1].action_space.shape==(4,)
+        for _ in range(3):
+            left=envs[0].step(np.array([.1,-.2]))
+            right=envs[1].step(np.array([.1,-.2,0.,0.]))
+            np.testing.assert_allclose(left[0],right[0],atol=1e-10,rtol=0)
+            assert left[1:4]==right[1:4]
+            if left[2] or left[3]:break
+    finally:
+        for e in envs:e.close()
+
+
+def test_native_transfers_match_critics_preserve_outputs_and_reject_cross_action(action_comparison,tmp_path):
+    import numpy as np
+    from decision_making.rl.transfer import transfer_checkpoint
+    from decision_making.rl.evaluate import load_agent
+    root,c=action_comparison
+    states=[]
+    for mode in comparison.ACTION_CONDITIONS:
+        source=Path(c['workflow']['initializations']['101'][mode]['source'])
+        config=comparison.action_config(c,mode,'return',101)
+        path=transfer_checkpoint(source,config,tmp_path/mode,reset_exploration=True,
+            critic_seed=700101,diagnostic_seed_start=80050000)
+        state=torch.load(path,weights_only=False);states.append(state)
+        assert state['environment_steps']==state['update_count']==0 and not state['agent']['optimizer']['state']
+        assert state['transfer_provenance']['evaluation']['seed_start']==80050000
+        a,_=load_agent(source);b,_=load_agent(path)
+        x=np.arange(8,dtype=np.float32)/10
+        np.testing.assert_allclose(a.predict(x),b.predict(np.r_[x,[1.,0.,7.,9.]].astype(np.float32)),atol=1e-7)
+        torch.testing.assert_close(state['agent']['network']['log_std'].exp(),torch.full((2 if mode=='xy' else 4,),.1))
+    assert comparison.tensor_digest({k:v for k,v in states[0]['agent']['network'].items() if k.startswith('critic.')})==comparison.tensor_digest({k:v for k,v in states[1]['agent']['network'].items() if k.startswith('critic.')})
+    with pytest.raises(ValueError,match='Action'):
+        transfer_checkpoint(Path(c['workflow']['initializations']['101']['xy_velocity']['source']),
+            comparison.action_config(c,'xy','return',101),tmp_path/'cross')
+
+
+def test_full_action_comparison_uses_canonical_lifecycle(action_comparison,tmp_path):
+    root,c=action_comparison
+    for stage in comparison.ACTION_STAGES:
+        tasks=campaign.prepare(None,root,stage)['tasks']
+        for i in range(len(tasks)):campaign.run_task(root,stage,i)
+        collected=campaign.collect(root,stage)
+        assert collected['execution_complete']
+        if stage != 'match-probe':assert collected['target_met']
+    report=read(root/'comparison.json')
+    assert not report['target_met'] and report['all_seeds_retained'] and not report['final_test_consumed']
+    assert len(report['candidates'])==6 and len(report['pre_return_references'])==6
+    for stage in ('interception-confirm','return-confirm'):
+        trained=campaign.stage_result(root,stage)['candidates']
+        assert len(trained)==6 and len({p['task_suite_id'] for p in trained})==1
+        assert len({p['evaluation_suite_id'] for p in trained})==2
+        for p in trained:
+            with (Path(p['run_directory'])/'metrics.csv').open() as f:rows=list(csv.DictReader(f))
+            assert [int(r['environment_steps']) for r in rows]==[0,8,16]
+            for row in rows[1:]:
+                assert float(row['mean_episode_return']) == pytest.approx(
+                    float(row['training_mean_task_reward_total'])+float(row['training_mean_rejection_penalty_total']))
+            assert (Path(p['run_directory'])/'training_episodes.jsonl').exists()
+    for p in report['candidates']:
+        assert p['match_probe']['evaluation_only'] and not p['qualified']
+        assert 'rejection_reasons' in p['validation']
+        assert 'rejection_reasons' in p['match_probe']['validation']
+        assert 'match' in report['condition_summary'][p['condition']]
+        assert p['match_probe']['probe_source_sha256']==p['checkpoint_sha256']
+        state=torch.load(p['checkpoint'],weights_only=False)
+        assert state['environment_steps']==16
+        assert state['transfer_provenance']['source_environment_steps']==16
+        assert state['config']['environment']=='return_2d'
+    from tools.campaign_dashboard.collect import collect
+    from tools.campaign_dashboard.model import normalize,verified_task_suite
+    with patch('tools.campaign_dashboard.collect.subprocess.run') as scheduler:
+        scheduler.return_value.returncode=0;scheduler.return_value.stdout='{"jobs":[]}'
+        snapshot=normalize(collect(dict(search_directories=[str(root)])))
+    view=snapshot['campaigns'][0]
+    assert len(view['runs'])==12 and len(view['models'])==6
+    assert all('unqualified' in p['qualification'] for p in view['models'])
+    assert len({p['suite_id'] for p in view['runs']})==2
+    for stage in view['stages'][:-1]:assert stage['qualification_status']!='qualified'
+    context=comparison.evaluation_context(comparison.action_config(c,'xy','return',evaluation=True))
+    assert verified_task_suite(c,context,'xy')
+    context['environment_kwargs']['frame_skip']=11
+    assert verified_task_suite(c,context,'xy') is None
+    from decision_making.cluster.model_bundle import create as create_bundle,local_checkpoint,prepare
+    file=tmp_path/'snapshot.json';write(file,snapshot)
+    download=tmp_path/'bundle';create_bundle(file,download,campaigns=['*'])
+    for m in read(download/'manifest.json')['models']:
+        target=local_checkpoint(download,m);target.parent.mkdir(exist_ok=True)
+        target.write_bytes(Path(m['remote_checkpoint']).read_bytes())
+    prepared=prepare(download,tmp_path/'testable_models')
+    assert sum(bool(m.get('hardware_artifact')) for m in prepared['models'])==3
+    assert sum(m.get('hardware_status')=='unsupported_export_interface_4' for m in prepared['models'])==3
+
+
+def test_parallel_training_preserves_separate_rejection_cost(action_comparison,tmp_path):
+    _,c=action_comparison
+    config=comparison.action_config(c,'xy_velocity','interception',101)
+    config['execution']['rollout_workers']=2
+    agent=PPOAgent(8,4,config)
+    with torch.no_grad():
+        # Requests at the workspace edge with outward velocity fail braking.
+        agent.network.actor[-1].weight.zero_();agent.network.actor[-1].bias.fill_(10.)
+    source=tmp_path/'rejected.pt'
+    save_checkpoint(source,agent,config,environment_steps=0,update_count=0,best_success_rate=0.)
+    run=train(config,resume=source,output_root=tmp_path/'runs',
+        evaluation_config=comparison.action_config(c,'xy_velocity','interception',101,evaluation=True))
+    with (run/'metrics.csv').open() as f:rows=list(csv.DictReader(f))
+    assert float(rows[-1]['training_mean_rejection_penalty_total'])<0.
+    assert float(rows[-1]['mean_episode_return'])==pytest.approx(
+        float(rows[-1]['training_mean_task_reward_total'])+float(rows[-1]['training_mean_rejection_penalty_total']))
+    episodes=[episode for line in (run/'training_episodes.jsonl').read_text().splitlines()
+              for episode in json.loads(line)['episodes']]
+    assert episodes and all(p['rejection_reasons'] for p in episodes)

@@ -10,6 +10,13 @@ from .model import normalize, load_journal, job_root
 
 
 class DashboardTests(unittest.TestCase):
+    def test_interface_grouping_leaves_other_report_formats_unchanged(self):
+        from .model import verified_candidate_suite
+        self.assertIsNone(verified_candidate_suite({}, {'evaluations': {'variant': {}}}, {}))
+        self.assertIsNone(verified_candidate_suite(
+            {'comparison_contract': {'kind': 'action-interface'}},
+            {'evaluations': {'variant': {}}}, {}))
+
     def bundle(self):
         root = '/cluster/corrected_demo_campaign'
         files = {}

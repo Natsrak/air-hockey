@@ -143,7 +143,8 @@ def copy_actor(source, target, source_fields, target_fields, source_actions,
 
 
 def transfer_checkpoint(source_path: Path, target_config: dict, output_dir: Path, *,
-                        reset_exploration=False, evaluation_episodes=None) -> Path:
+                        reset_exploration=False, evaluation_episodes=None, critic_seed=None,
+                        diagnostic_seed_start=None) -> Path:
     """Write initialized.pt, config.json and transfer.json into a new directory.
 
     CPU initialization is reproducible from the target seed. The resulting
@@ -167,6 +168,10 @@ def transfer_checkpoint(source_path: Path, target_config: dict, output_dir: Path
     count = settings['evaluation_episodes'] if evaluation_episodes is None else evaluation_episodes
     if type(count) is not int or count < 1:
         raise ValueError('evaluation_episodes must be a positive integer')
+    if critic_seed is not None and (type(critic_seed) is not int or not 0 <= critic_seed < 2**32):
+        raise ValueError('Invalid critic seed')
+    if diagnostic_seed_start is not None and (type(diagnostic_seed_start) is not int or not 0 <= diagnostic_seed_start < 2**32-count):
+        raise ValueError('Invalid diagnostic seed range')
     # Keep baseline and subsequent best-checkpoint comparisons on the same seeds.
     settings['evaluation_episodes'] = count
     # Preserve the caller's RNG state; source training RNGs are never restored.
@@ -188,10 +193,18 @@ def transfer_checkpoint(source_path: Path, target_config: dict, output_dir: Path
             torch.manual_seed(seed)
             target_agent = PPOAgent(target_env.observation_space.shape[0],
                                     target_env.action_space.shape[0], target_config)
+            if critic_seed is not None:
+                # Construct the critic alone: actor head size must not affect its RNG.
+                with torch.random.fork_rng():
+                    torch.manual_seed(critic_seed)
+                    critic = target_agent.network.build_mlp(target_env.observation_space.shape[0],
+                        tuple(target_config['network']['hidden_sizes']), 1)
+                target_agent.network.critic.load_state_dict(critic.state_dict())
             report = copy_actor(source_agent, target_agent, source_interface[0],
                                 target_interface[0], source_interface[1], target_interface[1],
                                 reset_exploration=reset_exploration)
-            seeds = range(settings['evaluation_seed_start'], settings['evaluation_seed_start'] + count)
+            start = settings['evaluation_seed_start'] if diagnostic_seed_start is None else diagnostic_seed_start
+            seeds = range(start, start + count)
             # Also evaluate a fresh actor with the same target seed as a comparison.
             training_rng = _capture_rng_state()
             random.seed(seed)
@@ -203,7 +216,7 @@ def transfer_checkpoint(source_path: Path, target_config: dict, output_dir: Path
             transferred_metrics = evaluate(target_agent, target_env, seeds)
             _restore_rng_state(training_rng)
             report.update(
-                format_version=1, adapter=adapter_name, source_checkpoint=str(source_path),
+                format_version=1, critic_seed=critic_seed, adapter=adapter_name, source_checkpoint=str(source_path),
                 source_sha256=hashlib.sha256(data).hexdigest(),
                 source_environment_steps=state['environment_steps'],
                 source_config=source_config, target_config=target_config,
@@ -236,6 +249,8 @@ def main(argv=None):
     parser.add_argument('--evaluation-episodes', type=int,
                         help='override baseline and subsequent training evaluation episode count')
     parser.add_argument('--reset-exploration', action='store_true', help='reset log_std instead of copying it')
+    parser.add_argument('--critic-seed', type=int)
+    parser.add_argument('--diagnostic-seed-start', type=int)
     args = parser.parse_args(argv)
     try:
         config = load_config(args.target_config)
@@ -243,7 +258,8 @@ def main(argv=None):
             config['ppo']['learning_rate'] = args.learning_rate
         checkpoint = transfer_checkpoint(args.source, config, args.output_dir,
                                          reset_exploration=args.reset_exploration,
-                                         evaluation_episodes=args.evaluation_episodes)
+                                         evaluation_episodes=args.evaluation_episodes, critic_seed=args.critic_seed,
+                                         diagnostic_seed_start=args.diagnostic_seed_start)
     except (ValueError, FileNotFoundError, FileExistsError) as exc:
         parser.error(str(exc))
     report = json.loads((checkpoint.parent / 'transfer.json').read_text())

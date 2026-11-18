@@ -10,7 +10,9 @@ import tempfile
 
 METRICS = ('success_rate', 'mean_return', 'successful_return_rate', 'win_rate',
            'goal_scored_rate', 'goal_conceded_rate', 'command_rejection_rate',
-           'mean_score_difference', 'timeout_rate')
+           'mean_score_difference', 'timeout_rate', 'raw_std_min', 'raw_std_max',
+           'training_mean_task_reward_total', 'training_mean_rejection_penalty_total',
+           'mean_path_length_m', 'mean_stationary_seconds', 'mean_contact_count')
 STAGES = ['pilot', 'interception-search', 'interception-confirm', 'parents',
           'return-search', 'return-confirm', 'pool', 'test', 'match-pilot',
           'match-search', 'match-confirm', 'match-pool', 'match-test',
@@ -34,6 +36,42 @@ def suite_identity(config, context=None, revision=None):
         context['seed_start'] = config.get('training',{}).get('evaluation_seed_start')
         context['episodes'] = config.get('training',{}).get('evaluation_episodes')
     return hashlib.sha256(json.dumps(dict(context=context,source=revision),sort_keys=True).encode()).hexdigest()
+
+
+def verified_task_suite(campaign, context, condition):
+    """Group native interfaces only after checking the recorded task contract."""
+    contract = campaign.get('comparison_contract', {})
+    if (contract.get('kind') != 'action-interface' or condition not in ('xy', 'xy_velocity')
+            or not context or contract.get('code_fingerprint') != campaign.get('code_fingerprint')):
+        return None
+    context = json.loads(json.dumps(context))
+    environment = context.get('environment', '').removesuffix('_2d')
+    native = contract.get('native_interfaces', {}).get(environment, {}).get(condition, {})
+    if (context.pop('interface_version', None) != native.get('interface_version')
+            or context.get('environment_kwargs', {}).pop('action_mode', None) != condition):
+        return None
+    context['source_fingerprint'] = campaign['code_fingerprint']
+    identity = hashlib.sha256(json.dumps(context, sort_keys=True).encode()).hexdigest()
+    return identity if identity in contract.get('task_suite_ids', {}).values() else None
+
+
+def verified_candidate_suite(campaign, report, candidate):
+    if campaign.get('comparison_contract', {}).get('kind') != 'action-interface':
+        return None
+    evaluations = report.get('evaluations', [])
+    if not isinstance(evaluations, list):
+        return None
+    for evaluation in evaluations:
+        if not any(p.get('id') == candidate.get('id') for p in evaluation.get('candidates', [])):
+            continue
+        config = evaluation.get('config', {})
+        context = {k:config.get(k) for k in ('interface_version','environment','observation_schema','environment_kwargs')}
+        context['schedule'] = evaluation.get('suite')
+        identity = verified_task_suite(campaign, context, candidate.get('condition'))
+        native = hashlib.sha256(json.dumps(context,sort_keys=True).encode()).hexdigest()
+        if native == candidate.get('evaluation_suite_id') and identity == candidate.get('task_suite_id'):
+            return identity
+    return None
 
 
 def legacy_campaign(root, bundle):
@@ -191,7 +229,8 @@ def normalize(bundle):
                 stages.append(dict(name=stage, tasks=len(tasks),
                     complete=sum(s.get('state') == 'complete' for s in statuses),
                     failed=sum(s.get('state') == 'failed' for s in statuses),
-                    target_met=collected.get('target_met'), collected=bool(collected)))
+                    target_met=collected.get('target_met'), execution_complete=collected.get('execution_complete'),
+                    qualification_status=collected.get('qualification_status'), collected=bool(collected)))
                 for index, task in enumerate(tasks):
                     if 'trial_index' not in task: continue
                     attempt_prefix = prefix + stage + f'/task_{index:04d}/'
@@ -221,7 +260,8 @@ def normalize(bundle):
                             scores.append(dict(stage=parts[0], policy=candidate.get('id', '?'),
                                                split='development' if parts[0]=='baseline-evaluation' else split, metrics=metrics,
                                                phase=candidate.get('role','evaluation'),condition=candidate.get('condition'),seed=candidate.get('seed'),
-                                               suite_id=candidate.get('evaluation_suite_id',report.get('suite_id','unverified:'+p))))
+                                               native_suite_id=candidate.get('evaluation_suite_id'),
+                                               suite_id=verified_candidate_suite(config, report, candidate) or candidate.get('evaluation_suite_id',report.get('suite_id','unverified:'+p))))
                 if parts[-1] == 'report.json':
                     for variant, evaluation in report.get('evaluations', {}).items():
                         for candidate in evaluation.get('candidates', []):
@@ -257,7 +297,8 @@ def normalize(bundle):
                     initialization=training_result.get('initialization', metadata.get('initialization', run_config.get('initialization'))),
                     revision=metadata.get('revision') or config.get('code_fingerprint'),
                     rows=sampled, config=run_config,condition=training_result.get('condition'),
-                    suite_id=training_result.get('evaluation_suite_id') or suite_identity(run_config,read(directory+'/evaluation_context.json') or None,config.get('code_fingerprint')),
+                    native_suite_id=training_result.get('evaluation_suite_id'),
+                    suite_id=verified_task_suite(config,read(directory+'/evaluation_context.json'),training_result.get('condition')) or training_result.get('evaluation_suite_id') or suite_identity(run_config,read(directory+'/evaluation_context.json') or None,config.get('code_fingerprint')),
                     evaluation_note='Recorded common suite' if read(directory+'/evaluation_context.json') else 'Legacy evaluation settings'))
             if p.endswith('/journal.log'):
                 try:

@@ -185,3 +185,69 @@ repeated-seed confirmation, common-suite validation, and diverse policy-pool
 export. Start with `campaign prepare --stage pilot`; preparation only prints the
 submission command. Optional dashboard dependencies are in
 `requirements-dashboard.txt`.
+
+## Matched position / arrival-velocity comparison
+
+The `action-interface` kind extends the existing fixed-comparison workflow. It
+uses paired scratch seeds 101/102/103, 4×128 networks, and exactly 1,000,000 PPO
+transitions in each of interception and return (12,000,000 total). Both conditions
+use 0.5 rejection cost per simulated second and zero-cost task evaluation. The
+fixed reset mixtures begin immediately; there is no curriculum warmup.
+
+Prepare with the existing helper, then use `campaign prepare/run-task/collect`
+and the existing controller as usual:
+
+```bash
+python -m decision_making.cluster.feasible_comparison \
+  --comparison-kind action-interface \
+  --output decision_making/runs/xy_vs_xy_velocity_01 --seed-start 80000000
+```
+
+`--smoke` creates an explicitly nonqualifying 16-step, six-episode fixture. Never
+register a smoke manifest as the production experiment. Preparation writes six
+hash-verified native zero-step `.pt` inputs, matching hidden actor weights,
+position outputs, and critics. Extra velocity outputs start at zero. Trained
+actors are transferred only through their native adapters, never truncated.
+
+The stages are `interception-confirm`, `interception-evaluation`, `return-confirm`,
+`validation`, and `match-probe`. Intermediate `target_met` records execution
+prerequisites for the controller; `qualification_status` identifies whether
+performance has been assessed. Interception qualification is diagnostic. Every
+seed reaches return training and the frozen match probe after successful task
+execution. Final eligibility is applied only after all match probes complete.
+Failed attempts remain explicit and require the existing retry mechanism.
+
+Each seed's return critic uses the comparison-only seed `700000 + seed`, loaded
+into the existing module to preserve optimizer references. Native transfers reset
+exploration to 0.1 and reset optimizer, critic, and target counters. Transfer
+reports preserve inherited compute and use separate preparation diagnostic seeds.
+Match proxies use native return→match adapters with 12 goal-aware observations,
+full-strength scripted opponents, balanced serving, and no match training.
+
+The reserved schedule starts are 80000000 (interception development), 80010000
+(return development), 80020000 (interception evaluation), 80030000 (return
+validation), 80040000 (match probe), 80050000 (return preparation diagnostics),
+80060000 (match preparation diagnostics), and 80070000 (unconsumed final test).
+Development suites contain 100 episodes; diagnostic/validation/probe suites 300;
+the reserved final test contains 600. A local audit of 21 captured campaign and
+dashboard artifacts on November 18, 2026 found prior recorded schedules between
+10000 and 10020600, with no overlap with these reservations. These are fresh
+relative to captured evidence, not a claim about uncaptured cluster experiments.
+
+Native `evaluation_suite_id` values stay intact. The verified `task_suite_id`
+removes only action version/mode from task context; the full physical/task
+settings and explicit reset schedule remain hashed. The existing dashboard can
+group the two native interfaces only when this contract verifies, and displays
+condition labels. `comparison.json` retains all final actors, paired differences,
+seed variation, and separate episode-bootstrap intervals. Training CSVs separate
+task reward and rejection cost; `training_episodes.jsonl` preserves episode diagnostics. The downloader exports
+native return actors, retaining v4 `.pt` files with an explicit unsupported NumPy
+export status. Simulation eligibility is not hardware certification.
+
+Use a fresh checkout under
+`/usr/project/xtmp/kdb98/ECE459/action_space_comparisons/xy_vs_xy_velocity_01`
+and register through
+`/usr/project/xtmp/kdb98/campaign_automation_corrected_20261117`.
+Update the category README with campaign path, recipe, registration, and actual
+job IDs after submission. Uploads require explicit user approval. Do not modify
+historical checkouts, frozen campaigns, or `learning_followup_20261117_01` jobs.

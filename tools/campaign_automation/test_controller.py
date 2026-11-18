@@ -58,6 +58,23 @@ class ControllerTests(unittest.TestCase):
         (self.root / stage).mkdir(exist_ok=True)
         m.write(self.root / stage / 'collected.json', extra)
 
+    def test_action_comparison_probes_before_applying_qualification(self):
+        stages=['interception-confirm','interception-evaluation','return-confirm','validation','match-probe']
+        self.frozen['workflow']=dict(type='fixed-comparison',comparison_kind='action-interface',stages=stages)
+        m.write(self.root/'campaign.json',self.frozen)
+        self.c.config['campaign_sha256']=m.hashlib.sha256((self.root/'campaign.json').read_bytes()).hexdigest()
+        for stage in stages[:-1]:
+            self.collected(stage,target_met=True,execution_complete=True,
+                qualification_status='recorded; apply after match probe',
+                candidates=[dict(experimental_eligible=False)])
+        self.c.tick()
+        self.assertEqual(self.commands,[('prepare','match-probe')])
+        self.collected('match-probe',target_met=False,execution_complete=True)
+        self.c.state['mode']='active'
+        with self.assertRaisesRegex(RuntimeError,'qualification target unmet'):
+            self.c.tick()
+        self.assertEqual(self.c.state['mode'],'blocked')
+
     def test_starts_next_stage_with_slurm_options_before_script(self):
         self.collected('pilot')
         self.c.tick()

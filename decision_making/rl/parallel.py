@@ -103,6 +103,8 @@ class RolloutWorkers:
                                           opponent_speed=info.get('opponent_speed'), opponent_acceleration=info.get('opponent_acceleration'),
                                           contacted=bool(info.get('contacted',info.get('is_success',False))),
                                           successful_return=bool(info.get('successful_return',False))))
+                    from .train_ppo import EPISODE_DIAGNOSTIC_FIELDS
+                    completed[-1].update({key:info[key] for key in EPISODE_DIAGNOSTIC_FIELDS if key in info})
                     completed[-1]['return'] = completed[-1].pop('return_')
                     self.returns[i] = self.lengths[i] = 0
             steps -= count

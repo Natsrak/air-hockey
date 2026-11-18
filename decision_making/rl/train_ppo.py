@@ -50,7 +50,11 @@ METRIC_FIELDS = (
 ) + tuple(f'{kind}_{metric}' for kind in
           ('direct', 'left_bank', 'right_bank', 'multi_bank', 'corner', 'custom')
           for metric in ('success_rate', 'shots'))
-DIAGNOSTIC_FIELDS = ('raw_std_min', 'raw_std_max')
+DIAGNOSTIC_FIELDS = ('raw_std_min', 'raw_std_max',
+                     'training_mean_task_reward_total', 'training_mean_rejection_penalty_total')
+EPISODE_DIAGNOSTIC_FIELDS = ('task_reward_total', 'rejection_penalty_total',
+    'command_count', 'rejected_commands', 'rejection_reasons', 'path_length_m',
+    'stationary_seconds', 'contact_count')
 TIMING_METRIC_FIELDS = tuple(label+'_duration_'+metric for label in ('requested', 'accepted')
                              for metric in ('count', 'min_s', 'p50_s', 'p95_s', 'max_s'))
 SCENARIO_METRIC_FIELDS = tuple(f'{kind}_{metric}' for kind in ('possession', 'recovery')
@@ -396,6 +400,7 @@ def collect_rollout(agent, env, observation, episode_return: float,
                 'contacted': bool(info.get('contacted', info.get('is_success', False))),
                 'successful_return': bool(info.get('successful_return', False)),
             })
+            completed[-1].update({key:info[key] for key in EPISODE_DIAGNOSTIC_FIELDS if key in info})
             observation, _ = env.reset()
             episode_return, episode_length = 0.0, 0
         else:
@@ -706,6 +711,14 @@ def train(config: dict[str, Any], resume: Path | None = None, *,
                 if settings.get('diagnostics',False):
                     std = agent.network.log_std.detach().exp()
                     row.update(raw_std_min=float(std.min()),raw_std_max=float(std.max()))
+                    for key in ('task_reward_total', 'rejection_penalty_total'):
+                        values = [e[key] for e in completed if key in e]
+                        if values:
+                            row['training_mean_'+key] = float(np.mean(values))
+                    if completed:
+                        with (run/'training_episodes.jsonl').open('a') as episode_log:
+                            episode_log.write(json.dumps(dict(environment_steps=environment_steps,
+                                update_count=update_count, episodes=completed))+'\n')
                 if completed:
                     row['mean_episode_return'] = float(np.mean([e['return'] for e in completed]))
                     row['mean_episode_length'] = float(np.mean([e['length'] for e in completed]))

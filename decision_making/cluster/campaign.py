@@ -26,7 +26,8 @@ from .scoring_campaigns import STAGES as SCORING_STAGES
 ALL_STAGES = STAGES + MATCH_STAGES + SCORING_STAGES
 DEPENDENCIES = dict(zip(STAGES[1:], STAGES[:-1]))
 EXTRA_STAGES = ('extension', 'validation', 'selection', 'baseline-evaluation',
-                'teacher-qualification', 'demonstrations', 'supervised-initialization')
+                'teacher-qualification', 'demonstrations', 'supervised-initialization',
+                'interception-evaluation', 'match-probe')
 
 
 def resolve_campaign(path):
@@ -361,6 +362,9 @@ def run_task(root, stage, index, *, retry=False):
                 output = dict(pool=selected, pool_path=str(attempt / 'export/pool.json'))
             else:
                 from .pool import evaluate_candidates
+                if task.get('evaluation_proxy'):
+                    from .feasible_comparison import evaluation_proxies
+                    task = evaluation_proxies(task, attempt / 'proxies')
                 output = dict(evaluation=evaluate_candidates(task['candidates'], task['config'],
                     task['suite'], attempt / 'evaluation', device=c['device'],
                     probe_limit=c['evaluation']['probe_limit'],

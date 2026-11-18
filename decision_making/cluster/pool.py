@@ -62,6 +62,12 @@ def aggregate(records):
             result['mean_'+key] = mean(key)
     if all('command_count' in r for r in records):
         result['command_rejection_rate'] = sum(r['rejected_commands'] for r in records)/max(1, sum(r['command_count'] for r in records))
+    if any('rejection_reasons' in r for r in records):
+        reasons = {}
+        for record in records:
+            for reason, count in record.get('rejection_reasons', {}).items():
+                reasons[reason] = reasons.get(reason, 0) + count
+        result['rejection_reasons'] = reasons
     return result
 
 
