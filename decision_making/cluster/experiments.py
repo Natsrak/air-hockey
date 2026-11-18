@@ -147,7 +147,7 @@ def result_from_run(run, config, init, elapsed=None):
         slurm_job_id=os.environ.get('SLURM_JOB_ID'))
 
 
-def run_experiment(config, init, root, device='cpu'):
+def run_experiment(config, init, root, device='cpu', *, evaluation_config=None):
     """Execute scratch, transfer, or explicit checkpoint-preserving resume."""
     from decision_making.rl.train_ppo import _resolve_config
     root = Path(root).resolve()
@@ -160,8 +160,14 @@ def run_experiment(config, init, root, device='cpu'):
         if resume_configuration(state, config['training']['total_steps']) != config:
             raise ValueError('Resume may change only total_steps')
     if init['mode'] == 'transfer':
-        config['network'] = source_config(init)['network']
+        if evaluation_config is None:
+            config['network'] = source_config(init)['network']
+        elif config['network']['hidden_sizes'] != source_config(init)['network']['hidden_sizes']:
+            raise ValueError('Comparison initialization architecture changed')
     write(root / 'config.json', config)
+    if evaluation_config is not None:
+        evaluation_config = _resolve_config(evaluation_config)
+        write(root / 'evaluation_config.json', evaluation_config)
     started = time.monotonic()
     resume = Path(init['source']) if init['mode'] == 'resume' else None
     with (root / 'training.log').open('w') as log:
@@ -181,6 +187,8 @@ def run_experiment(config, init, root, device='cpu'):
         command = [sys.executable, '-u', '-m', 'decision_making.rl.train_ppo',
                    '--config', str(root / 'config.json'), '--output-root', str(root / 'runs'),
                    '--device', device]
+        if evaluation_config is not None:
+            command += ['--evaluation-config', str(root/'evaluation_config.json')]
         if resume:
             command += ['--resume', str(resume)]
         subprocess.run(command, cwd=REPO, stdout=log, stderr=subprocess.STDOUT, check=True)
@@ -189,6 +197,10 @@ def run_experiment(config, init, root, device='cpu'):
         raise ValueError('Expected one training run')
     run = runs[0]
     result = result_from_run(run, config, init, time.monotonic()-started)
+    if evaluation_config is not None:
+        from decision_making.rl.evaluate import evaluation_context
+        result['evaluation_context'] = evaluation_context(evaluation_config)
+        result['evaluation_suite_id'] = digest(result['evaluation_context'])
     write(root / 'result.json', result)
     return result
 

@@ -87,3 +87,20 @@ were the same metric. The dashboard performs no new tests or evaluations.
 The app binds only to `127.0.0.1` and validates the Host header, request origin, and
 per-process refresh token. It is a local development server, not a shared hosting
 service. Offline exports need no server or cluster account.
+
+## Fixed comparisons and standalone history
+
+New fixed comparisons are normal campaigns and appear as soon as their
+`campaign.json` is discoverable, including before task preparation. Their
+comparison contract lists shared settings, allowed condition changes, paired
+source hashes and evaluation suites. Condition labels and suite identities appear
+with results and run provenance; curve overlays select one compatible suite at a
+time. Qualification-unmet, execution-failed and not-advanced evidence are distinct.
+
+The collector also recognizes the historical feasible-learning `experiment.json`
+layout. It is displayed read-only, with original/recovery links, reused-result
+counts, and recorded newly trained PPO transitions. Group index files are not
+misidentified as campaigns. Historical clone qualification scores remain separate
+from PPO validation; unverified step-zero rows are excluded from learning curves.
+Missing outcomes remain unknown. This compatibility view never writes campaign
+artifacts or submits/retries jobs. Offline snapshots have the same rendering.

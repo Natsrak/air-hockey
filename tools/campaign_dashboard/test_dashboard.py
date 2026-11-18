@@ -146,5 +146,56 @@ class DashboardTests(unittest.TestCase):
                 while d.progress['running'] and time.monotonic()<deadline: time.sleep(.01)
             self.assertIn('Permission denied',d.progress['error'])
 
+    def test_standalone_history_is_read_only_and_keeps_suites_separate(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base=Path(tmp)
+            root=base/'revision/decision_making/runs/feasible_history'
+            root.mkdir(parents=True)
+            config=dict(environment='interception_2d',interface_version=5,
+                environment_kwargs=dict(rejection_penalty_per_second=0.),
+                training=dict(evaluation_seed_start=100,evaluation_episodes=100),network=dict(hidden_sizes=[128]*4))
+            task=dict(stage='interception',condition='C',seed=101,config=config)
+            (root/'experiment.json').write_text(json.dumps(dict(tasks=[task],suites=dict(validation=dict(seed_start=200,episodes=300)))))
+            folder=root/'interception/C_seed101';folder.mkdir(parents=True)
+            result=dict(task=task,status='completed',qualified=False,ppo_transitions=1000000,
+                metrics=dict(success_rate=.33,command_rejection_rate=.99),
+                reused_result_sha256='old-result',checkpoint='/old/actor.pt',checkpoint_sha256='saved-hash')
+            (folder/'result.json').write_text(json.dumps(result))
+            supervision=folder/'supervised';supervision.mkdir()
+            (supervision/'supervised.json').write_text(json.dumps(dict(clone=dict(metrics=dict(success_rate=.93,rejection_rate=.02),episodes=[dict(seed=9,options={'scenario':'possession'})]))))
+            run=folder/'runs/run';run.mkdir(parents=True)
+            (run/'config.json').write_text(json.dumps(config))
+            (run/'metrics.csv').write_text('environment_steps,success_rate,command_rejection_rate\n0,.93,.02\n2048,.33,.99\n')
+            diagnostic=root/'startup_smoke';diagnostic.mkdir()
+            (diagnostic/'metrics.csv').write_text('environment_steps,success_rate\n16,1.0\n')
+            before={str(p):p.read_bytes() for p in root.rglob('*') if p.is_file()}
+            with patch('tools.campaign_dashboard.collect.subprocess.run') as scheduler:
+                scheduler.return_value.returncode=0;scheduler.return_value.stdout='{"jobs":[]}'
+                snapshot=normalize(collect(dict(search_directories=[str(base)])))
+            viewed=snapshot['campaigns'][0]
+            self.assertEqual(viewed['source_format'],'legacy_experiment')
+            self.assertEqual(viewed['reused_results'],1)
+            self.assertEqual(viewed['newly_trained_steps'],0)
+            self.assertEqual(viewed['status'],'blocked')
+            self.assertEqual(len(viewed['scores']),2)
+            self.assertNotEqual(viewed['scores'][0]['suite_id'],viewed['scores'][1]['suite_id'])
+            self.assertEqual(len(viewed['runs']),1)
+            self.assertEqual(viewed['runs'][0]['rows'][0]['environment_steps'],2048)
+            self.assertEqual(before,{str(p):p.read_bytes() for p in root.rglob('*') if p.is_file()})
+            self.assertEqual(scheduler.call_args.args[0][0],'squeue')
+
+    def test_discovery_includes_prepared_campaign_but_not_experiment_indexes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base=Path(tmp)
+            prepared=base/'penalty_sweeps/rejection_penalty_01/decision_making/runs/prepared';prepared.mkdir(parents=True)
+            (prepared/'campaign.json').write_text('{"workflow":{"type":"fixed-comparison","stages":[]}}')
+            index=base/'revision/decision_making/runs/group';index.mkdir(parents=True)
+            (index/'experiment.json').write_text('{"roots":["another/campaign"]}')
+            with patch('tools.campaign_dashboard.collect.subprocess.run') as scheduler:
+                scheduler.return_value.returncode=0;scheduler.return_value.stdout='{"jobs":[]}'
+                bundle=collect(dict(search_directories=[str(base)]))
+            self.assertEqual(bundle['roots'],[str(prepared)])
+
+
 
 if __name__ == '__main__': unittest.main()

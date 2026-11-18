@@ -27,6 +27,108 @@ def job_root(job):
     except (ValueError, IndexError): return None
 
 
+def suite_identity(config, context=None, revision=None):
+    """Conservative grouping: an unknown historical suite never shares a group."""
+    if context is None:
+        context = {k:config.get(k) for k in ('environment','interface_version','observation_schema','environment_kwargs')}
+        context['seed_start'] = config.get('training',{}).get('evaluation_seed_start')
+        context['episodes'] = config.get('training',{}).get('evaluation_episodes')
+    return hashlib.sha256(json.dumps(dict(context=context,source=revision),sort_keys=True).encode()).hexdigest()
+
+
+def legacy_campaign(root, bundle):
+    """Read-only view of archived feasible experiments; no synthetic statuses."""
+    prefix=root.rstrip('/')+'/'
+    files={k:v for k,v in bundle['files'].items() if k.startswith(prefix)}
+    def read(path, default=None):
+        try:return json.loads(files[path])
+        except (KeyError,ValueError):return {} if default is None else default
+    experiment=read(prefix+'experiment.json')
+    recovered=experiment.get('recovery',{})
+    stage_names=list(dict.fromkeys(t['stage'] for t in experiment['tasks']))
+    stages=[];scores=[];models=[];runs=[];rows=[]
+    report=read(prefix+'report.json')
+    indexed={(r['task']['stage'],r['task']['condition'],r['task']['seed']):r for r in report.get('lineages',[])}
+    reused=0;new_steps=0
+    for stage in stage_names:
+        members=[t for t in experiment['tasks'] if t['stage']==stage]
+        complete=failed=skipped=0;qualified=[]
+        for task in members:
+            name=f"{task['condition']}_seed{task['seed']}"
+            directory=prefix+stage+'/'+name+'/'
+            result=read(directory+'result.json') or indexed.get((stage,task['condition'],task['seed']),{})
+            status=result.get('status','unknown')
+            complete+=status=='completed';failed+=status in ('failed','clone_failed')
+            skipped+=status=='not_advanced'
+            if status=='completed':
+                qualified.append(bool(result.get('qualified')))
+                if result.get('reused_result_sha256'):
+                    reused+=1
+                else:new_steps+=result.get('ppo_transitions',0)
+                common=dict(task['config'])
+                common['environment_kwargs']=dict(common.get('environment_kwargs',{}),rejection_penalty_per_second=0.)
+                suite=experiment.get('suites',{}).get('validation',{})
+                common['training']=dict(common.get('training',{}),evaluation_seed_start=suite.get('seed_start'),evaluation_episodes=suite.get('episodes'))
+                identity=suite_identity(common,revision=experiment.get('code_fingerprint'))
+                scores.append(dict(stage=stage,policy=name,condition=task['condition'],seed=task['seed'],
+                    split='validation',phase='PPO final validation',suite_id=identity,
+                    metrics={k:v for k,v in result.get('metrics',{}).items() if k in METRICS}))
+                if result.get('checkpoint') and result.get('checkpoint_sha256'):
+                    models.append(dict(policy=name,stage=stage,checkpoint=result['checkpoint'],sha256=result['checkpoint_sha256'],
+                        qualification='qualified' if result.get('qualified') else 'unqualified · simulation review',
+                        validation={k:v for k,v in result.get('metrics',{}).items() if k in METRICS},test=[]))
+            supervision=read(directory+'supervised/supervised.json')
+            if supervision:
+                metrics=supervision.get('clone',{}).get('metrics',{})
+                metrics=dict(metrics,command_rejection_rate=metrics.get('rejection_rate'))
+                # Qualification distributions differ from PPO evaluation.
+                identity=hashlib.sha256(json.dumps(supervision.get('clone',{}).get('episodes',[]),sort_keys=True).encode()).hexdigest()
+                scores.append(dict(stage=stage,policy=name,condition=task['condition'],seed=task['seed'],
+                    split='qualification',phase='clone qualification · different suite',suite_id='clone:'+identity,
+                    metrics={k:v for k,v in metrics.items() if k in METRICS}))
+            rows.append(result)
+        stages.append(dict(name=stage,tasks=len(members),complete=complete,failed=failed,skipped=skipped,
+            collected=complete+failed+skipped==len(members),
+            target_met=any(qualified) if qualified else False if skipped else None))
+    for path, text in files.items():
+        if not path.endswith('/metrics.csv'):continue
+        if path[len(prefix):].split('/')[0] not in stage_names:continue
+        directory=str(Path(path).parent)
+        config=read(directory+'/config.json');context=read(directory+'/evaluation_context.json') or None
+        parsed=[]
+        for row in csv.DictReader(io.StringIO(text)):
+            try:
+                values={k:float(v) for k,v in row.items() if k and v not in ('',None)}
+                if 'environment_steps' not in values:continue
+                # Old step-zero rows may contain clone-qualification scores.
+                if context is None and values['environment_steps']==0:continue
+                parsed.append({k:v for k,v in values.items() if k in METRICS or k=='environment_steps'})
+            except (TypeError,ValueError):continue
+        rel=path[len(prefix):].split('/')
+        runs.append(dict(id=directory,stage=rel[0],name=Path(directory).name,seed=config.get('seed'),
+            condition=rel[1].split('_seed')[0] if len(rel)>1 else None,
+            architecture=config.get('network',{}).get('hidden_sizes',[]),initialization=None,
+            revision=experiment.get('code_fingerprint'),rows=parsed[::max(1,len(parsed)//1200)],config=config,
+            suite_id=suite_identity(config,context,experiment.get('code_fingerprint')),
+            evaluation_note='Historical step-zero qualification excluded; suite inferred from recorded config' if context is None else 'Recorded common suite'))
+    active=[]
+    ids={line.split()[1] for path,text in files.items() if path.endswith('/submission/jobs.txt')
+         for line in text.splitlines() if len(line.split())==2 and line.split()[1].isdigit()}
+    for job in bundle.get('jobs',[]):
+        identifier=str(job.get('array_job_id') or job.get('job_id','')).split('_')[0]
+        if identifier in ids:active.append(dict(id=job.get('job_id'),state=job.get('job_state'),name=job.get('name'),stage=None))
+    known=[r for r in rows if r.get('status') in ('completed','clone_failed','not_advanced','failed')]
+    status='active' if active else 'blocked' if known and any(s['target_met'] is False for s in stages) else 'historical'
+    architectures=sorted({'×'.join(map(str,t['config'].get('network',{}).get('hidden_sizes',[]))) for t in experiment['tasks']})
+    return dict(id=hashlib.sha256(root.encode()).hexdigest()[:16],name=Path(root).name,status=status,stage=None,
+        reason='Read-only standalone history. Execution completion and qualification are separate; unrecorded outcomes remain unknown.',
+        elapsed_seconds=None,updated=None,stages=stages,runs=runs,studies=[],scores=scores,jobs=active,
+        scheduler_known=not any('Scheduler unavailable' in w for w in bundle.get('warnings',[])),
+        revision=experiment.get('code_fingerprint','unrecorded'),family='fixed comparison · historical',architectures=architectures,
+        config=experiment,models=models,source_format='legacy_experiment',recovery_of=recovered.get('original'),
+        reused_results=reused,newly_trained_steps=new_steps)
+
+
 def normalize(bundle):
     files = bundle['files']
     warnings = list(bundle.get('warnings', []))
@@ -45,6 +147,10 @@ def normalize(bundle):
         prefix = root.rstrip('/') + '/'
         paths = {p: v for p, v in files.items() if p.startswith(prefix)}
         config = read(prefix + 'campaign.json')
+        legacy = read(prefix + 'experiment.json')
+        if not config and legacy.get('tasks') and all(isinstance(t,dict) and {'stage','condition','seed','config'} <= set(t) for t in legacy['tasks']):
+            campaigns.append(legacy_campaign(root,bundle))
+            continue
         registration = next((r for r in bundle.get('registrations', []) if r.get('root') == root), {})
         state = read(str(Path(registration.get('path', '/missing')).parent / 'state.json'))
         cid = hashlib.sha256(root.encode()).hexdigest()[:16]
@@ -56,7 +162,8 @@ def normalize(bundle):
                 result = read(p)
                 for candidate in result.get('candidates', [result]):
                     if candidate.get('run_directory'):
-                        result_by_run[candidate['run_directory']] = candidate
+                        key=candidate['run_directory']
+                        result_by_run[key] = dict(candidate, **{k:v for k,v in result_by_run.get(key,{}).items() if k not in candidate or k in ('condition','role')})
         for p in sorted(paths):
             rel = p[len(prefix):]
             parts = rel.split('/')
@@ -71,7 +178,7 @@ def normalize(bundle):
                         models.append(dict(policy=candidate.get('id', '?'), stage=parts[0],
                             checkpoint=checkpoint, sha256=candidate.get('checkpoint_sha256'),
                             validation={k:v for k,v in candidate.get('validation', {}).items() if k in METRICS},
-                            qualification='qualified' if read(prefix + parts[0] + '/collected.json').get('target_met') is True else 'all-seed scoring export' if parts[0] in ('bridge-train', 'experiment-match') else 'inspect qualification'))
+                            qualification=('qualified' if candidate['qualified'] else 'unqualified · simulation review') if 'qualified' in candidate else 'qualified' if read(prefix + parts[0] + '/collected.json').get('target_met') is True else 'all-seed scoring export' if parts[0] in ('bridge-train', 'experiment-match') else 'inspect qualification'))
             if len(parts) == 2 and parts[-1] == 'tasks.json':
                 stage = parts[0]
                 latest = {}
@@ -112,7 +219,9 @@ def normalize(bundle):
                         metrics = {k: v for k, v in candidate.get(key, {}).items() if k in METRICS}
                         if metrics:
                             scores.append(dict(stage=parts[0], policy=candidate.get('id', '?'),
-                                               split=split, metrics=metrics))
+                                               split='development' if parts[0]=='baseline-evaluation' else split, metrics=metrics,
+                                               phase=candidate.get('role','evaluation'),condition=candidate.get('condition'),seed=candidate.get('seed'),
+                                               suite_id=candidate.get('evaluation_suite_id',report.get('suite_id','unverified:'+p))))
                 if parts[-1] == 'report.json':
                     for variant, evaluation in report.get('evaluations', {}).items():
                         for candidate in evaluation.get('candidates', []):
@@ -121,6 +230,8 @@ def normalize(bundle):
                                 split='test' if parts[0] == 'experiment-test' else 'validation',
                                 metrics={k:v for k,v in candidate.get('validation', {}).items() if k in METRICS}))
             if p.endswith('/metrics.csv'):
+                if config.get('workflow',{}).get('type')=='fixed-comparison' and parts[0] not in config['workflow']['stages']:
+                    continue
                 directory = str(Path(p).parent)
                 run_config = read(directory + '/config.json')
                 metadata = read(directory + '/metadata.json')
@@ -145,7 +256,9 @@ def normalize(bundle):
                     architecture=run_config.get('network', {}).get('hidden_sizes', []),
                     initialization=training_result.get('initialization', metadata.get('initialization', run_config.get('initialization'))),
                     revision=metadata.get('revision') or config.get('code_fingerprint'),
-                    rows=sampled, config=run_config))
+                    rows=sampled, config=run_config,condition=training_result.get('condition'),
+                    suite_id=training_result.get('evaluation_suite_id') or suite_identity(run_config,read(directory+'/evaluation_context.json') or None,config.get('code_fingerprint')),
+                    evaluation_note='Recorded common suite' if read(directory+'/evaluation_context.json') else 'Legacy evaluation settings'))
             if p.endswith('/journal.log'):
                 try:
                     studies.extend(load_journal(paths[p], rel))
@@ -172,20 +285,28 @@ def normalize(bundle):
             if isinstance(section, dict) and isinstance(section.get('config'), dict):
                 layers = section['config'].get('network', {}).get('hidden_sizes', [])
                 if layers: architectures.add('×'.join(map(str, layers)))
+        shared_layers=config.get('shared_config',{}).get('network',{}).get('hidden_sizes',[])
+        if shared_layers:architectures.add('×'.join(map(str,shared_layers)))
+        if config.get('workflow',{}).get('type')=='fixed-comparison' and not related_jobs and not state:
+            if any(s['target_met'] is False for s in stages):status='blocked'
+            elif any(s['failed'] for s in stages):status='failed'
+            elif stages and all(s['collected'] for s in stages) and len(stages)==len(config['workflow']['stages']):status='complete'
+            else:status='prepared'
         from datetime import datetime
         started = registration.get('registered_at')
         elapsed = max(0, datetime.fromisoformat(bundle['collected_at']).timestamp() - started) if isinstance(started, (int, float)) else None
-        stages.sort(key=lambda s: STAGES.index(s['name']) if s['name'] in STAGES else len(STAGES))
+        order=config.get('workflow',{}).get('stages',STAGES)
+        stages.sort(key=lambda s: order.index(s['name']) if s['name'] in order else len(order))
         campaigns.append(dict(id=cid, name=registration.get('name', Path(root).name),
             status=status, stage=state.get('stage') or next((j['stage'] for j in related_jobs if j['stage']), None),
-            reason=state.get('reason') or ('Waiting for upstream ' + ', '.join(state['dependency'].get('stages', [])) if status == 'waiting' else None),
+            reason=state.get('reason') or ('Qualification unmet; thresholds unchanged' if status=='blocked' and any(s['target_met'] is False for s in stages) else None) or ('Waiting for upstream ' + ', '.join(state['dependency'].get('stages', [])) if status == 'waiting' else None),
             elapsed_seconds=elapsed,
             updated=state.get('updated'), stages=stages, runs=runs, studies=studies,
             scores=scores, jobs=related_jobs, scheduler_known=not any('Scheduler unavailable' in w for w in warnings),
             revision='corrected' if 'corrected' in root or 'recovery_20261117' in root else 'original / unspecified',
-            family='scoring' if 'scoring' in root else 'timed' if 'time_' in root else 'hardware' if 'hardware' in root else 'velocity',
+            family='fixed comparison' if config.get('workflow',{}).get('type')=='fixed-comparison' else 'scoring' if 'scoring' in root else 'timed' if 'time_' in root else 'hardware' if 'hardware' in root else 'velocity',
             architectures=sorted(architectures),
-            config=config, models=models))
+            config=config, models=models,source_format='campaign',comparison_contract=config.get('comparison_contract')))
     # Round-trip eliminates NaN/Infinity from partially written metrics or library output.
     import math
     def clean(value):

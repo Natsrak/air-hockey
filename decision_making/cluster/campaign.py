@@ -25,12 +25,16 @@ STAGES = ('pilot', 'interception-search', 'interception-confirm', 'parents',
 from .scoring_campaigns import STAGES as SCORING_STAGES
 ALL_STAGES = STAGES + MATCH_STAGES + SCORING_STAGES
 DEPENDENCIES = dict(zip(STAGES[1:], STAGES[:-1]))
-EXTRA_STAGES = ('extension', 'validation', 'selection')
+EXTRA_STAGES = ('extension', 'validation', 'selection', 'baseline-evaluation',
+                'teacher-qualification', 'demonstrations', 'supervised-initialization')
 
 
 def resolve_campaign(path):
     from decision_making.rl.train_ppo import load_config, _resolve_config
     c = read(path)
+    if c.get('workflow', {}).get('type') == 'fixed-comparison':
+        from .feasible_comparison import resolve
+        return resolve(c)
     for key in ('interception', 'return'):
         stage = c[key]
         stage['config'] = load_config(REPO / stage['config']) if isinstance(stage['config'], str) else stage['config']
@@ -99,10 +103,22 @@ def stage_result(root, stage):
     for item in result.get('candidates', []):
         if checksum(item['checkpoint']) != item['checkpoint_sha256']:
             raise ValueError('Prerequisite checkpoint changed or is missing')
+    for artifact in result.get('artifacts', []):
+        for name in ('qualification','checkpoint'):
+            if name in artifact and checksum(artifact[name]) != artifact[name+'_sha256']:
+                raise ValueError('Prerequisite artifact changed')
+        if 'dataset' in artifact:
+            directory=Path(artifact['dataset'])
+            if (checksum(directory/'dataset.json') != artifact['manifest_sha256']
+                    or checksum(directory/'demonstrations.npz') != artifact['dataset_sha256']):
+                raise ValueError('Prerequisite dataset changed')
     return result
 
 
 def build_tasks(c, root, stage):
+    if c.get('workflow', {}).get('type') == 'fixed-comparison':
+        from .feasible_comparison import tasks
+        return tasks(c, root, stage)
     if c.get('workflow', {}).get('type') == 'velocity-recovery' and stage == 'interception-confirm':
         return [dict(kind='train', config=task_config(c, 'interception', 1000000, seed),
                      initialization=initialization()) for seed in c['confirmation_seeds']]
@@ -234,6 +250,11 @@ def prepare(config_path, root, stage):
                 raise ValueError('Campaign config or code changed; use a new campaign root')
         else:
             write(frozen, c)
+        if c.get('workflow', {}).get('type') == 'fixed-comparison':
+            from .feasible_comparison import resolve
+            checked = resolve(c)
+            if checked != c:
+                raise ValueError('Frozen comparison contract changed')
         manifest_path = root / stage / 'tasks.json'
         if manifest_path.exists():
             manifest = read(manifest_path)
@@ -291,10 +312,42 @@ def run_task(root, stage, index, *, retry=False):
         write(attempt / 'status.json', status)
         try:
             if task['kind'] == 'train':
-                result = run_experiment(task['config'], task['initialization'], attempt / 'training', c['device'])
+                result = run_experiment(task['config'], task['initialization'], attempt / 'training', c['device'],
+                                        **({'evaluation_config': task['evaluation_config']} if 'evaluation_config' in task else {}))
                 result.update(id=f'{stage}:{index}', selected_from=task.get('selected_from'))
+                for key in ('condition', 'seed', 'role'):
+                    if key in task:
+                        result[key] = task[key]
                 result['score'] = result['metrics']['success_rate' if (task['config']['environment'].startswith('interception') or task['config']['environment'] == 'match_2d') else 'mean_return']
                 output = dict(candidates=[result])
+            elif task['kind'] in ('teacher-qualification', 'demonstrations', 'supervised-initialization'):
+                from .feasible_learning import qualify, collect as collect_demonstrations
+                config = task['config']
+                if task['kind'] == 'teacher-qualification':
+                    destination = attempt/'qualification'
+                    result = qualify(config, destination, seed_start=task['seed_start'],
+                                     episodes=task.get('episodes',300), smoke=task.get('smoke',False))
+                    output = dict(target_met=result['passed'], artifacts=dict(
+                        qualification=str(destination/'qualification.json'), qualification_sha256=checksum(destination/'qualification.json'), seed=config['seed']))
+                else:
+                    prerequisite = stage_result(root, task['prerequisite_stage'])
+                    matches = [a for a in prerequisite['artifacts'] if a['seed'] == config['seed']]
+                    if len(matches)!=1 or not prerequisite.get('target_met',False):
+                        raise ValueError('Qualified preparation prerequisite required')
+                    source = matches[0]
+                    if task['kind'] == 'demonstrations':
+                        destination = attempt/'demonstrations'
+                        collect_demonstrations(config, source['qualification'], destination,
+                                               seed_start=task['seed_start'])
+                        output = dict(target_met=True,artifacts=dict(dataset=str(destination),seed=config['seed'],
+                            manifest_sha256=checksum(destination/'dataset.json'),dataset_sha256=checksum(destination/'demonstrations.npz')))
+                    else:
+                        from decision_making.rl.supervised import initialize
+                        destination=attempt/'supervised'
+                        report=initialize(config,source['dataset'],destination,parent=task.get('parent'),
+                                          seed_base=task['seed_start'])
+                        output=dict(target_met=report['passed'],artifacts=dict(
+                            checkpoint=str(destination/'initialized.pt'),checkpoint_sha256=checksum(destination/'initialized.pt'),seed=config['seed']))
             elif task['kind'] == 'sweep':
                 from .sweep import run_sweep
                 # Each task/attempt owns its journal. No database is needed for parallel parents.
@@ -339,7 +392,10 @@ def collect(root, stage):
                 raise ValueError(f'Task {i} is {state["state"]}; all tasks must complete before collection')
             outputs.append(read(Path(state['attempt']) / 'result.json'))
         result = dict(format_version=1, stage=stage)
-        if c.get('workflow', {}).get('type') == 'scoring-comparison':
+        if c.get('workflow', {}).get('type') == 'fixed-comparison':
+            from .feasible_comparison import collect as collect_comparison
+            result = collect_comparison(c, root, stage, outputs)
+        elif c.get('workflow', {}).get('type') == 'scoring-comparison':
             from .scoring_campaigns import collect as collect_scoring
             result = collect_scoring(c, root, stage, outputs)
         elif stage in MATCH_STAGES:

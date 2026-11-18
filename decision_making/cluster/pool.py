@@ -139,6 +139,10 @@ def evaluate_candidates(candidates, common, suite, root, *, device='cpu',
     root.mkdir(parents=True, exist_ok=False)
     common = _resolve_config(common)
     episodes = schedule(suite, common)
+    from decision_making.rl.evaluate import evaluation_context
+    identity_config = __import__('copy').deepcopy(common)
+    identity_config['training'].update(evaluation_seed_start=suite['seed_start'],evaluation_episodes=suite['episodes'])
+    suite_id = digest(evaluation_context(identity_config))
     if probe_limit < 1 or bootstrap_samples < 1:
         raise ValueError('Probe and bootstrap counts must be positive')
     ordered = sorted(candidates, key=lambda x: x['id'])
@@ -173,7 +177,7 @@ def evaluate_candidates(candidates, common, suite, root, *, device='cpu',
             env.close()
         record_path = root / f'episodes_{i:04d}.json'
         write(record_path, records)
-        report.append(dict(candidate, policy_sha256=policy_hash(agent),
+        report.append(dict(candidate, policy_sha256=policy_hash(agent), evaluation_suite_id=suite_id,
                            validation=summarize(records, bootstrap_samples),
                            episode_records=str(record_path.resolve())))
     distances = np.zeros((len(report), len(report)))

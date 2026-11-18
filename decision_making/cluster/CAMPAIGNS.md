@@ -317,3 +317,24 @@ start at `match-pilot`; see [MATCH_CAMPAIGNS.md](MATCH_CAMPAIGNS.md).
 explicit resource flags override those values before freezing. Extensions and
 standalone imports use the CPU defaults described above. Imported standalone task
 indices preserve their numeric `task_N` identifiers.
+
+## Fixed controlled comparisons
+
+Fixed comparisons now use this same runner, `campaign.sbatch`, controller,
+`tasks.json` / attempt status / `collected.json` lifecycle, dashboard, and model
+bundle/export path. [FEASIBLE_LEARNING.md](FEASIBLE_LEARNING.md) describes the
+penalty-sweep recipe. Its generator creates a `workflow.type=fixed-comparison`
+campaign rather than a second execution pipeline.
+
+A shared config, paired seed initializations, named condition overrides and
+`allowed_differences` form a frozen comparison contract. The runner rejects
+undeclared changes and protects physical/task/interface settings. Canonical
+baseline evaluation, PPO monitoring and final validation use explicit shared
+suites, with teacher/clone qualification labeled separately. Standard task
+attempts retain failures and require explicit retry. A missed qualification gate
+stops advancement; it is not a scheduler execution failure.
+
+`run_experiment` and the PPO CLI accept an optional `--evaluation-config` for
+common comparison evaluation. Omission preserves legacy behavior. Explicit
+context is saved with checkpoints and must match on subsequent resume.
+No trained network tensor layout or exported hardware format changed.

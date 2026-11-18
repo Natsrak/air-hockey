@@ -8,7 +8,9 @@ from datetime import datetime, timezone
 NAMES = {'campaign.json', 'config.json', 'metadata.json', 'summary.json',
          'tasks.json', 'status.json', 'result.json', 'collected.json',
          'pool.json', 'test_report.json', 'report.json', 'comparison.json', 'state.json',
-         'events.jsonl', 'metrics.csv', 'journal.log'}
+         'events.jsonl', 'metrics.csv', 'journal.log', 'experiment.json',
+         'qualification.json', 'supervised.json', 'dataset.json', 'collection.json',
+         'evaluation_context.json', 'evaluation_config.json', 'comparison_contract.json', 'jobs.txt'}
 SKIP = {'source', 'checkpoints', '.git', '.venv', '__pycache__', 'evaluation'}
 
 
@@ -47,11 +49,24 @@ def collect(config):
                         read(p.parent / name)
             except (OSError, ValueError, KeyError) as e:
                 warnings.append(str(p) + ': ' + str(e))
+    def recognized(path):
+        if (path/'campaign.json').is_file():
+            return True
+        try:
+            legacy = json.loads((path/'experiment.json').read_text())
+            return bool(legacy.get('tasks')) and all(
+                isinstance(t,dict) and {'stage','condition','seed','config'} <= set(t)
+                for t in legacy['tasks'])
+        except (OSError,ValueError,TypeError):
+            return False
+
     for base in config.get('search_directories', []):
         base = Path(base)
-        candidates = [base] if (base / 'campaign.json').exists() else list(base.glob('*/decision_making/runs/*'))
+        candidates = ([base] if recognized(base) else
+                      list(base.glob('*/decision_making/runs/*')) +
+                      list(base.glob('*/*/decision_making/runs/*'))) # optional category/checkout layout
         for p in candidates:
-            if (p / 'campaign.json').exists() and any(p.glob('*/tasks.json')):
+            if recognized(p):
                 roots.add(str(p))
     for root in sorted(roots):
         if not Path(root).is_dir():

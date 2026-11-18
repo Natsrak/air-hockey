@@ -149,23 +149,6 @@ def test_actor_fit_leaves_critic_exploration_and_optimizer_fresh():
     assert torch.equal(std,a.network.log_std) and not a.optimizer.state
 
 
-def test_fixed_comparison_has_no_search_and_preserves_budgets(tmp_path):
-    from decision_making.cluster.feasible_comparison import create,frozen,train_task,final_test
-    root=create(tmp_path/'comparison',smoke=True);e=frozen(root)
-    assert len(e['tasks'])==36
-    for stage in ('interception','return','match'):
-        tasks=[t for t in e['tasks'] if t['stage']==stage]
-        assert len(tasks)==12
-        assert {t['seed'] for t in tasks}=={101,102,103}
-        assert {t['config']['curriculum']['reference_steps'] for t in tasks}=={1000000}
-        assert all(t['config']['network']==dict(hidden_sizes=[128]*4,initial_std=.1) for t in tasks)
-    with pytest.raises(FileNotFoundError):train_task(root,'interception',6)
-    assert not list(root.rglob('demonstrations.npz'))
-    # Failed teacher must not unlock data collection, including in smoke mode.
-    with pytest.raises(FileNotFoundError):final_test(root,'match',0)
-    script=(root/'qualify.slurm').read_text()
-    assert 'FEASIBLE_REPO' in script and 'ssh ' not in script and 'sbatch ' not in script
-
 
 def test_supervised_checkpoint_provenance_survives_ppo_transfer_and_export(tmp_path):
     from decision_making.rl.train_ppo import save_checkpoint,train
@@ -276,24 +259,3 @@ def test_failed_teacher_blocks_optimizer_before_output(tmp_path,monkeypatch):
     monkeypatch.setattr('decision_making.rl.supervised.fit_actor',lambda *a,**k:pytest.fail('Optimizer must not run'))
     with pytest.raises(ValueError,match='blocked'):initialize(config(),dataset,tmp_path/'model')
     assert not (tmp_path/'model').exists()
-
-
-def test_submission_script_dependencies_and_duplicate_guard(tmp_path):
-    import os,subprocess,shutil
-    from decision_making.cluster.feasible_comparison import create
-    root=create(tmp_path/'experiment',smoke=True)
-    bin_dir=tmp_path/'bin';bin_dir.mkdir()
-    # Fake scheduler only: no command can reach Slurm or the cluster.
-    sbatch=bin_dir/'sbatch'
-    sbatch.write_text('#!/bin/bash\ncount=$(wc -l < "$FAKE_LOG")\nprintf "%s\\n" "$*" >> "$FAKE_LOG"\necho $((100+count))\n')
-    sbatch.chmod(0o755)
-    log=tmp_path/'calls';log.touch()
-    env=os.environ | dict(PATH=str(bin_dir)+':'+os.environ['PATH'],FAKE_LOG=str(log),
-        FEASIBLE_EXPERIMENT=str(root),FEASIBLE_REPO=str(Path.cwd()),FEASIBLE_PYTHON='fake-python')
-    result=subprocess.run(['bash',str(root/'submit_new.sh')],env=env,capture_output=True,text=True)
-    assert result.returncode==0,result.stderr
-    calls=log.read_text().splitlines()
-    assert len(calls)==7 and '--dependency' not in calls[0]
-    assert all(f'--dependency=afterok:{99+i}' in call for i,call in enumerate(calls[1:],start=1))
-    again=subprocess.run(['bash',str(root/'submit_new.sh')],env=env,capture_output=True,text=True)
-    assert again.returncode!=0 and len(log.read_text().splitlines())==7

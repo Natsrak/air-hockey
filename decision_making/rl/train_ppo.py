@@ -50,6 +50,7 @@ METRIC_FIELDS = (
 ) + tuple(f'{kind}_{metric}' for kind in
           ('direct', 'left_bank', 'right_bank', 'multi_bank', 'corner', 'custom')
           for metric in ('success_rate', 'shots'))
+DIAGNOSTIC_FIELDS = ('raw_std_min', 'raw_std_max')
 TIMING_METRIC_FIELDS = tuple(label+'_duration_'+metric for label in ('requested', 'accepted')
                              for metric in ('count', 'min_s', 'p50_s', 'p95_s', 'max_s'))
 SCENARIO_METRIC_FIELDS = tuple(f'{kind}_{metric}' for kind in ('possession', 'recovery')
@@ -138,7 +139,7 @@ def _resolve_config(config: dict[str, Any], *, checkpoint=False) -> dict[str, An
     }
     for section, keys in required.items():
         values = config.get(section)
-        permitted = keys | ({'initial_std'} if section == 'network' else set())
+        permitted = keys | ({'initial_std'} if section == 'network' else {'diagnostics'} if section == 'training' else set())
         if not isinstance(values, dict) or not keys <= set(values) or set(values) - permitted:
             raise ValueError(f'{section} must contain exactly: {sorted(keys)}')
     if 'initial_std' in config['network']:
@@ -156,8 +157,10 @@ def _resolve_config(config: dict[str, Any], *, checkpoint=False) -> dict[str, An
     for key in ('learning_rate', 'max_grad_norm'):
         number(config['ppo'][key], key, strict=True)
     number(config['ppo']['value_loss_coefficient'], 'value_loss_coefficient')
-    for key, value in config['training'].items():
-        integer(value, 'training.' + key, 0 if key == 'evaluation_seed_start' else 1)
+    for key in required['training']:
+        integer(config['training'][key], 'training.' + key, 0 if key == 'evaluation_seed_start' else 1)
+    if 'diagnostics' in config['training'] and type(config['training']['diagnostics']) is not bool:
+        raise ValueError('training.diagnostics must be boolean')
 
     early_defaults = dict(enabled=False, target_success_rate=0.98,
                           consecutive_evaluations=5, minimum_steps=40000)
@@ -351,7 +354,7 @@ def create_run_directory(config: dict[str, Any], *,
     }
     (run / 'metadata.json').write_text(json.dumps(metadata, indent=2) + '\n')
     with (run / 'metrics.csv').open('w', newline='') as stream:
-        fields = METRIC_FIELDS + (TIMING_METRIC_FIELDS if config['interface_version'] == 6 else ()) + (SCENARIO_METRIC_FIELDS if config['environment_kwargs'].get('scenario_mixture') else ())
+        fields = METRIC_FIELDS + (TIMING_METRIC_FIELDS if config['interface_version'] == 6 else ()) + (SCENARIO_METRIC_FIELDS if config['environment_kwargs'].get('scenario_mixture') else ()) + (DIAGNOSTIC_FIELDS if config['training'].get('diagnostics',False) else ())
         csv.writer(stream).writerow(fields)
     return run
 
@@ -403,7 +406,8 @@ def collect_rollout(agent, env, observation, episode_return: float,
 def save_checkpoint(path: Path, agent, config: dict[str, Any], *,
                     environment_steps: int, update_count: int,
                     best_success_rate: float, best_score_difference: float = -float('inf'), early_stopping_streak: int = 0,
-                    transfer_provenance: dict | None = None) -> None:
+                    transfer_provenance: dict | None = None,
+                    evaluation_context: dict | None = None) -> None:
     """Atomically save at an update boundary; simulator state is not included."""
     config = _resolve_config(config)
     if len(agent.buffer):
@@ -418,6 +422,8 @@ def save_checkpoint(path: Path, agent, config: dict[str, Any], *,
     }
     if transfer_provenance is not None:
         payload['transfer_provenance'] = transfer_provenance
+    if evaluation_context is not None:
+        payload['evaluation_context'] = evaluation_context
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = None
@@ -480,6 +486,8 @@ def load_checkpoint(path: Path, agent, config: dict[str, Any], *,
                                        if same_early_stopping else 0)
     if 'transfer_provenance' in state:
         result['transfer_provenance'] = state['transfer_provenance']
+    if 'evaluation_context' in state:
+        result['evaluation_context'] = state['evaluation_context']
     return result
 
 
@@ -527,7 +535,8 @@ def _restore_rng_state(state: dict[str, Any]) -> None:
 
 
 def train(config: dict[str, Any], resume: Path | None = None, *,
-          output_root: Path = RUNS_ROOT, device: str = 'cpu') -> Path:
+          output_root: Path = RUNS_ROOT, device: str = 'cpu',
+          evaluation_config: dict | None = None) -> Path:
     """Run one experiment and return its artifact directory.
 
     Resume restores learning state but starts a fresh environment episode.
@@ -535,9 +544,15 @@ def train(config: dict[str, Any], resume: Path | None = None, *,
     Timing covers this invocation's training loop, evaluation, and checkpoint
     writes, excluding setup. Resuming starts a new timing window.
     """
-    from .evaluate import evaluate
+    from .evaluate import evaluate, evaluation_context
 
     config = _resolve_config(config)
+    context = None
+    if evaluation_config is not None:
+        evaluation_config = _resolve_config(evaluation_config)
+        from decision_making.cluster.pool import validate_interface
+        validate_interface(config, evaluation_config)
+        context = evaluation_context(evaluation_config)
     device = str(validate_device(device))
     seed = config['seed']
     random.seed(seed)
@@ -563,7 +578,7 @@ def train(config: dict[str, Any], resume: Path | None = None, *,
     try:
         torch.set_num_threads(1)
         env = make_env(config)
-        evaluation_env = make_env(config)
+        evaluation_env = make_env(evaluation_config if context is not None else config)
         agent = PPOAgent(env.observation_space.shape[0], env.action_space.shape[0],
                          config, device=device)
         observation, _ = env.reset(seed=seed)
@@ -576,6 +591,9 @@ def train(config: dict[str, Any], resume: Path | None = None, *,
             best_score_difference = restored.get('best_score_difference', -float('inf'))
             early_stopping_streak = restored['early_stopping_streak']
             transfer_provenance = restored.get('transfer_provenance')
+            previous_context = restored.get('evaluation_context')
+            if (previous_context is not None or environment_steps > 0 and context is not None) and previous_context != context:
+                raise ValueError('Resume evaluation suite changed; transfer into a fresh run instead')
         if 'curriculum' in config:
             from .curriculum import apply
             apply(env, config['curriculum'], environment_steps)
@@ -586,6 +604,9 @@ def train(config: dict[str, Any], resume: Path | None = None, *,
         run = create_run_directory(config, output_root=output_root,
                                    device=device, resumed_from=resume)
         print(f'Run directory: {run}', flush=True)
+        if context is not None:
+            (run/'evaluation_context.json').write_text(json.dumps(context,indent=2)+'\n')
+            (run/'evaluation_config.json').write_text(json.dumps(evaluation_config,indent=2)+'\n')
         checkpoints = run / 'checkpoints'
         if transfer_provenance is not None:
             (run / 'transfer.json').write_text(json.dumps(transfer_provenance, indent=2) + '\n')
@@ -597,21 +618,24 @@ def train(config: dict[str, Any], resume: Path | None = None, *,
                             best_success_rate=best_success_rate,
                             best_score_difference=best_score_difference,
                             early_stopping_streak=early_stopping_streak,
-                            transfer_provenance=transfer_provenance)
+                            transfer_provenance=transfer_provenance, evaluation_context=context)
 
         # Preserve the evaluated initialization if fine-tuning never improves it.
-        if transfer_provenance is not None and environment_steps == 0:
+        if transfer_provenance is not None and environment_steps == 0 and context is None:
             save('best.pt')
 
-        evaluation_seeds = range(settings['evaluation_seed_start'],
-                                 settings['evaluation_seed_start'] + settings['evaluation_episodes'])
+        evaluation_settings = evaluation_config['training'] if context is not None else settings
+        evaluation_seeds = range(evaluation_settings['evaluation_seed_start'],
+                                 evaluation_settings['evaluation_seed_start'] + evaluation_settings['evaluation_episodes'])
+        evaluation_options = ([{k:v for k,v in item.items() if k!='seed'} for item in context['schedule']]
+                              if context is not None else None)
         startup_seconds = time.perf_counter()-startup_started
         initial_evaluation = None
-        if (config['environment'] == 'match_2d' or config['interface_version'] in (5, 6)) and environment_steps == 0 and transfer_provenance is None:
+        if environment_steps == 0 and (context is not None or ((config['environment'] == 'match_2d' or config['interface_version'] in (5, 6)) and transfer_provenance is None)):
             rng_state = _capture_rng_state()
             try:
                 phase_start = time.perf_counter()
-                initial_evaluation = evaluate(agent, evaluation_env, evaluation_seeds)
+                initial_evaluation = evaluate(agent, evaluation_env, evaluation_seeds, **({'options_schedule':evaluation_options} if context is not None else {}))
             finally:
                 _restore_rng_state(rng_state)
             phase_seconds['evaluation'] += time.perf_counter()-phase_start
@@ -631,12 +655,12 @@ def train(config: dict[str, Any], resume: Path | None = None, *,
                         estimated_remaining_seconds=(remaining / rate if rate > 0 else None))
 
         with (run / 'metrics.csv').open('a', newline='') as stream:
-            fields = METRIC_FIELDS + (TIMING_METRIC_FIELDS if config['interface_version'] == 6 else ()) + (SCENARIO_METRIC_FIELDS if config['environment_kwargs'].get('scenario_mixture') else ())
+            fields = METRIC_FIELDS + (TIMING_METRIC_FIELDS if config['interface_version'] == 6 else ()) + (SCENARIO_METRIC_FIELDS if config['environment_kwargs'].get('scenario_mixture') else ()) + (DIAGNOSTIC_FIELDS if config['training'].get('diagnostics',False) else ())
             writer = csv.DictWriter(stream, fieldnames=fields)
             if initial_evaluation is not None:
                 writer.writerow(dict(environment_steps=0, update_count=0, **initial_evaluation))
                 stream.flush()
-            if transfer_provenance is not None and environment_steps == 0:
+            if transfer_provenance is not None and environment_steps == 0 and context is None:
                 # Supervised closed-loop reports retain diagnostic fields that
                 # are not PPO CSV columns. Keep the full report in provenance;
                 # project only the initialization row onto the CSV schema.
@@ -679,6 +703,9 @@ def train(config: dict[str, Any], resume: Path | None = None, *,
                 update_count += 1
                 row = dict(environment_steps=environment_steps, update_count=update_count,
                            completed_episodes=len(completed), **metrics)
+                if settings.get('diagnostics',False):
+                    std = agent.network.log_std.detach().exp()
+                    row.update(raw_std_min=float(std.min()),raw_std_max=float(std.max()))
                 if completed:
                     row['mean_episode_return'] = float(np.mean([e['return'] for e in completed]))
                     row['mean_episode_length'] = float(np.mean([e['length'] for e in completed]))
@@ -688,7 +715,7 @@ def train(config: dict[str, Any], resume: Path | None = None, *,
                     rng_state = _capture_rng_state()
                     try:
                         phase_start = time.perf_counter()
-                        evaluation = evaluate(agent, evaluation_env, evaluation_seeds)
+                        evaluation = evaluate(agent, evaluation_env, evaluation_seeds, **({'options_schedule':evaluation_options} if context is not None else {}))
                     finally:
                         _restore_rng_state(rng_state)
                     phase_seconds['evaluation'] += time.perf_counter()-phase_start
@@ -757,11 +784,13 @@ def main() -> None:
                         help='Trusted checkpoint; continue in a new run directory')
     parser.add_argument('--output-root', type=Path, default=RUNS_ROOT,
                         help='Parent directory for isolated experiment runs')
+    parser.add_argument('--evaluation-config', type=Path, help='Explicit shared evaluation config; frozen in checkpoints')
     parser.add_argument('--device', default='cpu',
                         help='PyTorch device: cpu, mps, or cuda:0')
     args = parser.parse_args()
     train(load_config(args.config), resume=args.resume,
-          output_root=args.output_root, device=args.device)
+          output_root=args.output_root, device=args.device,
+          evaluation_config=load_config(args.evaluation_config) if args.evaluation_config else None)
 
 
 if __name__ == '__main__':

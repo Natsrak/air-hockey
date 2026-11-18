@@ -6,6 +6,16 @@ from typing import Sequence
 import numpy as np
 
 
+def evaluation_context(config):
+    """Frozen task and explicit schedule, shared by campaign and PPO evaluation."""
+    from decision_making.cluster.pool import schedule
+    suite = dict(seed_start=config['training']['evaluation_seed_start'],
+                 episodes=config['training']['evaluation_episodes'])
+    return dict(interface_version=config['interface_version'], environment=config['environment'],
+                observation_schema=config.get('observation_schema'),
+                environment_kwargs=config['environment_kwargs'], schedule=schedule(suite, config))
+
+
 def load_agent(checkpoint_path: Path, device: str = 'cpu'):
     """Load a trusted checkpoint for inference without restoring training RNGs."""
     import torch
