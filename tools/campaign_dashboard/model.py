@@ -10,9 +10,11 @@ import tempfile
 
 METRICS = ('success_rate', 'mean_return', 'successful_return_rate', 'win_rate',
            'goal_scored_rate', 'goal_conceded_rate', 'command_rejection_rate',
-           'mean_score_difference', 'timeout_rate', 'raw_std_min', 'raw_std_max',
+           'mean_score_difference', 'draw_rate', 'loss_rate', 'scoreless_draw_rate', 'timeout_rate', 'raw_std_min', 'raw_std_max',
            'training_mean_task_reward_total', 'training_mean_rejection_penalty_total',
-           'mean_path_length_m', 'mean_stationary_seconds', 'mean_contact_count')
+           'mean_path_length_m', 'mean_stationary_seconds', 'mean_contact_count') + tuple(
+               label + '_duration_' + metric for label in ('requested', 'accepted')
+               for metric in ('count', 'min_s', 'p50_s', 'p95_s', 'max_s'))
 STAGES = ['pilot', 'interception-search', 'interception-confirm', 'parents',
           'return-search', 'return-confirm', 'pool', 'test', 'match-pilot',
           'match-search', 'match-confirm', 'match-pool', 'match-test',
@@ -356,7 +358,7 @@ def normalize(bundle):
             architectures=sorted(architectures),
             config=config, models=models,source_format='campaign',comparison_contract=config.get('comparison_contract'),
             comparison_results=read(prefix+'comparison.json').get('comparison_views'),
-            search_rankings={stage:read(prefix+stage+'/collected.json').get('ranking') for stage in ('interception-evaluation','selection')
+            search_rankings={stage:read(prefix+stage+'/collected.json').get('ranking') for stage in ('interception-evaluation','selection','match-search','match-confirm','match-pool','match-test')
                              if read(prefix+stage+'/collected.json').get('ranking')},
             physical_limits=config.get('stage_configs',{}).get('interception',{}).get('xy',{}).get('environment_kwargs',{}).get('limits')))
     # Round-trip eliminates NaN/Infinity from partially written metrics or library output.

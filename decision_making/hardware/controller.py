@@ -110,7 +110,6 @@ class Controller:
                 raise ValueError('Target outside trained workspace')
             if self.pending is not None or self.queued is not None:
                 return False
-            angle = None if goal is None else math.atan2(goal[1]-y, goal[0]-x)
             # Do not repeatedly restart an unchanged target (wire resolution 0.01 mm).
             if not self.velocity_mode and abs(x-self.reference.target) < .00001 and abs(y-self.y_reference.target) < .00001:
                 return False

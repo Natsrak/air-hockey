@@ -186,6 +186,15 @@ class ControllerTests(unittest.TestCase):
         self.c.tick()
         self.assertEqual(self.commands, [('prepare', 'match-pilot')])
 
+    def test_scratch_match_research_advances_without_qualification(self):
+        self.frozen['workflow'] = dict(type='match-scratch', stages=m.MATCH)
+        m.write(self.root / 'campaign.json', self.frozen)
+        self.c.config['campaign_sha256'] = m.hashlib.sha256((self.root / 'campaign.json').read_bytes()).hexdigest()
+        for stage in m.MATCH[:-1]:
+            self.collected(stage, execution_complete=True, qualification_status='not assessed', research_only=True)
+        self.c.tick()
+        self.assertEqual(self.commands, [('prepare', 'match-test')])
+
     def test_submit_persists_intent_before_scheduler_and_id_after(self):
         def scheduler(argv, **kwargs):
             state = m.read(self.directory / 'state.json')

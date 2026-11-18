@@ -209,3 +209,77 @@ def test_frozen_campaign_keeps_legacy_limits(tmp_path):
     write(path, resolved)
     with pytest.raises(ValueError, match='matching'):
         campaign.resolve_campaign(path)
+
+
+def test_scratch_recipe_ranking_requires_all_seeds():
+    from decision_making.cluster.match_campaign import rank_recipes
+    rows = [dict(id=f'{r}:{s}', recipe_id=r, seed=s,
+                 metrics=dict(success_rate=w, mean_score_difference=0.))
+            for r, values in [('lucky', [1., 0.]), ('steady', [.6, .6])]
+            for s, w in zip([201, 202], values)]
+    assert rank_recipes(rows, [201, 202])[0]['recipe_id'] == 'steady'
+    with pytest.raises(ValueError, match='seed group'):
+        rank_recipes(rows[:-1], [201, 202])
+    with pytest.raises(ValueError, match='seed group'):
+        rank_recipes(rows + rows[:1], [201, 202])
+
+
+@pytest.mark.parametrize('mode', ['xy', 'xy_velocity', 'xy_velocity_time'])
+def test_scratch_match_campaign_all_stages(tmp_path, mode):
+    from decision_making.cluster.match_campaign import generate_scratch
+    generated = generate_scratch(tmp_path / 'generated')
+    path = generated / mode / 'campaign.json'
+    c = read(path)
+    assert 'return' not in c and 'interception' not in c
+    assert c['match']['recipes'] == read(generated / 'xy' / 'campaign.json')['match']['recipes']
+    c['pilot_steps'] = 4
+    c['match'].update(search_steps=4, confirm_steps=4)
+    c['match']['recipes'] = c['match']['recipes'][:2]
+    cfg = c['match']['config']
+    cfg['environment_kwargs']['episode_seconds'] = .04
+    cfg['training'].update(evaluate_every_updates=1, evaluation_episodes=2)
+    cfg['network']['hidden_sizes'] = [8,8]
+    cfg['ppo'].update(rollout_steps=4, batch_size=2, update_epochs=1)
+    for recipe in c['match']['recipes']:
+        recipe['ppo'] = copy.deepcopy(cfg['ppo'])
+        recipe['network'] = copy.deepcopy(cfg['network'])
+    for suite in c['evaluation'].values():
+        if isinstance(suite, dict):
+            suite['episodes'] = 2
+    c['evaluation'].update(probe_limit=4, bootstrap_samples=10)
+    write(path, c)
+    resolved = campaign.resolve_campaign(path)
+    with pytest.raises(ValueError, match='match stages only'):
+        campaign.build_tasks(resolved, tmp_path, 'interception-search')
+    root = tmp_path / 'run'
+    for stage in campaign.MATCH_STAGES:
+        manifest = campaign.prepare(path if stage == 'match-pilot' else None, root, stage)
+        if stage in ('match-search', 'match-confirm'):
+            assert all(t['initialization']['mode'] == 'scratch' for t in manifest['tasks'])
+        for i in range(len(manifest['tasks'])):
+            campaign.run_task(root, stage, i)
+        result = campaign.collect(root, stage)
+        assert result == campaign.collect(root, stage)
+        if stage == 'match-pool':
+            assert len(result['candidates']) == 3
+            assert len({p['recipe_id'] for p in result['candidates']}) == 1
+            assert result['qualification_status'] == 'not assessed'
+            assert 'target_met' not in result
+            assert result['ranking'][0]['mean_metrics']['success_rate'] == 0.
+            frozen = Path(result['pool']).read_bytes()
+    assert (root / 'match-pool/export/pool.json').read_bytes() == frozen
+    assert result['selected_pool_sha256'] == checksum(root / 'match-pool/export/pool.json')
+    assert len(result['test_evaluation']['candidates']) == 3
+    assert all(p['inherited_steps'] == 0 for p in result['candidates'])
+    if mode == 'xy_velocity_time':
+        assert 'requested_duration_count' in result['ranking'][0]['mean_metrics']
+
+
+def test_scratch_config_rejects_seed_overlap(tmp_path):
+    from decision_making.cluster.match_campaign import generate_scratch
+    path = generate_scratch(tmp_path / 'generated') / 'xy' / 'campaign.json'
+    c = read(path)
+    c['confirmation_seeds'][0] = c['match']['search_seeds'][1]
+    write(path, c)
+    with pytest.raises(ValueError, match='disjoint'):
+        campaign.resolve_campaign(path)

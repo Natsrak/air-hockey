@@ -89,3 +89,71 @@ links learning curves and records initialization metrics and inherited/new steps
 Training stores the best win rate and goal-difference tie-break in checkpoints.
 Campaign candidate metrics describe the final trained checkpoint, as in earlier
 stages; `best.pt` remains available independently inside each training run.
+
+## Scratch-only three-interface research sweep
+
+Generate the matched packages in a fresh run directory (no jobs are submitted):
+
+```sh
+.venv/bin/python -m decision_making.cluster.match_campaign --scratch \
+  --output decision_making/runs/match_scratch_20261118 \
+  --seed-start 100000000
+```
+
+This creates `xy/campaign.json`, `xy_velocity/campaign.json`,
+`xy_velocity_time/campaign.json`, and one shared `recipes.json`. Check the proposed
+seed blocks against existing experiment reservations before generation. Defaults
+reserve development 100000000–100000099, validation 100010000–100010299 and test
+100020000–100020599, shared across interfaces. The November 18 cached campaign
+inventory contained no overlapping reservations.
+
+Each package has `workflow.type = "match-scratch"`, the five canonical match
+stages, and no interception/return prerequisite. `match.recipes` freezes complete
+PPO/network recipes; `match.search_seeds` declares the complete tuning groups.
+The runner uses ordinary train/evaluate tasks, existing manifests, fingerprint
+checks, retry handling and controller stage progression. Do not modify a frozen
+campaign or reuse an active checkout.
+
+All interfaces train from scratch with `[128,128]` networks, current canonical
+motion limits, 30-second games, varied serves, goal rewards +1/−1, and the existing
+opponent curriculum. Timed actions use 0.02–1.0 seconds. Evaluation always uses
+full opponent strength and balanced initial servers. No command penalty, reward
+shaping, transfer, architecture search or self-play is introduced.
+
+The 12 shared recipes comprise three gamma anchors (0.99, 0.995, 0.999) and nine
+seeded random proposals over learning rate, gamma, initial exploration and rollout
+length. Each runs for one million transitions on seeds 201/202. The two best
+complete seed groups are retrained from scratch for two million transitions on
+401/402/403. Final-actor development scores rank search recipes by mean win rate,
+then goal difference, then recipe ID. Development evaluations occur every 50
+updates plus initial/final evaluation, avoiding the excessive cost of the old
+five-update schedule for full games.
+
+Validation evaluates all six confirmed actors on 300 games. `match-pool` selects
+one recipe and copies **all three** seed actors; it does not select lucky seeds.
+`match-test` evaluates these immutable actors on 600 fresh games each. Training
+cost is approximately 36M transitions per interface (108M total), plus 20,480-step
+pilots. Evaluation simulation is additional compute. Recipe summaries retain
+per-seed evidence; averaged duration quantiles are averages of actor summaries,
+not pooled distribution quantiles.
+
+Research completion does not certify deployment. Research exports carry
+`research_only: true` and `qualification_status: "not assessed"`, without a
+performance `target_met` gate; even all-draw experiments reach testing. Existing
+transfer campaigns and their quality thresholds are unchanged. Rankings appear
+in existing `collected.json`/`comparison.json` reports and dashboard details.
+
+Prepare the first interface using the standard runner:
+
+```sh
+.venv/bin/python -m decision_making.cluster.campaign prepare \
+  --config decision_making/runs/match_scratch_20261118/xy/campaign.json \
+  --root decision_making/runs/match_scratch_xy_run --stage match-pilot
+```
+
+Use the existing external controller after successful local smoke verification
+and available cluster capacity. Default arrays request two CPUs per task and cap
+concurrency at 32. Run XY, then XY-velocity, then timed actions; do not register
+all three simultaneously when operating under that aggregate cap. Inspect pilot
+throughput/failures before advancing production. Never resume unrelated upstream
+campaign controllers to start these scratch campaigns.

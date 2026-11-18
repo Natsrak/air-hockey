@@ -10,6 +10,21 @@ from .model import normalize, load_journal, job_root
 
 
 class DashboardTests(unittest.TestCase):
+    def test_scratch_match_rankings_and_qualification_are_visible(self):
+        bundle = self.bundle()
+        root = bundle['roots'][0]
+        bundle['files'][root + '/campaign.json'] = json.dumps(dict(
+            workflow=dict(type='match-scratch', stages=['match-pool', 'match-test'])))
+        bundle['files'][root + '/match-pool/tasks.json'] = json.dumps(dict(tasks=[{}]))
+        ranking = [dict(recipe_id='r00', seeds=[401, 402, 403], mean_metrics=dict(success_rate=0.))]
+        bundle['files'][root + '/match-pool/collected.json'] = json.dumps(dict(
+            ranking=ranking, execution_complete=True, qualification_status='not assessed'))
+        campaign = normalize(bundle)['campaigns'][0]
+        self.assertEqual(campaign['search_rankings']['match-pool'], ranking)
+        stage = next(s for s in campaign['stages'] if s['name'] == 'match-pool')
+        self.assertIsNone(stage['target_met'])
+        self.assertEqual(stage['qualification_status'], 'not assessed')
+
     def test_interface_grouping_leaves_other_report_formats_unchanged(self):
         from .model import verified_candidate_suite
         self.assertIsNone(verified_candidate_suite({}, {'evaluations': {'variant': {}}}, {}))

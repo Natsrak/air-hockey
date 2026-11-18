@@ -41,7 +41,7 @@ RUNS_ROOT = Path(__file__).resolve().parents[1] / 'runs'
 METRIC_FIELDS = (
     'environment_steps', 'update_count', 'win_rate', 'loss_rate', 'draw_rate', 'mean_score_difference', 'actor_loss', 'critic_loss',
     'approx_kl', 'clip_fraction', 'completed_episodes', 'mean_episode_return',
-    'mean_episode_length', 'success_rate', 'mean_return', 'mean_length',
+    'mean_episode_length', 'success_rate', 'mean_return', 'mean_length', 'scoreless_draw_rate',
     'timeout_rate', 'evaluated_shots', 'contact_rate', 'successful_return_rate',
     'goals_scored', 'goals_conceded', 'goal_scored_rate', 'goal_conceded_rate',
     'elapsed_seconds', 'steps_per_second', 'estimated_remaining_seconds', 'command_rejection_rate',

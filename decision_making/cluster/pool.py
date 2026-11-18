@@ -176,15 +176,17 @@ def evaluate_candidates(candidates, common, suite, root, *, device='cpu',
         env = make_env(common)
         records = []
         try:
-            evaluate(agent, env, [episode['seed'] for episode in episodes],
+            evaluation_metrics = evaluate(agent, env, [episode['seed'] for episode in episodes],
                      options_schedule=[{k:v for k,v in episode.items() if k != 'seed'} for episode in episodes],
                      episode_records=records, observation_callback=observe if probes else None)
         finally:
             env.close()
         record_path = root / f'episodes_{i:04d}.json'
         write(record_path, records)
+        summary = summarize(records, bootstrap_samples)
+        summary.update({k: v for k, v in evaluation_metrics.items() if '_duration_' in k})
         report.append(dict(candidate, policy_sha256=policy_hash(agent), evaluation_suite_id=suite_id,
-                           validation=summarize(records, bootstrap_samples),
+                           validation=summary,
                            episode_records=str(record_path.resolve())))
     distances = np.zeros((len(report), len(report)))
     if probes and reservoir:

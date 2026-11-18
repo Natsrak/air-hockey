@@ -36,7 +36,8 @@ def resolve_campaign(path):
     if c.get('workflow', {}).get('type') == 'fixed-comparison':
         from .feasible_comparison import resolve
         return resolve(c)
-    for key in ('interception', 'return'):
+    scratch_match = c.get('workflow', {}).get('type') == 'match-scratch'
+    for key in (() if scratch_match else ('interception', 'return')):
         stage = c[key]
         stage['config'] = load_config(REPO / stage['config']) if isinstance(stage['config'], str) else stage['config']
         if c.get('code_fingerprint'):
@@ -55,10 +56,13 @@ def resolve_campaign(path):
         rules = stage['selection']
         if not (0 < rules['min_size'] <= rules['max_size'] and rules['tolerance'] >= 0):
             raise ValueError('Invalid selection counts/tolerance')
-    if 'match' in c:
+    if scratch_match:
+        from .match_campaign import resolve_scratch
+        resolve_scratch(c)
+    elif 'match' in c:
         from .match_campaign import resolve_match
         resolve_match(c)
-    if c['return']['scratch_trials'] < 1 or c['return']['scratch_top_k'] < 1:
+    if not scratch_match and (c['return']['scratch_trials'] < 1 or c['return']['scratch_top_k'] < 1):
         raise ValueError('Scratch comparison must have at least one trial and finalist')
     suites = [c['evaluation'][k] for k in ('development', 'validation', 'test')]
     from .pool import schedule
@@ -117,6 +121,8 @@ def stage_result(root, stage):
 
 
 def build_tasks(c, root, stage):
+    if c.get('workflow', {}).get('type') == 'match-scratch' and stage not in MATCH_STAGES:
+        raise ValueError('Scratch match workflows support match stages only')
     if c.get('workflow', {}).get('type') == 'fixed-comparison':
         from .feasible_comparison import tasks
         return tasks(c, root, stage)

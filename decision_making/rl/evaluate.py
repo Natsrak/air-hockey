@@ -85,6 +85,17 @@ def _evaluate_job(job):
     return result, observations
 
 
+
+def duration_metrics(requested, accepted):
+    result = {}
+    for label, values in (('requested', requested), ('accepted', accepted)):
+        result[label + '_duration_count'] = len(values)
+        if values:
+            for name, percentile in (('min', 0), ('p50', 50), ('p95', 95), ('max', 100)):
+                result[label + '_duration_' + name + '_s'] = float(np.percentile(values, percentile))
+    return result
+
+
 def evaluate(agent, env, seeds: Sequence[int], *, reset_options=None,
              episode_records=None, observation_callback=None, options_schedule=None) -> dict[str, float]:
     """Measure deterministic actions on fixed seeds, without buffer writes."""
@@ -175,6 +186,8 @@ def evaluate(agent, env, seeds: Sequence[int], *, reset_options=None,
                             'rejected_commands', 'rejection_reasons'):
                     if key in info:
                         episode_records[-1][key] = info[key]
+                if 'requested_durations_s' in info:
+                    episode_records[-1].update(duration_metrics(info['requested_durations_s'], info['accepted_durations_s']))
                 if 'scenario' in info.get('shot', {}):
                     episode_records[-1].update(info['shot'])
                     episode_records[-1].update({k: info[k] for k in (
@@ -188,11 +201,7 @@ def evaluate(agent, env, seeds: Sequence[int], *, reset_options=None,
             'mean_length': sum(lengths) / count,
             'timeout_rate': sum(timeouts) / count}
     if requested_times:
-        for label, values in (('requested', requested_times), ('accepted', accepted_times)):
-            metrics[label+'_duration_count'] = len(values)
-            if values:
-                for name, percentile in (('min', 0), ('p50', 50), ('p95', 95), ('max', 100)):
-                    metrics[label+'_duration_'+name+'_s'] = float(np.percentile(values, percentile))
+        metrics.update(duration_metrics(requested_times, accepted_times))
     if command_count:
         metrics['command_rejection_rate'] = rejected_commands/command_count
     if getattr(env, 'continuous', False):
@@ -213,7 +222,10 @@ def evaluate(agent, env, seeds: Sequence[int], *, reset_options=None,
     if match_results:
         metrics.update({name + '_rate': sum(r['outcome'] == name for r in match_results) / count
                         for name in ('win', 'loss', 'draw')})
-        metrics.update(goals_scored=sum(r['goals_scored'] for r in match_results),
+        metrics.update(scoreless_draw_rate=sum(r['goals_scored'] == 0 and r['goals_conceded'] == 0 for r in match_results)/count,
+                       goal_scored_rate=sum(r['goals_scored'] for r in match_results)/count,
+                       goal_conceded_rate=sum(r['goals_conceded'] for r in match_results)/count,
+                       goals_scored=sum(r['goals_scored'] for r in match_results),
                        goals_conceded=sum(r['goals_conceded'] for r in match_results),
                        mean_score_difference=sum(r['goals_scored'] - r['goals_conceded']
                                                  for r in match_results) / count,

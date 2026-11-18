@@ -70,6 +70,8 @@ def tasks(c, root, stage):
     from .campaign import stage_result, task_config
     if 'match' not in c:
         raise ValueError('Enable match configuration in a new campaign first')
+    if c.get('workflow', {}).get('type') == 'match-scratch':
+        return scratch_tasks(c, root, stage)
     imported = c.get('workflow', {}).get('target') == 'match'
     if stage == 'match-pilot' and not imported:
         stage_result(root, 'test')
@@ -132,6 +134,8 @@ def comparison(candidates):
 def collect(c, root, stage, outputs):
     from .campaign import stage_result, training_collection
     from .pool import export_pool
+    if c.get('workflow', {}).get('type') == 'match-scratch':
+        return collect_scratch(c, root, stage, outputs)
     directory = root / stage
     if stage == 'match-pool':
         evaluation = outputs[0]['evaluation']
@@ -152,16 +156,193 @@ def collect(c, root, stage, outputs):
     return result
 
 
+
+def resolve_scratch(c):
+    """Validate the opt-in research workflow without requiring upstream stages."""
+    from decision_making.rl.train_ppo import _resolve_config
+    from .pool import validate_interface
+    m = c['match']
+    m['config'] = _resolve_config(m['config'])
+    if m['config']['environment'] != 'match_2d':
+        raise ValueError('Scratch matches require match_2d')
+    if c['workflow'].get('stages') != list(STAGES):
+        raise ValueError('Scratch match stages must use the canonical order')
+    validate_interface(m['config'], m['config'])
+    seeds = m['search_seeds']
+    if (not seeds or len(set(seeds)) != len(seeds)
+            or any(type(s) is not int or not 0 <= s < 2**32 for s in seeds)
+            or set(seeds) & set(c['confirmation_seeds'])):
+        raise ValueError('Search seeds must be unique and disjoint from confirmation')
+    for key in ('search_steps', 'confirm_steps', 'top_k'):
+        if type(m[key]) is not int or m[key] < 1:
+            raise ValueError(f'Invalid match.{key}')
+    recipes = m['recipes']
+    if not recipes or len({r['id'] for r in recipes}) != len(recipes) or m['top_k'] > len(recipes):
+        raise ValueError('Invalid recipe IDs or finalist count')
+    for recipe in recipes:
+        if set(recipe) != {'id', 'ppo', 'network'} or not isinstance(recipe['id'], str):
+            raise ValueError('Recipes require id, ppo and network')
+        _resolve_config(dict(m['config'], ppo=recipe['ppo'], network=recipe['network']))
+
+
+def rank_recipes(candidates, seeds, metric_key='metrics'):
+    """Rank complete seed groups; never select the luckiest individual seed."""
+    import math
+    groups = {}
+    for candidate in candidates:
+        groups.setdefault(candidate['recipe_id'], []).append(candidate)
+    if not groups:
+        raise ValueError('No recipe results')
+    ranking = []
+    for recipe_id, rows in groups.items():
+        if len(rows) != len(seeds) or {r['seed'] for r in rows} != set(seeds):
+            raise ValueError(f'Incomplete or duplicate seed group: {recipe_id}')
+        metrics = [r[metric_key] for r in rows]
+        common = set.intersection(*(set(m) for m in metrics))
+        means = {k: sum(m[k] for m in metrics)/len(metrics) for k in common
+                 if all(type(m[k]) in (int, float) and math.isfinite(m[k]) for m in metrics)}
+        if not {'success_rate', 'mean_score_difference'} <= means.keys():
+            raise ValueError('Missing finite match ranking metrics')
+        ranking.append(dict(recipe_id=recipe_id, seeds=sorted(seeds), mean_metrics=means,
+                            candidate_ids=sorted(r['id'] for r in rows)))
+    return sorted(ranking, key=lambda r: (-r['mean_metrics']['success_rate'],
+                  -r['mean_metrics']['mean_score_difference'], r['recipe_id']))
+
+
+def scratch_tasks(c, root, stage):
+    from .campaign import stage_result, task_config
+    m = c['match']
+    previous = stage_result(root, STAGES[STAGES.index(stage)-1]) if stage != STAGES[0] else None
+    def train(recipe, seed, steps, role):
+        template = dict(m['config'], ppo=recipe['ppo'], network=recipe['network'])
+        return dict(kind='train', config=task_config(c, 'match', steps, seed, template),
+                    initialization=initialization(), recipe_id=recipe['id'], seed=seed,
+                    seed_role=role, condition=m['config']['environment_kwargs']['action_mode'])
+    if stage == 'match-pilot':
+        return [train(m['recipes'][0], c['search_seed'], c['pilot_steps'], 'pilot')]
+    if stage == 'match-search':
+        return [dict(train(r, seed, m['search_steps'], 'tuning'), trial_index=i, search_branch=0)
+                for i, (r, seed) in enumerate((r, seed) for r in m['recipes'] for seed in m['search_seeds'])]
+    if stage == 'match-confirm':
+        chosen = {r['recipe_id'] for r in previous['ranking'][:m['top_k']]}
+        return [train(r, seed, m['confirm_steps'], 'confirmation')
+                for r in m['recipes'] if r['id'] in chosen for seed in c['confirmation_seeds']]
+    return [dict(kind='evaluate', candidates=previous['candidates'], config=m['config'],
+                 suite=c['evaluation']['test' if stage == 'match-test' else 'validation'], probes=False)]
+
+
+def collect_scratch(c, root, stage, outputs):
+    from .campaign import training_collection, stage_result
+    from .experiments import checksum
+    import shutil
+    directory = root / stage
+    if stage in ('match-pilot', 'match-search', 'match-confirm'):
+        candidates = [p for out in outputs for p in out['candidates']]
+        result = training_collection(stage, candidates)
+        if stage != 'match-pilot':
+            expected = ({r['id'] for r in c['match']['recipes']} if stage == 'match-search' else
+                        {r['recipe_id'] for r in stage_result(root, 'match-search')['ranking'][:c['match']['top_k']]})
+            if {p['recipe_id'] for p in candidates} != expected:
+                raise ValueError('Missing or unexpected recipe groups')
+            result['ranking'] = rank_recipes(candidates, c['match']['search_seeds']
+                                            if stage == 'match-search' else c['confirmation_seeds'])
+        write(directory / 'comparison.json', dict(comparison(candidates), ranking=result.get('ranking')))
+        return result
+    evaluation = outputs[0]['evaluation']
+    previous = stage_result(root, 'match-confirm' if stage == 'match-pool' else 'match-pool')
+    if sorted(p['id'] for p in evaluation['candidates']) != sorted(p['id'] for p in previous['candidates']):
+        raise ValueError('Evaluation candidate coverage changed')
+    ranking = rank_recipes(evaluation['candidates'], c['confirmation_seeds'], 'validation')
+    result = dict(format_version=1, stage=stage, execution_complete=True, ranking=ranking,
+                  qualification_status='not assessed', research_only=True)
+    if stage == 'match-pool':
+        selected = [copy.deepcopy(p) for p in evaluation['candidates'] if p['recipe_id'] == ranking[0]['recipe_id']]
+        destination = directory / 'export'
+        destination.mkdir(exist_ok=True)
+        for index, p in enumerate(selected):
+            checkpoint = destination / f'actor_{index}.pt'
+            shutil.copy2(p['checkpoint'], checkpoint)
+            if checksum(checkpoint) != p['checkpoint_sha256']:
+                raise ValueError('Selected actor checksum mismatch')
+            p['original_checkpoint'] = p['checkpoint']
+            p['checkpoint'] = str(checkpoint.resolve())
+        pool_path = destination / 'pool.json'
+        write(pool_path, dict(selected=selected, research_only=True, qualification_status='not assessed'))
+        result.update(candidates=selected, pool=str(pool_path.resolve()), evaluation=evaluation)
+    else:
+        frozen = stage_result(root, 'match-pool')
+        result.update(candidates=frozen['candidates'], test_evaluation=evaluation,
+                      selected_pool_sha256=checksum(Path(frozen['pool'])))
+        write(directory / 'test_report.json', result)
+    write(directory / 'comparison.json', dict(comparison(evaluation['candidates']), ranking=ranking))
+    return result
+
+
+def generate_scratch(output, *, seed_start=100000000):
+    """Create three matched manifests, without preparing or submitting jobs."""
+    import math
+    import random
+    from decision_making.rl.train_ppo import _resolve_config
+    rng = random.Random(20261118)
+    base = read(REPO / 'decision_making/rl/configs/match_2d.json')
+    base['network'] = dict(hidden_sizes=[128, 128], initial_std=math.exp(-.5))
+    # Full games are much longer than interception drills; avoid evaluating
+    # 100 games after every five PPO updates. Final actors are always evaluated.
+    base['training']['evaluate_every_updates'] = 50
+    recipes = []
+    for index in range(12):
+        ppo = copy.deepcopy(base['ppo'])
+        network = copy.deepcopy(base['network'])
+        if index < 3:
+            ppo['gamma'] = [.99, .995, .999][index]
+        else:
+            ppo.update(learning_rate=10**rng.uniform(-5, -3), gamma=rng.choice([.99, .995, .999]),
+                       rollout_steps=rng.choice([2048, 4096]))
+            network['initial_std'] = rng.choice([.1, .3, math.exp(-.5), .8])
+        recipes.append(dict(id=f'r{index:02d}', ppo=ppo, network=network))
+    output = Path(output)
+    output.mkdir(parents=True, exist_ok=False)
+    for mode, version in [('xy', 4), ('xy_velocity', 5), ('xy_velocity_time', 6)]:
+        config = copy.deepcopy(base)
+        config['interface_version'] = version
+        config['environment_kwargs'].update(action_mode=mode, vary_serves=True)
+        config['execution'] = dict(rollout_workers=1, evaluation_workers=1)
+        if version == 6:
+            config['environment_kwargs']['arrival_time_range_s'] = [.02, 1.]
+        config = _resolve_config(config)
+        c = dict(device='cpu', search_seed=201, pilot_steps=20480, confirmation_seeds=[401,402,403],
+                 workflow=dict(type='match-scratch', stages=list(STAGES)),
+                 match=dict(config=config, recipes=copy.deepcopy(recipes), search_seeds=[201,202],
+                            search_steps=1000000, confirm_steps=2000000, top_k=2),
+                 evaluation=dict(development=dict(seed_start=seed_start, episodes=100),
+                                 validation=dict(seed_start=seed_start+10000, episodes=300),
+                                 test=dict(seed_start=seed_start+20000, episodes=600),
+                                 probe_limit=1024, bootstrap_samples=1000),
+                 slurm=dict(partition='compsci', cpus=2, mem_gb=8, time='1-00:00:00',
+                            concurrency=32, account=None, gres=None))
+        resolve_scratch(c)
+        write(output / mode / 'campaign.json', c)
+    write(output / 'recipes.json', recipes)
+    return output
+
+
 def main():
     import argparse
     from .campaign import resolve_campaign
     parser = argparse.ArgumentParser(description='Create a new match-enabled campaign config from a return campaign preset.')
-    parser.add_argument('--config', type=Path, required=True)
+    parser.add_argument('--config', type=Path)
+    parser.add_argument('--scratch', action='store_true', help='Generate all three standalone scratch match campaigns')
+    parser.add_argument('--seed-start', type=int, default=100000000)
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--fixed-opponent', action='store_true', help='Omit the default opponent curriculum')
     args = parser.parse_args()
     if args.output.exists():
         raise FileExistsError(args.output)
+    if args.scratch:
+        generate_scratch(args.output, seed_start=args.seed_start)
+        return
+    if args.config is None:
+        parser.error('--config is required unless --scratch is used')
     c = resolve_campaign(args.config)
     c.pop('code_fingerprint', None)
     c.pop('workflow', None)
