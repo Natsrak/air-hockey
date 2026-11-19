@@ -55,7 +55,7 @@ uint32_t motionSwitchInputs() {
   return result;
 }
 
-// Normal motion qualifies inputs for 2 ms. HOME retains immediate raw-edge stops.
+// Normal motion qualifies inputs for 5 ms. HOME retains immediate raw-edge stops.
 static void __not_in_flash_func(limitEdge)(uint pin, uint32_t events) {
   for (int i=0;i<NUM_LIMIT_SWITCHES;i++) {
     const auto &s=LIMIT_SWITCHES[i];

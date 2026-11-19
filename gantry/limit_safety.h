@@ -3,7 +3,7 @@
 #pragma once
 #include <stdint.h>
 namespace limit_safety {
-static constexpr uint32_t NORMAL_DEBOUNCE_US=2000;
+static constexpr uint32_t NORMAL_DEBOUNCE_US=5000;
 struct ActiveDebounce {
   uint32_t pending=0;
   uint32_t since[32]={};

@@ -1,4 +1,4 @@
-// Input-only switch viewer with 2 ms stable-input debounce. No motor pulses.
+// Input-only switch viewer with 5 ms stable-input debounce. No motor pulses.
 #include <Arduino.h>
 #include <hardware/gpio.h>
 struct SwitchInput {
@@ -10,7 +10,7 @@ struct SwitchInput {
 };
 #include "switch_inputs_generated.h"
 
-static const uint32_t DEBOUNCE_US=2000;
+static const uint32_t DEBOUNCE_US=5000;
 static volatile bool rawHigh[30];
 static volatile uint32_t changedAt[30];
 static bool connectedLast=false;
@@ -29,7 +29,7 @@ static void printState(const SwitchInput &s, bool high, uint32_t at) {
 }
 
 static void printAll() {
-  Serial.println("SWITCH CHECK: 2 ms stable-input debounce; keep motor power OFF.");
+  Serial.println("SWITCH CHECK: 5 ms stable-input debounce; keep motor power OFF.");
   Serial.print("SETTINGS "); Serial.println(SETTINGS_DIGEST);
   for (const auto &s:switches) printState(s,s.stable,micros());
   Serial.println("NC to GND: open/disconnected also reads pressed. ? lists states.");
