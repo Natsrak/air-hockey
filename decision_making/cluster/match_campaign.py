@@ -176,6 +176,8 @@ def resolve_scratch(c):
     for key in ('search_steps', 'confirm_steps', 'top_k'):
         if type(m[key]) is not int or m[key] < 1:
             raise ValueError(f'Invalid match.{key}')
+    if 'evaluation_interval_steps' in m and (type(m['evaluation_interval_steps']) is not int or m['evaluation_interval_steps'] < 1):
+        raise ValueError('Invalid evaluation interval')
     recipes = m['recipes']
     if not recipes or len({r['id'] for r in recipes}) != len(recipes) or m['top_k'] > len(recipes):
         raise ValueError('Invalid recipe IDs or finalist count')
@@ -214,7 +216,10 @@ def scratch_tasks(c, root, stage):
     m = c['match']
     previous = stage_result(root, STAGES[STAGES.index(stage)-1]) if stage != STAGES[0] else None
     def train(recipe, seed, steps, role):
-        template = dict(m['config'], ppo=recipe['ppo'], network=recipe['network'])
+        template = copy.deepcopy(dict(m['config'], ppo=recipe['ppo'], network=recipe['network']))
+        if 'evaluation_interval_steps' in m:
+            import math
+            template['training']['evaluate_every_updates'] = math.ceil(m['evaluation_interval_steps'] / recipe['ppo']['rollout_steps'])
         return dict(kind='train', config=task_config(c, 'match', steps, seed, template),
                     initialization=initialization(), recipe_id=recipe['id'], seed=seed,
                     seed_role=role, condition=m['config']['environment_kwargs']['action_mode'])
@@ -278,7 +283,7 @@ def collect_scratch(c, root, stage, outputs):
     return result
 
 
-def generate_scratch(output, *, seed_start=100000000):
+def generate_scratch(output, *, seed_start=100000000, full_comparison=False):
     """Create three matched manifests, without preparing or submitting jobs."""
     import math
     import random
@@ -300,6 +305,29 @@ def generate_scratch(output, *, seed_start=100000000):
                        rollout_steps=rng.choice([2048, 4096]))
             network['initial_std'] = rng.choice([.1, .3, math.exp(-.5), .8])
         recipes.append(dict(id=f'r{index:02d}', ppo=ppo, network=network))
+    if full_comparison:
+        from .feasible_comparison import RESWEEP_SPACE
+        from .sweep import sample_config
+        import optuna
+        space = copy.deepcopy(RESWEEP_SPACE)
+        space['ppo.gamma']['choices'] = [.97, .99, .995, .999]
+        study = optuna.create_study(sampler=optuna.samplers.RandomSampler(seed=20261118))
+        recipes = []
+        seen = set()
+        from .experiments import digest
+        for architecture in ([32,32], [64,64], [128,128], [128]*4):
+            for index in range(12):
+                while True:
+                    cfg = copy.deepcopy(base) if index < 3 else sample_config(study.ask(), base, space)
+                    cfg['network']['hidden_sizes'] = architecture
+                    if index < 3:
+                        cfg['ppo']['gamma'] = [.99, .995, .999][index]
+                    recipe = dict(ppo=cfg['ppo'], network=cfg['network'])
+                    identity = digest(recipe)
+                    if identity not in seen:
+                        seen.add(identity)
+                        break
+                recipes.append(dict(id=f'r{len(recipes):02d}', **recipe))
     output = Path(output)
     output.mkdir(parents=True, exist_ok=False)
     for mode, version in [('xy', 4), ('xy_velocity', 5), ('xy_velocity_time', 6)]:
@@ -312,14 +340,16 @@ def generate_scratch(output, *, seed_start=100000000):
         config = _resolve_config(config)
         c = dict(device='cpu', search_seed=201, pilot_steps=20480, confirmation_seeds=[401,402,403],
                  workflow=dict(type='match-scratch', stages=list(STAGES)),
-                 match=dict(config=config, recipes=copy.deepcopy(recipes), search_seeds=[201,202],
+                 match=dict(config=config, recipes=copy.deepcopy(recipes), search_seeds=[201,202,203] if full_comparison else [201,202],
                             search_steps=1000000, confirm_steps=2000000, top_k=2),
                  evaluation=dict(development=dict(seed_start=seed_start, episodes=100),
                                  validation=dict(seed_start=seed_start+10000, episodes=300),
                                  test=dict(seed_start=seed_start+20000, episodes=600),
                                  probe_limit=1024, bootstrap_samples=1000),
                  slurm=dict(partition='compsci', cpus=2, mem_gb=8, time='1-00:00:00',
-                            concurrency=32, account=None, gres=None))
+                            concurrency=64 if full_comparison else 32, account=None, gres=None))
+        if full_comparison:
+            c['match']['evaluation_interval_steps'] = 100000
         resolve_scratch(c)
         write(output / mode / 'campaign.json', c)
     write(output / 'recipes.json', recipes)
@@ -332,14 +362,17 @@ def main():
     parser = argparse.ArgumentParser(description='Create a new match-enabled campaign config from a return campaign preset.')
     parser.add_argument('--config', type=Path)
     parser.add_argument('--scratch', action='store_true', help='Generate all three standalone scratch match campaigns')
+    parser.add_argument('--full-comparison', action='store_true', help='48 recipes, four architectures, three search seeds; requires --scratch')
     parser.add_argument('--seed-start', type=int, default=100000000)
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--fixed-opponent', action='store_true', help='Omit the default opponent curriculum')
     args = parser.parse_args()
     if args.output.exists():
         raise FileExistsError(args.output)
+    if args.full_comparison and not args.scratch:
+        parser.error('--full-comparison requires --scratch')
     if args.scratch:
-        generate_scratch(args.output, seed_start=args.seed_start)
+        generate_scratch(args.output, seed_start=args.seed_start, full_comparison=args.full_comparison)
         return
     if args.config is None:
         parser.error('--config is required unless --scratch is used')

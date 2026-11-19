@@ -225,7 +225,8 @@ def test_scratch_recipe_ranking_requires_all_seeds():
 
 
 @pytest.mark.parametrize('mode', ['xy', 'xy_velocity', 'xy_velocity_time'])
-def test_scratch_match_campaign_all_stages(tmp_path, mode):
+@pytest.mark.parametrize('camera', [False, True], ids=['baseline', 'camera'])
+def test_scratch_match_campaign_all_stages(tmp_path, mode, camera):
     from decision_making.cluster.match_campaign import generate_scratch
     generated = generate_scratch(tmp_path / 'generated')
     path = generated / mode / 'campaign.json'
@@ -236,6 +237,36 @@ def test_scratch_match_campaign_all_stages(tmp_path, mode):
     c['match'].update(search_steps=4, confirm_steps=4)
     c['match']['recipes'] = c['match']['recipes'][:2]
     cfg = c['match']['config']
+    if camera:
+        from decision_making.rl.opponent_observations import DEFAULTS, SCHEMA
+        legacy = make_env(cfg)
+        cfg['observation_schema'] = SCHEMA
+        cfg['environment_kwargs']['opponent_sensor'] = copy.deepcopy(DEFAULTS)
+        sensed = make_env(cfg)
+        try:
+            def trajectory():
+                expected, _ = legacy.reset(seed=11)
+                obs, _ = sensed.reset(seed=11)
+                samples = []
+                for i in range(300):
+                    np.testing.assert_array_equal(expected, obs[:12])
+                    samples.append(obs[12:].copy())
+                    if i == 150:
+                        for env in (legacy, sensed):
+                            env._serve('robot')
+                        assert sensed.opponent_sensor.last_seen is None
+                        assert legacy.serve_positions == sensed.serve_positions
+                    action = np.zeros(legacy.action_space.shape, dtype=np.float32)
+                    expected = legacy.step(action)[0]
+                    obs = sensed.step(action)[0]
+                return np.stack(samples)
+
+            samples = trajectory()
+            np.testing.assert_array_equal(samples, trajectory())
+            assert set(samples[:, 2]) == {0., 1.}
+        finally:
+            sensed.close()
+            legacy.close()
     cfg['environment_kwargs']['episode_seconds'] = .04
     cfg['training'].update(evaluate_every_updates=1, evaluation_episodes=2)
     cfg['network']['hidden_sizes'] = [8,8]
@@ -254,6 +285,16 @@ def test_scratch_match_campaign_all_stages(tmp_path, mode):
     root = tmp_path / 'run'
     for stage in campaign.MATCH_STAGES:
         manifest = campaign.prepare(path if stage == 'match-pilot' else None, root, stage)
+        if camera:
+            for task in manifest['tasks']:
+                env = make_env(task['config'])
+                try:
+                    assert env.observation_space.shape == (16,)
+                    assert env.sensor_settings == DEFAULTS
+                    assert env.active_opponent_speed == env.full_opponent_speed
+                    assert env.active_opponent_acceleration == env.full_opponent_acceleration
+                finally:
+                    env.close()
         if stage in ('match-search', 'match-confirm'):
             assert all(t['initialization']['mode'] == 'scratch' for t in manifest['tasks'])
         for i in range(len(manifest['tasks'])):
@@ -283,3 +324,31 @@ def test_scratch_config_rejects_seed_overlap(tmp_path):
     write(path, c)
     with pytest.raises(ValueError, match='disjoint'):
         campaign.resolve_campaign(path)
+
+
+def test_full_match_comparison_shared_recipes_and_cadence(tmp_path):
+    import math
+    from collections import Counter
+    from decision_making.cluster.match_campaign import generate_scratch
+    from decision_making.cluster.experiments import digest
+    generated = generate_scratch(tmp_path / 'full', seed_start=110000000, full_comparison=True)
+    repeat = generate_scratch(tmp_path / 'repeat', seed_start=110000000, full_comparison=True)
+    recipes = read(generated / 'recipes.json')
+    assert recipes == read(repeat / 'recipes.json')
+    assert len(recipes) == len({digest(dict(ppo=r['ppo'], network=r['network'])) for r in recipes}) == 48
+    assert Counter(tuple(r['network']['hidden_sizes']) for r in recipes) == {
+        (32,32):12, (64,64):12, (128,128):12, (128,128,128,128):12}
+    for mode in ('xy', 'xy_velocity', 'xy_velocity_time'):
+        c = campaign.resolve_campaign(generated / mode / 'campaign.json')
+        assert c['match']['recipes'] == recipes
+        assert c['match']['search_seeds'] == [201,202,203]
+        assert c['slurm']['concurrency'] * c['slurm']['cpus'] == 128
+        root = tmp_path / mode
+        write(root / 'match-pilot/collected.json', dict(candidates=[]))
+        tasks = campaign.build_tasks(c, root, 'match-search')
+        assert len(tasks) == 144
+        for task in tasks:
+            cfg = task['config']
+            assert task['initialization']['mode'] == 'scratch'
+            assert cfg['training']['evaluate_every_updates'] == math.ceil(100000/cfg['ppo']['rollout_steps'])
+            assert cfg['training']['evaluation_seed_start'] == 110000000

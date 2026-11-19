@@ -157,3 +157,20 @@ concurrency at 32. Run XY, then XY-velocity, then timed actions; do not register
 all three simultaneously when operating under that aggregate cap. Inspect pilot
 throughput/failures before advancing production. Never resume unrelated upstream
 campaign controllers to start these scratch campaigns.
+
+### Full overnight comparison
+
+Add `--full-comparison --seed-start 110000000` to the scratch generator command
+and choose a new output directory. This opt-in preset reuses the existing
+comparison search space, adding gamma 0.999. It freezes 48 unique recipes: 12
+for each of 2×32, 2×64, 2×128 and 4×128. Each architecture has the three gamma
+anchors plus nine random proposals. Search uses seeds 201–203, then confirms
+two recipes per interface on 401–403. Total training is 468M transitions plus
+pilots. Evaluate approximately every 100,000 transitions (rounded up to a whole
+number of rollout updates), plus initial/final evaluation.
+
+Run all three interfaces concurrently with the existing controller, each capped
+at 64 two-CPU tasks: at most 384 training CPUs. Keep controller headroom within
+the account quota. Each campaign independently progresses through its pilot,
+search, confirmation, validation and held-out test, with existing failure stops
+and completion/failure emails. The original smaller preset is unchanged.
