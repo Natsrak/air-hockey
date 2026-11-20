@@ -1,0 +1,87 @@
+{
+  "camera": {
+    "source": "/dev/video0",
+    "width": 1280,
+    "height": 720,
+    "fps": 120,
+    "downsample": 2,
+    "stall_timeout_s": 2,
+    "max_age_ms": 120
+  },
+  "table": {
+    "width_mm": 660.4,
+    "length_mm": 1348.74
+  },
+  "zone_dots": {
+    "side_offset_mm": 135.128,
+    "end_offset_mm": 207.645,
+    "width_spacing_mm": 390.144,
+    "length_spacing_mm": 933.45
+  },
+  "calibration": {
+    "timeout_s": 60,
+    "stable_frames": 5,
+    "center_error_mm": 10,
+    "drift_mm": 3,
+    "blue_hsv": {
+      "lower": [
+        85,
+        25,
+        10
+      ],
+      "upper": [
+        145,
+        255,
+        255
+      ]
+    },
+    "blue_kernel_size": 3,
+    "min_dot_area_fraction": 2.5e-05,
+    "max_dot_area_fraction": 0.015,
+    "min_dot_circularity": 0.65,
+    "min_dot_coverage": 0.7,
+    "min_dot_aspect_ratio": 0.55,
+    "max_dot_candidates": 16,
+    "min_layout_area_fraction": 0.08,
+    "max_corner_area_ratio": 3,
+    "max_normalized_center_error": 0.08,
+    "min_center_area_ratio": 0.7
+  },
+  "hsv": {
+    "ranges": [
+      {
+        "lower": [
+          0,
+          130,
+          30
+        ],
+        "upper": [
+          4,
+          255,
+          255
+        ]
+      },
+      {
+        "lower": [
+          175,
+          130,
+          30
+        ],
+        "upper": [
+          179,
+          255,
+          255
+        ]
+      }
+    ],
+    "kernel_size": 5,
+    "min_area_px2": 300,
+    "min_circularity": 0.65
+  },
+  "test": {
+    "seconds": 30,
+    "one_dimensional": false,
+    "defensive_line_margin_mm": 100,
+    "log": null
+  }
+}

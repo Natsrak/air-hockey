@@ -1,0 +1,14 @@
+{
+  "model": "../../decision_making/hardware/models/good/xy_i05_seed202.npz",
+  "execute": false,
+  "preview": false,
+  "continuous": true,
+  "clamp_to_workspace": false,
+  "trigger_mode": "crossing",
+  "trigger_y_mm": 877.57,
+  "tracking_grace_ms": 120,
+  "goal_directed_speed_m_s": 0,
+  "seconds": 60,
+  "log": null,
+  "print_decisions": false
+}

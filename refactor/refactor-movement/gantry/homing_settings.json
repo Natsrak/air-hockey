@@ -1,0 +1,243 @@
+{
+  "version": 1,
+  "enabled": true,
+  "coordinate_frame": {
+    "units": "mm",
+    "origin": "upper-left inner playing-surface corner",
+    "positive_x": "down across table width",
+    "positive_y": "right along table length"
+  },
+  "homing_order": [
+    "x",
+    "y"
+  ],
+  "switches": [
+    {
+      "name": "top_left",
+      "location_in_camera": "top-left",
+      "installed": true,
+      "gpio": 17,
+      "axis": "y",
+      "guards_direction": -1,
+      "contact_type": "NC",
+      "active_level": 1,
+      "paddle_center_at_trigger_mm": null,
+      "use_for_homing": false,
+      "pull": "up",
+      "wiring": "GPIO to C; NC to Pico GND; normally LOW, pressed/open HIGH; verify physically",
+      "entered_landmark_offset_mm": 55.245,
+      "coordinate_source": "endpoint_measurements: group coordinate only when BOTH endpoint switches are pressed; individual trigger coordinate unknown",
+      "electrical_test_status": "Pending press/release test after GPIO remap to GP17",
+      "previous_electrical_test_status": "User confirmed all six inputs work in standalone switch check"
+    },
+    {
+      "name": "top_right",
+      "location_in_camera": "top-right",
+      "installed": true,
+      "gpio": 13,
+      "axis": "y",
+      "guards_direction": 1,
+      "contact_type": "NC",
+      "active_level": 1,
+      "paddle_center_at_trigger_mm": null,
+      "use_for_homing": false,
+      "pull": "up",
+      "wiring": "GPIO to C; NC to Pico GND; normally LOW, pressed/open HIGH; verify physically",
+      "entered_landmark_offset_mm": 34.925,
+      "coordinate_source": "endpoint_measurements: group coordinate only when BOTH endpoint switches are pressed; individual trigger coordinate unknown",
+      "electrical_test_status": "Pending press/release test after GPIO remap to GP13",
+      "previous_electrical_test_status": "User confirmed all six inputs work in standalone switch check"
+    },
+    {
+      "name": "bottom_left",
+      "location_in_camera": "bottom-left",
+      "installed": true,
+      "gpio": 10,
+      "axis": "y",
+      "guards_direction": -1,
+      "contact_type": "NC",
+      "active_level": 1,
+      "paddle_center_at_trigger_mm": null,
+      "use_for_homing": false,
+      "pull": "up",
+      "wiring": "GPIO to C; NC to Pico GND; normally LOW, pressed/open HIGH; verify physically",
+      "entered_landmark_offset_mm": null,
+      "coordinate_source": "endpoint_measurements: group coordinate only when BOTH endpoint switches are pressed; individual trigger coordinate unknown",
+      "rewiring_required": false,
+      "rewiring_note": "Configured on GP10 after GPIO remap; pending input-only confirmation.",
+      "electrical_test_status": "Pending press/release test after GPIO remap to GP10",
+      "previous_electrical_test_status": "User confirmed all six inputs work in standalone switch check"
+    },
+    {
+      "name": "bottom_right",
+      "location_in_camera": "bottom-right",
+      "installed": true,
+      "gpio": 12,
+      "axis": "y",
+      "guards_direction": 1,
+      "contact_type": "NC",
+      "active_level": 1,
+      "paddle_center_at_trigger_mm": null,
+      "use_for_homing": false,
+      "pull": "up",
+      "wiring": "GPIO to C; NC to Pico GND; normally LOW, pressed/open HIGH; verify physically",
+      "entered_landmark_offset_mm": 34.925,
+      "coordinate_source": "endpoint_measurements: group coordinate only when BOTH endpoint switches are pressed; individual trigger coordinate unknown",
+      "electrical_test_status": "Pending press/release test after GPIO remap to GP12",
+      "previous_electrical_test_status": "User confirmed all six inputs work in standalone switch check"
+    },
+    {
+      "name": "top_middle",
+      "location_in_camera": "top-middle",
+      "installed": true,
+      "gpio": 16,
+      "axis": "x",
+      "guards_direction": -1,
+      "contact_type": "NC",
+      "active_level": 1,
+      "paddle_center_at_trigger_mm": 54.864,
+      "use_for_homing": false,
+      "pull": "up",
+      "wiring": "GPIO to C; NC to Pico GND; normally LOW, pressed/open HIGH; verify physically",
+      "entered_landmark_offset_mm": 54.864,
+      "coordinate_source": "inward distance from -X side wall",
+      "electrical_test_status": "Pending press/release test after GPIO remap to GP16",
+      "previous_electrical_test_status": "User confirmed all six inputs work in standalone switch check"
+    },
+    {
+      "name": "bottom_middle",
+      "location_in_camera": "bottom-middle",
+      "installed": true,
+      "gpio": 11,
+      "axis": "x",
+      "guards_direction": 1,
+      "contact_type": "NC",
+      "active_level": 1,
+      "paddle_center_at_trigger_mm": 608.076,
+      "use_for_homing": false,
+      "pull": "up",
+      "wiring": "GPIO to C; NC to Pico GND; normally LOW, pressed/open HIGH; verify physically",
+      "entered_landmark_offset_mm": 52.324,
+      "coordinate_source": "table width 660.4 mm minus inward distance from +X side wall",
+      "electrical_test_status": "Pending press/release test after GPIO remap to GP11",
+      "previous_electrical_test_status": "User confirmed all six inputs work in standalone switch check"
+    }
+  ],
+  "axes": {
+    "x": {
+      "seek_speed_mm_s": 30,
+      "latch_speed_mm_s": 3,
+      "backoff_speed_mm_s": 15,
+      "seek_max_travel_mm": 573.212,
+      "release_max_travel_mm": 10,
+      "latch_max_travel_mm": 10,
+      "clearance_mm": 5,
+      "phase_timeout_s": 30,
+      "debounce_ms": 20,
+      "home_endpoint": "x_min"
+    },
+    "y": {
+      "seek_speed_mm_s": 30,
+      "latch_speed_mm_s": 3,
+      "backoff_speed_mm_s": 15,
+      "seek_max_travel_mm": 604.2,
+      "release_max_travel_mm": 10,
+      "latch_max_travel_mm": 10,
+      "clearance_mm": 5,
+      "phase_timeout_s": 31,
+      "debounce_ms": 20,
+      "home_endpoint": "y_min"
+    }
+  },
+  "measured_safe_workspace_mm": {
+    "xmin": 54.864,
+    "xmax": 608.076,
+    "ymin": 55.245,
+    "ymax": 639.445
+  },
+  "mechanical_clearance_notes": "Fill in whether X or Y must home first, obstacles, and whether both endpoints should be measured. GPIO entries are Pico GP numbers, not physical header pin numbers.",
+  "notes": [
+    "Fill null values with measured information; installed=false means absent or unconfirmed.",
+    "NC/NO describes the wired contact; active_level is 0 or 1 when pressed.",
+    "Speeds are provisional slow defaults, not hardware-validated.",
+    "Both end switches may guard travel; this initial homing routine references one switch per axis, not automatic travel measurement.",
+    "Six switch locations confirmed by user. Paired Y endpoint switches are separate inputs; either must block motion toward its endpoint. Pairing does not enable automatic gantry squaring.",
+    "Raw entered distances preserved in entered_landmark_offset_mm. Absolute coordinate fields are converted for X; Y coordinates are group-only. An individual Y switch can activate before the measured BOTH-pressed endpoint, so do not assign the group coordinate on first activation.",
+    "Paired homing policy: stop at FIRST raw edge, require BOTH reference switches during the stopped debounce interval, otherwise ERROR paired_switch_mismatch. Never continue pushing to reach the second switch.",
+    "GP6 and GP7 are now explicitly allocated to limit switches after successful user input check; they are unavailable for future encoders unless wiring changes. Homing order X-min then Y-min; first-test phase bounds derived from endpoint span plus 20 mm, with 10 mm release/latch bounds and 5 mm clearance.",
+    "Homing speed increased at user request: seek 20 mm/s, latch 2 mm/s, backoff/clear 10 mm/s. Travel bounds, reference coordinates, and 5 mm clearance unchanged; phase timeouts recomputed for new speeds.",
+    "User selected use_first_pressed_reference: either switch in a Y reference group is sufficient to latch the shared measured endpoint coordinate. Normal protection remains stop-on-any. Any difference between first-pressed and original both-pressed positions remains a possible homing offset.",
+    "Limit recovery now stops immediately and attempts HOME once, with no automatic park. Homing seek/latch/backoff increased to 30/3/15 mm/s; bounds, debounce and clearance unchanged; phase timeouts recomputed with 10 s margin.",
+    "Current GPIO remap: top_left=17, top_right=13, bottom_left=10, bottom_right=12, top_middle=16, bottom_middle=11. Old pin lists above are historical. Electrical confirmation is pending for the new assignments; measurements and motion signs are unchanged.",
+    "2026-11-18: user removed the 5 mm normal-workspace inset. Bounds now equal measured switch endpoints; homing release/clearance is unchanged."
+  ],
+  "endpoint_groups": {
+    "y_min": [
+      "top_left",
+      "bottom_left"
+    ],
+    "y_max": [
+      "top_right",
+      "bottom_right"
+    ],
+    "x_min": [
+      "top_middle"
+    ],
+    "x_max": [
+      "bottom_middle"
+    ]
+  },
+  "table_dimensions_mm": {
+    "width": 660.4,
+    "length": 1348.74,
+    "center_line_y": 674.37
+  },
+  "endpoint_measurements": {
+    "x_min": {
+      "reference": "-X side wall",
+      "reference_coordinate_mm": 0,
+      "offset_mm": 54.864,
+      "offset_direction": 1,
+      "paddle_center_coordinate_mm": 54.864,
+      "trigger_condition": "top_middle pressed",
+      "coordinate_confirmed": true
+    },
+    "x_max": {
+      "reference": "+X side wall",
+      "reference_coordinate_mm": 660.4,
+      "offset_mm": 52.324,
+      "offset_direction": -1,
+      "paddle_center_coordinate_mm": 608.076,
+      "trigger_condition": "bottom_middle pressed",
+      "coordinate_confirmed": true
+    },
+    "y_min": {
+      "reference": "back wall",
+      "reference_coordinate_mm": 0,
+      "offset_mm": 55.245,
+      "offset_direction": 1,
+      "paddle_center_coordinate_mm": 55.245,
+      "trigger_condition": "ANY switch in y_min pressed",
+      "coordinate_confirmed": true,
+      "measured_trigger_condition": "top_left AND bottom_left pressed",
+      "reference_application_note": "User-directed approximation: use the existing BOTH-pressed endpoint measurement when the first switch activates. Per-switch coordinate differences are not compensated."
+    },
+    "y_max": {
+      "reference": "center line",
+      "reference_coordinate_mm": 674.37,
+      "offset_mm": 34.925,
+      "offset_direction": -1,
+      "paddle_center_coordinate_mm": 639.445,
+      "trigger_condition": "ANY switch in y_max pressed",
+      "coordinate_confirmed": true,
+      "measured_trigger_condition": "top_right AND bottom_right pressed",
+      "reference_application_note": "User-directed approximation: use the existing BOTH-pressed endpoint measurement when the first switch activates. Per-switch coordinate differences are not compensated."
+    }
+  },
+  "review_pending": [
+    "Verify powered homing direction and first-switch Y reference accuracy in first slow homing run"
+  ],
+  "paired_switch_policy": "use_first_pressed_reference",
+  "pin_role_overrides": {},
+  "workspace_source": "Normal workspace reaches measured switch endpoints with no inset. Interrupt-based limit stopping and HOME-only recovery remain enabled; homing retains 5 mm post-release clearance."
+}

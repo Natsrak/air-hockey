@@ -1,0 +1,565 @@
+"""Run the complete Jetson air-hockey interception pipeline."""
+import argparse
+from collections import Counter
+import hashlib
+import json
+import math
+from pathlib import Path
+import sys
+import time
+
+import cv2
+import numpy as np
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parent
+sys.path.extend(str(ROOT / name) for name in ('refactor-vision', 'refactor-movement', 'refactor-homing'))
+
+import homing
+import movement
+from policy import Policy, PuckTracker, PuckCoast
+import vision
+from worker import Controller, MotionFault
+
+
+class CameraFault(RuntimeError):
+    pass
+
+
+def read_frame(camera, divisor):
+    try:
+        return camera.read(divisor)
+    except (RuntimeError, TimeoutError, cv2.error) as error:
+        raise CameraFault(str(error)) from error
+
+
+def verify_workspace(meta, workspace):
+    if (meta.get('interface') == 'interception_2d_v3' or meta.get('action_size') in (4, 5)):
+        if workspace['ymin'] > meta['y_min']*1000+.1 or workspace['ymax'] < meta['y_max']*1000-.1:
+            raise ValueError('Firmware workspace does not contain trained XY bounds')
+    if (workspace['xmin'] > meta['x_min']*1000+.1
+            or workspace['xmax'] < meta['x_max']*1000-.1
+            or not workspace['xmin'] <= (meta['x_min']+meta['x_max'])*500 <= workspace['xmax']
+            or not workspace['ymin'] <= meta['defense_y']*1000 <= workspace['ymax']):
+        raise ValueError('Firmware workspace does not contain the trained defensive segment')
+
+
+def runtime_limits(meta, workspace, clamp=False):
+    """Keep model metadata intact; constrain only execution to the intersection."""
+    if not clamp:
+        verify_workspace(meta, workspace)
+        return dict(meta)
+    if meta.get('interface') != 'interception_2d_v3' and meta.get('action_size') not in (4, 5):
+        raise ValueError('Workspace clamping requires a 2D policy')
+    result = dict(meta)
+    for axis in ('x', 'y'):
+        lo, hi = float(workspace[axis+'min'])/1000, float(workspace[axis+'max'])/1000
+        if not np.isfinite([lo, hi]).all() or lo >= hi:
+            raise ValueError('Invalid firmware workspace')
+        result[axis+'_min'] = max(meta[axis+'_min'], lo)
+        result[axis+'_max'] = min(meta[axis+'_max'], hi)
+        if result[axis+'_min'] >= result[axis+'_max']:
+            raise ValueError('Model and firmware workspaces do not overlap')
+    center = ((meta['x_min']+meta['x_max'])/2, meta['defense_y'])
+    if not (result['x_min'] <= center[0] <= result['x_max']
+            and result['y_min'] <= center[1] <= result['y_max']):
+        raise ValueError('Policy parking position outside execution workspace')
+    return result
+
+
+def constrain_target(target, limits):
+    value = np.asarray(target, dtype=float)
+    if value.shape not in ((2,), (4,), (5,)) or not np.isfinite(value).all():
+        raise ValueError('Expected finite XY target')
+    result = value.copy()
+    result[:2] = np.clip(value[:2], [limits['x_min'], limits['y_min']], [limits['x_max'], limits['y_max']])
+    return result.tolist()
+
+
+def run_trials(args, policy, execution, camera, profile, settings, controller, emit, deadline,
+               park_timeout):
+    m = policy.meta
+    table = settings['table']
+    center = [policy.mid, m['defense_y']] if policy.is_2d else policy.mid
+    min_y_m = 0. if policy.is_2d else m['defense_y'] + .100
+    matrix = vision.tracking_matrix(profile['matrix'], args.downsample)
+    hsv = vision.detector_settings(settings['hsv'], args.downsample)
+    policy_move_options = {}
+    if args.goal_directed_speed_m_s:
+        policy_move_options = dict(
+            goal=(table['width_mm']/2000, table['length_mm']/1000),
+            arrival_speed=args.goal_directed_speed_m_s,
+        )
+    tracker = PuckTracker()
+    coast = PuckCoast(args.tracking_grace_ms/1000.)
+    start = time.monotonic()
+    shot_start = hold_until = centering_since = None
+    armed = False
+    next_decision = start
+    while time.monotonic() < deadline:
+        if controller:
+            controller.heartbeat()
+        frame = read_frame(camera, args.downsample)
+        now, received = time.monotonic(), camera.received
+        if controller:
+            controller.check()
+            for event in controller.drain_events():
+                emit(**event)
+        if now-received > camera.max_age_s:
+            raise CameraFault('Camera frame too old')
+        # Preview and cancellation remain responsive during hold and centering.
+        if args.preview:
+            cv2.imshow(('2D' if policy.is_2d else '1D')+' policy - q quits', frame)
+            if cv2.waitKey(1) & 255 in (27, ord('q')):
+                raise KeyboardInterrupt
+        if centering_since is not None:
+            if now-centering_since >= park_timeout:
+                raise MotionFault('Return to center timed out')
+            if controller:
+                # A pending policy MOVE may temporarily prevent queuing center.
+                controller.target(center)
+            if controller is None or controller.settled_at(center, now):
+                tracker = PuckTracker()
+                coast = PuckCoast(args.tracking_grace_ms/1000.)
+                shot_start = hold_until = centering_since = None
+                armed = False
+                next_decision = now
+                emit(event='ready_for_next_trial', trigger_y_mm=args.trigger_y_mm)
+                print('READY FOR NEXT TRIAL: centered; '+('waiting for reliable visible puck'
+                      if args.control_when_visible else 'waiting for incoming puck'
+                      if args.start_on_approach else 'return puck beyond trigger'), flush=True)
+                continue
+            continue
+        if hold_until is not None:
+            if now >= hold_until:
+                emit(event='trial_complete', outcome='unmeasured', reason='final_target_hold_finished')
+                if not args.continuous:
+                    break
+                centering_since = now
+                shot_start = None
+                emit(event='returning_to_center', target_x_m=policy.mid)
+            continue
+        try:
+            reading = vision.observe(frame, matrix, hsv, table, min_y_m)
+        except (cv2.error, ValueError) as error:
+            raise CameraFault(str(error)) from error
+        puck = tracker.update(received, reading['puck_xy_m'])
+        measured_puck = puck
+        estimated, tracking_age = coast.update(received, measured_puck)
+        if shot_start is not None and puck is None:
+            puck = estimated
+            if puck is not None and not (0 <= puck[0] <= table['width_mm']/1000
+                                        and 0 <= puck[1] <= table['length_mm']/1000):
+                puck = None
+        now = time.monotonic()
+        if now-received > camera.max_age_s:
+            raise CameraFault('Puck observation became stale during processing')
+        if shot_start is not None and puck is None:
+            emit(event='trial_lost', outcome='unmeasured', reason='tracking_unavailable',
+                 tracking_age_ms=None if tracking_age is None else tracking_age*1000)
+            if not args.continuous:
+                break
+            # Stop policy updates; let the last accepted plan finish or be
+            # replaced by the existing bounded return-to-center operation.
+            shot_start = hold_until = None
+            centering_since = now
+            armed = False
+            tracker = PuckTracker()
+            coast = PuckCoast(args.tracking_grace_ms/1000.)
+            emit(event='returning_to_center', target_x_m=policy.mid)
+            continue
+        if puck is not None:
+            if puck[1] >= args.trigger_y_mm/1000+.005:
+                armed = True
+            incoming = measured_puck is not None and puck[3] < -.04
+            eligible_start = (puck[1] <= args.trigger_y_mm/1000 if args.control_when_visible
+                              else incoming and (args.start_on_approach or
+                                   (armed and puck[1] <= args.trigger_y_mm/1000)))
+            if shot_start is None and measured_puck is not None and eligible_start:
+                shot_start = received
+                centering_since = None
+                next_decision = now
+                emit(event='shot_started', monotonic_s=shot_start)
+            if shot_start is not None:
+                elapsed = now-shot_start
+                if not args.control_when_visible and (elapsed >= m['episode_seconds'] or puck[3] >= 0
+                        or (policy.is_2d and puck[1] < execution['y_min']-m['contact_radius'])):
+                    emit(event='trial_complete', outcome='unmeasured', reason=('behind_workspace' if policy.is_2d and puck[1] < execution['y_min']-m['contact_radius'] else 'horizon_or_outgoing_puck'))
+                    if not args.continuous:
+                        break
+                    centering_since = now
+                    shot_start = None
+                    emit(event='returning_to_center', target_x_m=policy.mid)
+                    continue
+                if not policy.is_2d and puck[1] <= m['defense_y']+.120:
+                    hold_until = now+min(.5, (puck[1]-m['defense_y'])/max(.04, -puck[3])+.10)
+                    emit(event='holding_final_target', until_monotonic_s=hold_until)
+                    continue
+                if args.control_when_visible and puck[1] > args.trigger_y_mm/1000:
+                    # Keep tracking the entire table; no policy targets above the trigger.
+                    continue
+                if now >= next_decision:
+                    late = now-next_decision
+                    next_decision += m['control_period']
+                    if next_decision <= now:
+                        next_decision = now+m['control_period']  # No catch-up burst.
+                    if controller:
+                        mallet, reference = controller.snapshot(now)
+                    else:
+                        mallet = (policy.mid, m['defense_y'], 0., 0.)
+                        reference = (policy.mid, 0., policy.mid, 0.)
+                    observation = policy.observation(puck, mallet, reference, elapsed)
+                    inference_start = time.monotonic()
+                    action = policy.predict(observation)
+                    inference_ms = (time.monotonic()-inference_start)*1000
+                    target = policy.target(action)
+                    requested_target = target
+                    if args.clamp_to_workspace:
+                        target = constrain_target(target, execution)
+                    if time.monotonic()-received > camera.max_age_s:
+                        raise CameraFault('Puck observation became stale during inference')
+                    queued = controller.target(target, **policy_move_options) if controller else False
+                    entry = dict(event='decision', monotonic_s=now, elapsed_s=elapsed,
+                                 target_clamped=target != requested_target,
+                                 requested_target_m=requested_target,
+                                 puck_extrapolated=measured_puck is None,
+                                 tracking_age_ms=tracking_age*1000,
+                                 observation=observation.tolist(), action=action, target_x_m=target[0] if policy.is_2d else target,
+                                 frame_age_ms=(now-received)*1000, queued=queued,
+                                 decision_lateness_ms=late*1000)
+                    entry['inference_ms'] = inference_ms
+                    if getattr(policy, 'timed_mode', False):
+                        entry['requested_duration_s'] = target[4]
+                    if policy.is_2d:
+                        entry['target_y_m'] = target[1]
+                    emit(**entry)
+
+
+class Diagnostics:
+    def __init__(self, path, print_decisions):
+        self.log = path.open('x', buffering=1) if path else None
+        self.print_decisions = print_decisions
+        self.shot_id = self.completed = 0
+        self.rejections = Counter()
+
+    def emit(self, event, **fields):
+        if event == 'shot_started':
+            self.shot_id += 1
+        elif event == 'trial_complete':
+            self.completed += 1
+        show = event != 'decision' or self.print_decisions
+        if event == 'move_rejected':
+            reason = fields['reason']
+            self.rejections[reason] += 1
+            count = self.rejections[reason]
+            show = count == 1 or count % 25 == 0
+            fields['count_for_reason'] = count
+        entry = json.dumps(dict(event=event, shot_id=self.shot_id, completed=self.completed, **fields),
+                           allow_nan=False)
+        if show:
+            if event == 'ready' and not self.print_decisions:
+                print(f'READY · {Path(fields["model"]).name} · {fields["trigger_mode"]} '
+                      f'· trigger {fields["trigger_y_mm"]:g} mm', flush=True)
+            else:
+                print(entry, flush=True)
+        if self.log:
+            try:
+                self.log.write(entry + '\n')
+            except OSError as error:
+                log, self.log = self.log, None
+                try:
+                    log.close()
+                except OSError:
+                    pass
+                print(f'Diagnostic log unavailable: {error}', file=sys.stderr, flush=True)
+
+    def close(self):
+        if self.log:
+            self.log.close()
+
+
+def parse_args():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('model', nargs='?', type=Path)
+    parser.add_argument('--config', type=Path, default=HERE / 'settings.json')
+    for section in ('vision', 'homing', 'movement'):
+        parser.add_argument(f'--{section}-config', type=Path,
+                            default=ROOT / f'refactor-{section}/settings.json')
+    parser.add_argument('--port')
+    parser.add_argument('--source')
+    parser.add_argument('--downsample', type=int, choices=(1, 2, 4, 8))
+    parser.add_argument('--log', type=Path)
+    parser.add_argument('--validate', action='store_true', help='Validate JSON and model without opening devices')
+    for name in ('execute', 'continuous', 'preview', 'clamp-to-workspace', 'print-decisions'):
+        flags = parser.add_mutually_exclusive_group()
+        flags.add_argument(f'--{name}', action='store_true', default=None)
+        flags.add_argument(f'--no-{name}', dest=name.replace('-', '_'), action='store_false')
+    for name in ('seconds', 'trigger-y-mm', 'tracking-grace-ms'):
+        parser.add_argument(f'--{name}', type=float)
+    trigger = parser.add_mutually_exclusive_group()
+    trigger.add_argument('--trigger-mode', choices=('crossing', 'visible', 'approach'))
+    trigger.add_argument('--control-when-visible', dest='trigger_mode', action='store_const', const='visible')
+    trigger.add_argument('--start-on-approach', dest='trigger_mode', action='store_const', const='approach')
+    aim = parser.add_mutually_exclusive_group()
+    aim.add_argument('--goal-directed-speed-m-s', type=float)
+    aim.add_argument('--aim-at-goal', dest='goal_directed_speed_m_s', action='store_const', const=.2)
+    return parser.parse_args()
+
+
+def configure(args):
+    settings = json.loads(args.config.read_text())
+    for key in ('execute', 'preview', 'continuous', 'clamp_to_workspace', 'print_decisions',
+                'seconds', 'trigger_y_mm', 'tracking_grace_ms', 'goal_directed_speed_m_s', 'trigger_mode'):
+        if getattr(args, key) is None:
+            setattr(args, key, settings[key])
+    for key in ('execute', 'preview', 'continuous', 'clamp_to_workspace', 'print_decisions'):
+        if type(getattr(args, key)) is not bool:
+            raise ValueError(f'interception.{key} must be true or false')
+    for key in ('seconds', 'trigger_y_mm', 'tracking_grace_ms', 'goal_directed_speed_m_s'):
+        value = getattr(args, key)
+        if type(value) not in (float, int) or not math.isfinite(value):
+            raise ValueError(f'interception.{key} must be numeric and finite')
+    if args.trigger_mode not in ('crossing', 'visible', 'approach'):
+        raise ValueError('trigger_mode must be crossing, visible, or approach')
+    args.control_when_visible = args.trigger_mode == 'visible'
+    args.start_on_approach = args.trigger_mode == 'approach'
+    if args.control_when_visible and not args.continuous:
+        raise ValueError('Visible control requires continuous mode')
+    if args.seconds < 0 or (args.seconds == 0 and not args.continuous):
+        raise ValueError('Session seconds must be positive or 0 for unlimited continuous mode')
+    if not 0 <= args.tracking_grace_ms <= 120:
+        raise ValueError('Tracking grace must be between 0 and 120 ms')
+
+    base = args.config.resolve().parent
+    if args.model is None:
+        args.model = base / settings['model']
+    if args.log is None and settings['log'] is not None:
+        args.log = base / settings['log']
+    policy = Policy(args.model)
+    if policy.observation_size == 16:
+        raise ValueError('Opponent-position models require an opponent sensor unavailable in this pipeline')
+    if policy.meta.get('action_size', 1 if not policy.is_2d else 2) != (
+        5 if policy.timed_mode else 4 if policy.velocity_mode else 2 if policy.is_2d else 1
+    ):
+        raise ValueError('Model action_size does not match its interface')
+    if not 0 <= args.goal_directed_speed_m_s <= policy.meta['max_speed']:
+        raise ValueError('Goal-directed speed must be between 0 and the model speed limit')
+    if args.clamp_to_workspace and (not args.execute or not policy.is_2d):
+        raise ValueError('Workspace clamping requires --execute and a 2D policy')
+
+    camera = vision.load_settings(args.vision_config)
+    motors = movement.load_settings(args.movement_config)
+    home = homing.load_settings(args.homing_config)
+    if args.port is not None:
+        if not args.port.strip():
+            raise ValueError('Serial port override must be nonempty')
+        motors['port'] = args.port
+    if args.source is not None:
+        if not args.source.strip():
+            raise ValueError('Camera source override must be nonempty')
+        camera['camera']['source'] = args.source
+    args.downsample = camera['camera']['downsample'] if args.downsample is None else args.downsample
+    table = camera['table']
+    meta = policy.meta
+    line_mm = camera['zone_dots']['end_offset_mm']
+    if abs(line_mm - meta['defense_y'] * 1000) > .1:
+        raise ValueError(f'Camera defensive line {line_mm:g} mm differs from model {meta["defense_y"]*1000:g} mm')
+    if not line_mm + 120 < args.trigger_y_mm < table['length_mm']:
+        raise ValueError('Trigger must be ahead of the exclusion zone and inside the rink')
+    if not 0 <= meta['x_min'] < meta['x_max'] <= table['width_mm']/1000 or (
+        policy.is_2d and not 0 <= meta['y_min'] < meta['y_max'] <= table['length_mm']/1000
+    ):
+        raise ValueError('Trained workspace exceeds the measured rink')
+    return policy, camera, motors, home
+
+
+def new_camera(settings):
+    fields = settings['camera']
+    return vision.LatestCamera(fields['source'], fields['width'], fields['height'], fields['fps'],
+                               fields['stall_timeout_s'], fields['max_age_ms']/1000)
+
+
+def calibration(camera, settings, args, emit):
+    emit('calibrating', message='Keep all five blue dots visible')
+    profile, rejected, reason = vision.calibrate(camera, settings)
+    check_camera(camera, args)
+    emit('calibrated', profile=profile, rejected_frames=rejected, last_reason=reason)
+    return profile
+
+
+def check_camera(camera, args):
+    read_frame(camera, args.downsample)
+    if time.monotonic() - camera.received > camera.max_age_s:
+        raise CameraFault('Camera could not supply a fresh frame')
+
+
+def arm_motion(client, policy, workspace, settings):
+    center = [policy.mid, policy.meta['defense_y']]
+    return movement.move(client, center, workspace, settings['park_timeout_s'])
+
+
+def prepare_recovery(client, workspace, settings):
+    client.ser.timeout = .1
+    movement.disable_stream(client)
+    movement.verify_recovery(client, workspace, settings['recovery_timeout_s'])
+    homing.switches(client, require_clear=True)
+    client.limit_recovery_seen = False
+
+
+def paused(emit, error):
+    emit('motion_paused', reason=str(error), action='Inspect the reported fault and press Ctrl+C to exit')
+    while True:
+        time.sleep(.25)
+
+
+def run(args, policy, vision_cfg, motors, home_cfg, limits, emit):
+    camera = new_camera(vision_cfg)
+    client = controller = None
+    aborted = False
+    motion_authorized = False
+    execution = dict(policy.meta)
+    model_sha = hashlib.sha256(args.model.read_bytes()).hexdigest()
+    try:
+        camera.open()
+        if args.execute:
+            client = movement.connect_when_available(motors, emit)
+            usb_serial = movement.usb_serial_number(client)
+            emit('serial_startup', port=getattr(client.ser, 'port', None) or motors['port'],
+                 baudrate=motors['baudrate'])
+            movement.disable_stream(client)
+            firmware, workspace = movement.configuration(client, motors)
+            homing.verify_config(firmware, home_cfg)
+            execution = runtime_limits(policy.meta, workspace, args.clamp_to_workspace)
+            emit('firmware_config', config=firmware, switches=homing.switches(client))
+            emit('homing')
+            motion_authorized = True
+            emit('homed', state=homing.home(
+                client, workspace, home_cfg, lambda reply: emit('home_status', reply=reply)
+            ))
+        profile = calibration(camera, vision_cfg, args, emit)
+        deadline = math.inf
+        if client:
+            movement.set_motion_limits(client, limits, workspace, motors)
+            initial = arm_motion(client, policy, workspace, motors)
+            emit('parked', state=initial)
+            controller = Controller(client, execution, initial, motors['watchdog_ms']/1000,
+                                    workspace=workspace, stream_hz=motors['stream_hz'])
+            controller.start()
+        emit('ready', model=str(args.model.resolve()), sha256=model_sha, policy=policy.meta,
+             vision_settings=vision_cfg, downsample=args.downsample,
+             execute=args.execute, trigger_mode=args.trigger_mode, trigger_y_mm=args.trigger_y_mm,
+             execution_limits=execution, clamp_to_workspace=args.clamp_to_workspace,
+             goal_directed_speed_m_s=args.goal_directed_speed_m_s)
+        if args.seconds:
+            deadline = time.monotonic() + args.seconds
+        while time.monotonic() < deadline:
+            try:
+                run_trials(args, policy, execution, camera, profile, vision_cfg, controller, emit,
+                           deadline, motors['park_timeout_s'])
+                break
+            except (CameraFault, MotionFault) as error:
+                emit('trial_aborted', reason=str(error))
+                try:
+                    if controller:
+                        controller.close()
+                        for event in controller.drain_events():
+                            emit(**event)
+                        controller = None
+                    if client:
+                        try:
+                            prepare_recovery(client, workspace, motors)
+                        except OSError as serial_error:
+                            if not movement.usb_unavailable(serial_error):
+                                raise
+                            limit_recovery_seen = client.limit_recovery_seen
+                            disconnected, client = client, None
+                            disconnected.close()
+                            emit('pico_usb_lost', reason=str(serial_error))
+                            if not usb_serial and '/by-id/' not in motors['port']:
+                                raise RuntimeError('Pico USB identity unavailable. Restart with its /dev/serial/by-id path.')
+                            client = movement.connect_when_available(motors, emit, usb_serial)
+                            client.limit_recovery_seen = limit_recovery_seen
+                            config, current_workspace = movement.configuration(client, motors)
+                            homing.verify_config(config, home_cfg)
+                            if current_workspace != workspace:
+                                raise RuntimeError('Pico workspace changed after reconnect')
+                            prepare_recovery(client, workspace, motors)
+                            movement.set_motion_limits(client, limits, workspace, motors)
+                            emit('pico_usb_restored')
+                    if isinstance(error, CameraFault):
+                        camera.close()
+                        if camera.cap is not None:
+                            raise RuntimeError('Camera native read is still blocked')
+                        camera = new_camera(vision_cfg)
+                        camera.open()
+                        profile = calibration(camera, vision_cfg, args, emit)
+                    else:
+                        check_camera(camera, args)
+                    if time.monotonic() >= deadline:
+                        break
+                    if client:
+                        try:
+                            initial = arm_motion(client, policy, workspace, motors)
+                        except Exception:
+                            client.stop()
+                            raise
+                        emit('parked', state=initial)
+                        controller = Controller(client, execution, initial, motors['watchdog_ms']/1000,
+                                                workspace=workspace, stream_hz=motors['stream_hz'])
+                        controller.start()
+                    emit('ready_for_next_trial', recovered_from=str(error))
+                except Exception as recovery_error:
+                    paused(emit, recovery_error)
+    except KeyboardInterrupt:
+        aborted = True
+        raise
+    finally:
+        try:
+            if controller:
+                controller.close(force=aborted)
+                for event in controller.drain_events():
+                    emit(**event)
+            elif client and motion_authorized:
+                try:
+                    client.stop(force=aborted)
+                except Exception as error:
+                    emit('stop_failed', reason=str(error))
+        finally:
+            if client:
+                client.close()
+            camera.close()
+            if args.preview:
+                cv2.destroyAllWindows()
+
+
+def main():
+    args = parse_args()
+    diagnostics = None
+    try:
+        policy, camera, motors, home = configure(args)
+        limits = movement.motion_limits(policy.meta) if args.execute else None
+        if args.validate:
+            print(json.dumps(dict(event='validated', execute=args.execute, model=str(args.model.resolve()),
+                                  interface=policy.meta['interface'])), flush=True)
+            return 0
+        diagnostics = Diagnostics(args.log, args.print_decisions)
+        run(args, policy, camera, motors, home, limits, diagnostics.emit)
+        diagnostics.emit('session_complete', move_rejections=dict(diagnostics.rejections))
+        return 0
+    except KeyboardInterrupt:
+        if diagnostics:
+            diagnostics.emit('interrupted', move_rejections=dict(diagnostics.rejections))
+        return 130
+    except Exception as error:
+        if diagnostics:
+            diagnostics.emit('session_failed', reason=str(error))
+        else:
+            print(f'Interception failed: {error}', file=sys.stderr)
+        return 1
+    finally:
+        if diagnostics:
+            diagnostics.close()
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())
