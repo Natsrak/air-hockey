@@ -90,15 +90,6 @@ def load_settings(path):
         'test', 'log', lambda v: v is None or isinstance(v, str) and bool(v.strip()),
         'null or a nonempty log path',
     )
-    field('hsv', 'kernel_size', lambda v: positive_int(v) and v % 2 == 1, 'a positive odd integer')
-    field('hsv', 'min_area_px2', positive, 'positive and finite')
-    field(
-        'hsv',
-        'min_circularity',
-        lambda v: type(v) in (int, float) and 0 <= v <= 1,
-        'between 0 and 1',
-    )
-
     def valid_band(band):
         if not isinstance(band, dict):
             return False
@@ -117,12 +108,29 @@ def load_settings(path):
         lambda v: positive_int(v) and v % 2 == 1,
         'a positive odd integer',
     )
-    field(
-        'hsv',
-        'ranges',
-        lambda v: isinstance(v, list) and bool(v) and all(map(valid_band, v)),
-        'a nonempty list of ordered OpenCV HSV bounds',
-    )
+    def validate_detector(section):
+        field(section, 'kernel_size', lambda v: positive_int(v) and v % 2 == 1,
+              'a positive odd integer')
+        field(section, 'min_area_px2', positive, 'positive and finite')
+        field(section, 'min_circularity',
+              lambda v: type(v) in (int, float) and 0 <= v <= 1, 'between 0 and 1')
+        field(section, 'ranges',
+              lambda v: isinstance(v, list) and bool(v) and all(map(valid_band, v)),
+              'a nonempty list of ordered OpenCV HSV bounds')
+
+    validate_detector('hsv')
+    if 'opponent_paddle' in settings:
+        try:
+            section = 'opponent_paddle'
+            field(section, 'enabled', lambda v: type(v) is bool, 'true or false')
+            field(section, 'sample_interval_s', positive, 'positive and finite')
+            if settings[section]['enabled']:
+                settings[section].setdefault('occlusion_hold_s', 1.5)
+                field(section, 'occlusion_hold_s', positive, 'positive and finite')
+                validate_detector(section)
+        except (ValueError, OverflowError) as error:
+            print(f'Opponent paddle tracking disabled: {error}', file=sys.stderr, flush=True)
+            settings.pop('opponent_paddle')
     return settings
 
 
@@ -187,6 +195,8 @@ class LatestCamera:
         self.worker = None
         self.decode_ms = 0
         self.decode_strategy = None
+        self.paddle_calibration = None
+        self.paddle_tracking = {}
 
     def open(self):
         source = int(self.source) if str(self.source).isdigit() else self.source
@@ -269,6 +279,17 @@ class LatestCamera:
         started = time.monotonic()
         decoded, self.decode_strategy = decode_packet(frame, divisor, self.width, self.height)
         self.decode_ms = (time.monotonic() - started) * 1000
+        if self.paddle_calibration is not None:
+            try:
+                settings, full_matrix, table = self.paddle_calibration
+                if divisor not in self.paddle_tracking:
+                    self.paddle_tracking[divisor] = (
+                        PaddleReporter(settings, divisor), tracking_matrix(full_matrix, divisor)
+                    )
+                reporter, matrix = self.paddle_tracking[divisor]
+                reporter.sample(decoded, matrix, table, self.received, self.max_age_s)
+            except Exception:
+                self.paddle_calibration = None
         return decoded
 
     def close(self):
@@ -448,8 +469,7 @@ def detector_settings(settings, divisor):
     return result
 
 
-def analyze_red(frame, settings):
-    """Return red contour centers that pass the baseline area and shape checks."""
+def color_contours(frame, settings):
     hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
     mask = np.zeros(frame.shape[:2], np.uint8)
     for band in settings['ranges']:
@@ -460,7 +480,12 @@ def analyze_red(frame, settings):
     kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (size, size))
     mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, kernel)
     mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, kernel)
-    contours = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)[-2]
+    return cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)[-2]
+
+
+def analyze_color(frame, settings):
+    """Return HSV contour circles that pass the configured area and shape checks."""
+    contours = color_contours(frame, settings)
     candidates = []
     for contour in contours:
         area = cv2.contourArea(contour)
@@ -468,9 +493,9 @@ def analyze_red(frame, settings):
         if area >= settings['min_area_px2'] and perimeter > 0:
             circularity = 4 * np.pi * area / perimeter**2
             if circularity >= settings['min_circularity']:
-                center, _ = cv2.minEnclosingCircle(contour)
-                candidates.append(center)
-    return candidates, len(contours)
+                center, radius = cv2.minEnclosingCircle(contour)
+                candidates.append((center, radius, area))
+    return candidates, contours
 
 
 def calibrate(camera, settings):
@@ -513,6 +538,10 @@ def calibrate(camera, settings):
                 last_reason = f'landmarks shifted by {drift:.2f} mm'
         previous = profile['matrix']
         if stable >= limits['stable_frames'] and time.monotonic() < deadline:
+            paddle = settings.get('opponent_paddle', {})
+            if paddle.get('enabled') and isinstance(camera, LatestCamera):
+                camera.paddle_tracking.clear()
+                camera.paddle_calibration = paddle, profile['matrix'], settings['table']
             return profile, rejected, last_reason
     raise TimeoutError(
         f'No stable five-dot calibration ({rejected} rejected frames, '
@@ -520,18 +549,95 @@ def calibrate(camera, settings):
     )
 
 
-def observe(frame, matrix, hsv, table, min_y_m):
-    candidates, contour_count = analyze_red(frame, hsv)
+def eligible_colors(frame, matrix, hsv, table, min_y_m=0):
+    candidates, contours = analyze_color(frame, hsv)
     eligible = []
-    for center in candidates:
+    for center, radius, area in candidates:
         x, y = project(matrix, [center])[0] / 1000
         if 0 <= x <= table['width_mm'] / 1000 and min_y_m < y <= table['length_mm'] / 1000:
-            eligible.append([float(x), float(y)])
-    return dict(
-        puck_xy_m=eligible[0] if len(eligible) == 1 else None,
-        eligible_count=len(eligible),
-        contour_count=contour_count,
-    )
+            eligible.append(([float(x), float(y)], center, radius, area))
+    return eligible, contours
+
+
+def observe(frame, matrix, hsv, table, min_y_m):
+    eligible, contours = eligible_colors(frame, matrix, hsv, table, min_y_m)
+    return dict(puck_xy_m=eligible[0][0] if len(eligible) == 1 else None,
+                eligible_count=len(eligible), contour_count=len(contours))
+
+
+class PaddleReporter:
+    """Sample green paddle positions off the interception loop, with no backlog."""
+
+    def __init__(self, settings, divisor):
+        self.hsv = detector_settings(settings, divisor)
+        self.interval = settings['sample_interval_s']
+        self.occlusion_hold_s = settings.get('occlusion_hold_s', 1.5)
+        self.last_paddle = None
+        self.next_sample = 0
+        self.worker = None
+        self.disabled = False
+        self.last_status = None
+
+    def sample(self, frame, matrix, table, received, max_age_s):
+        if self.disabled or received < self.next_sample or (self.worker and self.worker.is_alive()):
+            return
+        self.next_sample = received + self.interval
+        try:
+            self.worker = threading.Thread(target=self.report, daemon=True,
+                                           args=(frame, matrix, table, received, max_age_s))
+            self.worker.start()
+        except RuntimeError:
+            self.disabled = True
+
+    def report(self, frame, matrix, table, received, max_age_s):
+        try:
+            eligible, contours = eligible_colors(frame, matrix, self.hsv, table)
+            position = None
+            estimated = False
+            prior = self.last_paddle
+            if prior and not 0 < received-prior[0] <= self.occlusion_hold_s:
+                prior = None
+            if len(eligible) == 1 and (
+                prior is None or (eligible[0][2] >= .8*prior[3] and eligible[0][3] >= .7*prior[4])
+            ):
+                position, center, radius, area = eligible[0]
+            elif prior and len(eligible) <= 1:
+                _, last_position, last_center, last_radius, _ = prior
+                # A hand can clip the green region and shift its apparent center.
+                # Keep the last center only when nearby green still supports it.
+                nearby = [contour for contour in contours
+                          if cv2.contourArea(contour) >= .15*self.hsv['min_area_px2']
+                          and cv2.pointPolygonTest(contour, last_center, True) >= -last_radius]
+                if len(nearby) == 1:
+                    position, estimated = last_position, True
+            if time.monotonic() - received > max_age_s:
+                self.status('stale', 'sample was stale; position skipped')
+            elif position is None:
+                if len(eligible) > 1:
+                    self.status('ambiguous', f'{len(eligible)} eligible green contours; position skipped')
+                elif contours:
+                    self.status('filtered', f'{len(contours)} green contours, no reliable paddle center')
+                else:
+                    self.status('missing', 'no green contour found')
+            else:
+                if not estimated:
+                    self.last_paddle = received, position, center, radius, area
+                x_mm, y_mm = (value * 1000 for value in position)
+                self.last_status = 'detected'
+                label = ' · estimated (partial view)' if estimated else ''
+                print(f'OPPONENT PADDLE · x={x_mm:.1f} mm · y={y_mm:.1f} mm{label}', flush=True)
+        except Exception:
+            # Optional observation only. A failed sample must stay off the policy path.
+            self.status('error', 'sample processing failed')
+
+    def status(self, state, message):
+        if self.last_status == state:
+            return
+        self.last_status = state
+        try:
+            print(f'OPPONENT PADDLE · {message}', flush=True)
+        except OSError:
+            self.disabled = True
 
 
 def main():

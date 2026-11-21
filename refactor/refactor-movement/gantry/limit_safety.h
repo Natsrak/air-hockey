@@ -26,6 +26,48 @@ struct ActiveDebounce {
   }
 };
 enum class Settled { Waiting, Ready, Timeout };
+enum class SeekGlitchResult { Idle, Hold, Cleared, Fault, Repeated, Timeout };
+
+// At most one burst per HOME. The caller stops pulses before this check and
+// keeps the axis stationary while the raw inputs are being qualified.
+struct SeekGlitch {
+  bool used=false, holding=false, clearing=false;
+  uint32_t began=0, clearSince=0, mask=0;
+
+  SeekGlitchResult update(uint32_t now, uint32_t window, bool seeking,
+                         uint32_t edges, uint32_t unexpected, uint32_t inputs,
+                         bool allowSingleInputChatter=false) {
+    if (!holding) {
+      if (!unexpected) return SeekGlitchResult::Idle;
+      mask=unexpected;
+      if (!window || !seeking || edges!=unexpected || (inputs&~unexpected))
+        return SeekGlitchResult::Fault;
+      if (used) return SeekGlitchResult::Repeated;
+      used=holding=true;
+      began=now;
+    } else {
+      const bool singleInput=(mask&(mask-1))==0;
+      const bool permittedChatter=allowSingleInputChatter && singleInput && !(edges&~mask);
+      if ((edges && !permittedChatter) || (inputs&~mask)) {
+        mask|=unexpected;
+        return SeekGlitchResult::Fault;
+      }
+      if (edges) clearing=false;
+    }
+
+    if (uint32_t(now-began)>=2*window) return SeekGlitchResult::Timeout;
+    if (inputs) clearing=false;
+    else {
+      if (!clearing) { clearing=true; clearSince=now; }
+      if (uint32_t(now-clearSince)>=window) {
+        holding=false;
+        return SeekGlitchResult::Cleared;
+      }
+    }
+    return SeekGlitchResult::Hold;
+  }
+};
+
 struct InputSettle {
   uint32_t began=0, unchangedSince=0, previous=0;
   void start(uint32_t now,uint32_t levels) { began=unchangedSince=now; previous=levels; }

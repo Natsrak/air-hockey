@@ -78,6 +78,20 @@
     "min_area_px2": 300,
     "min_circularity": 0.65
   },
+  "opponent_paddle": {
+    "enabled": true,
+    "sample_interval_s": 0.5,
+    "occlusion_hold_s": 1.5,
+    "ranges": [
+      {
+        "lower": [30, 45, 20],
+        "upper": [95, 255, 255]
+      }
+    ],
+    "kernel_size": 5,
+    "min_area_px2": 300,
+    "min_circularity": 0.55
+  },
   "test": {
     "seconds": 30,
     "one_dimensional": false,

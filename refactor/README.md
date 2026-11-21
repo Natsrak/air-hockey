@@ -16,7 +16,7 @@ bash run_continuous.sh
 
 For a device-free configuration check, run `bash run_continuous.sh validate`. Normal startup checks CONFIG and the workspace, homes, calibrates in the home corner, applies the model limits, and parks. The terminal shows startup progress, trial transitions, move acknowledgements, and faults. The launcher creates no log files with the shipped settings. Press Ctrl+C to request STOP.
 
-For the old run's trigger behavior, leave `TRIGGER_MODE="crossing"`. To start on a measured incoming puck anywhere in the eligible area, set `TRIGGER_MODE="approach"`. To control a reliably visible puck on the defensive side, use `TRIGGER_MODE="visible"`. See the [interception README](refactor-intercept/README.md) for settings and mode details.
+The trigger mode and line live in [interception settings](refactor-intercept/settings.json) as `trigger_mode` and `trigger_y_mm`. The launcher leaves both overrides blank by default. To start on a measured incoming puck anywhere in the eligible area, set `trigger_mode` to `"approach"`. To control a reliably visible puck on the defensive side, use `"visible"`. See the [interception README](refactor-intercept/README.md) for mode details.
 
 ## Configuration
 
@@ -36,6 +36,18 @@ Run `python3 refactor/deploy.py user@jetson` from the source machine to sync the
 
 To test the Pico image after the first full run with the working firmware, turn motor power off and use the optional flash path. The source machine needs Arduino CLI, the Earle Philhower RP2040 board package, and ArduinoJson 7. The Jetson needs pyserial, `lsblk`, and either automatic BOOTSEL mounting or `udisksctl`.
 
+If a prepared `gantry.ino.uf2` is already beside the launcher and `gantry/homing_settings.json` in the movement folder matches that build, stop the runner and run this on the Jetson.
+
+```sh
+bash flash_pico.sh
+```
+
+The script prompts for motor power-off confirmation and selects a single Pico automatically. For multiple Picos, set `PORT` in the script to the gantry Pico’s stable path. The Jetson only uploads and verifies the prepared binary. It does not need Arduino CLI for this path. The expected normal-motion debounce in the Jetson movement JSON must match the image.
+
+If UDisks denies mounting `RPI-RP2`, the flasher requests `sudo` for the mount and cleanup. Run the script as your normal user. With `PORT="auto"`, rerun the same script if a failed attempt left the Pico in BOOTSEL. It can resume from a single Raspberry Pi BOOTSEL drive and verifies the rebooted Pico on the same physical USB connection.
+
+To build, transfer, and flash in one step from the source machine, use the deployment helper.
+
 ```sh
 python3 refactor/deploy.py user@jetson --flash --motor-power-off
 ```
@@ -52,7 +64,7 @@ The updated Pico sketch lets automatic STOP requests preserve a limit HOME even 
 | Camera read failure, replaced capture, changed geometry, or stale frame | The runner raises on capture change or frame age above 120 ms, including frames that become stale during processing. | End the trial, pause policy moves, and recalibrate on capture or geometry changes. |
 | Known planner rejection | A matching `no_solution`, `out_of_bounds`, `too_fast`, `too_hard`, `bad_time`, or `too_late` clears the pending move. The previous accepted trajectory remains active. | Preserve the accepted trajectory and summarize repeated rejections. |
 | Lost MOVE acknowledgement, incomplete protocol sequence, stale telemetry, or malformed serial frame | The controller worker records an error, exits, and attempts STOP. DONE or PREEMPTED before ACCEPTED also fails the worker. | Report telemetry age and pending ID. Drop the interrupted move, attempt STOP, and require fresh idle, homed telemetry before parking. |
-| USB disconnect | The serial device may disappear or change ACM number. | Wait for the same Pico to return. Resume only after revalidating the firmware and home reference. Restart the runner if the Pico rebooted and lost HOME. |
+| USB disconnect | The serial device may disappear or change ACM number. | Wait for the same Pico to return. Resume only after revalidating the firmware and home reference. An idle Pico that rebooted and lost HOME can re-home automatically. |
 | Limit trip or lost home reference | The controller treats firmware-owned recovery and unsafe controller states as errors. The homing helper also raises on explicit HOME failure or timeout. | Wait for firmware recovery to complete and verify cleared switches, idle telemetry, and a valid home reference. Keep motion paused if recovery fails. |
 | Return to center timeout | The runner raises after 10 seconds. | Keep diagnostics open with motion paused and report the final state and outstanding command. |
 | Invalid model, workspace, or required firmware capability | Startup raises on incompatible settings, such as mismatched trained geometry, invalid workspace bounds, or missing homing safety capabilities. | Preserve the startup block and show the specific mismatch. |

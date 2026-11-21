@@ -149,6 +149,52 @@ class PipelineTests(unittest.TestCase):
         self.assertNotIn('MOVE', [packet['cmd'] for packet in peer.sent])
         self.assertNotIn('HOME', [packet['cmd'] for packet in peer.sent])
 
+    def test_reset_rehome_runs_without_terminal_input(self):
+        peer = SerialPeer()
+        peer.state.update(homed=False, position_source='unknown', limit_recovery_phase='idle')
+        client = client_with(peer)
+        settings = intercept.homing.load_settings()
+        events = []
+        with patch.object(sys.stdin, 'isatty', return_value=False), \
+                patch('builtins.input', side_effect=AssertionError('No operator input expected')), \
+                patch.object(intercept.homing, 'home') as home:
+            intercept.rehome_after_reset(client, WORKSPACE, settings, float('inf'),
+                                         lambda event, **fields: events.append(event))
+            home.assert_called_once()
+        self.assertEqual(events, ['automatic_rehome', 'automatic_rehome_complete'])
+        self.assertEqual([packet['cmd'] for packet in peer.sent], ['STATE', 'SWITCHES'])
+
+    def test_reset_rehome_skips_firmware_limit_recovery_and_expired_session(self):
+        peer = SerialPeer()
+        peer.state.update(homed=False, position_source='unknown', limit_recovery_phase='failed')
+        client = client_with(peer)
+        settings = intercept.homing.load_settings()
+        with patch.object(intercept.homing, 'home') as home:
+            intercept.rehome_after_reset(client, WORKSPACE, settings, float('inf'),
+                                         lambda *args, **kw: None)
+            peer.state['limit_recovery_phase'] = 'idle'
+            with self.assertRaisesRegex(RuntimeError, 'Session expired'):
+                intercept.rehome_after_reset(client, WORKSPACE, settings, 0,
+                                             lambda *args, **kw: None)
+            home.assert_not_called()
+
+    def test_partial_green_retains_recent_center_only_with_visible_support(self):
+        vision = intercept.vision
+        settings = vision.load_settings(vision.DEFAULT_CONFIG)
+        detector = vision.PaddleReporter(settings['opponent_paddle'], 1)
+        image = np.zeros((240, 320, 3), np.uint8)
+        cv2.circle(image, (130, 120), 30, (0, 255, 0), -1)
+        partial = image.copy()
+        partial[:, 133:] = 0
+        now = time.monotonic()
+        with patch('builtins.print') as output:
+            detector.report(image, np.eye(3), settings['table'], now-1, 2)
+            self.assertIn('x=130.0 mm', output.call_args.args[0])
+            detector.report(partial, np.eye(3), settings['table'], now, 2)
+            self.assertIn('x=130.0 mm · y=120.0 mm · estimated (partial view)', output.call_args.args[0])
+            detector.report(np.zeros_like(image), np.eye(3), settings['table'], now+.1, 2)
+            self.assertIn('no green', output.call_args.args[0])
+
     def test_reduced_decode_detects_geometry_changes_hidden_by_rounding(self):
         _, packet = cv2.imencode('.jpg', np.zeros((720, 1279, 3), np.uint8))
         with self.assertRaisesRegex(RuntimeError, 'Camera image size changed'):

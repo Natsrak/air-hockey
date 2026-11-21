@@ -298,6 +298,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('action', choices=('inspect', 'move', 'stop', 'generate', 'build', 'flash'), default='inspect', nargs='?')
     parser.add_argument('--config', type=Path, default=DEFAULT_SETTINGS)
+    parser.add_argument('--port', help='Serial device path, or auto to select one Pico')
     parser.add_argument('--xy-mm', type=float, nargs=2)
     parser.add_argument('--uf2', type=Path, help='Use a prepared image for flash')
     parser.add_argument('--motor-power-off', action='store_true',
@@ -305,6 +306,8 @@ def main():
     args = parser.parse_args()
     try:
         settings = load_settings(args.config)
+        if args.port is not None:
+            settings['port'] = args.port
         if args.action == 'generate':
             generate_debounce(settings)
             subprocess.run([sys.executable, str(SKETCH / 'generate_homing_config.py')], check=True)
@@ -322,10 +325,20 @@ def main():
                 if errors:
                     raise ValueError('Invalid firmware homing settings: ' + '; '.join(errors))
                 digest = re.search(r'DIGEST="([0-9a-f]+)"', header).group(1)
+                if settings['port'] == 'auto':
+                    port = pico_port()
+                    if port is not None:
+                        settings['port'] = port
+                print(f'Using prepared image {binary}', flush=True)
                 print(json.dumps(flash(binary, settings, digest, connect, configuration), indent=2))
             else:
                 print(binary)
             return 0
+        if settings['port'] == 'auto':
+            port = pico_port()
+            if port is None:
+                raise RuntimeError('No Pico USB serial device found. Check the USB connection.')
+            settings['port'] = port
         client = connect(settings)
         try:
             if args.action == 'stop':

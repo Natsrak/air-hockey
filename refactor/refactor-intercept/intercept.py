@@ -124,10 +124,10 @@ def run_trials(args, policy, execution, camera, profile, settings, controller, e
                 shot_start = hold_until = centering_since = None
                 armed = False
                 next_decision = now
-                emit(event='ready_for_next_trial', trigger_y_mm=args.trigger_y_mm)
-                print('READY FOR NEXT TRIAL: centered; '+('waiting for reliable visible puck'
-                      if args.control_when_visible else 'waiting for incoming puck'
-                      if args.start_on_approach else 'return puck beyond trigger'), flush=True)
+                emit(event='ready_for_next_trial', trigger_y_mm=args.trigger_y_mm,
+                     message=('waiting for reliable visible puck' if args.control_when_visible
+                              else 'waiting for incoming puck' if args.start_on_approach
+                              else 'return puck beyond trigger'))
                 continue
             continue
         if hold_until is not None:
@@ -236,9 +236,16 @@ def run_trials(args, policy, execution, camera, profile, settings, controller, e
 
 
 class Diagnostics:
-    def __init__(self, path, print_decisions):
+    PADDLE_ONLY_EVENTS = {
+        'ready', 'trial_aborted', 'motion_fault', 'motion_paused', 'stop_failed',
+        'waiting_for_pico_usb', 'pico_usb_lost', 'pico_usb_restored', 'session_failed',
+        'automatic_rehome', 'automatic_rehome_complete',
+    }
+
+    def __init__(self, path, print_decisions, paddle_only=False):
         self.log = path.open('x', buffering=1) if path else None
         self.print_decisions = print_decisions
+        self.paddle_only = paddle_only
         self.shot_id = self.completed = 0
         self.rejections = Counter()
 
@@ -254,10 +261,16 @@ class Diagnostics:
             count = self.rejections[reason]
             show = count == 1 or count % 25 == 0
             fields['count_for_reason'] = count
+        if self.paddle_only:
+            show = (event in self.PADDLE_ONLY_EVENTS
+                    or (event == 'home_status' and fields['reply'].get('status') == 'ERROR')
+                    or (event == 'ready_for_next_trial' and 'recovered_from' in fields))
+        if not show and self.log is None:
+            return
         entry = json.dumps(dict(event=event, shot_id=self.shot_id, completed=self.completed, **fields),
                            allow_nan=False)
         if show:
-            if event == 'ready' and not self.print_decisions:
+            if event == 'ready' and (self.paddle_only or not self.print_decisions):
                 print(f'READY · {Path(fields["model"]).name} · {fields["trigger_mode"]} '
                       f'· trigger {fields["trigger_y_mm"]:g} mm', flush=True)
             else:
@@ -290,7 +303,8 @@ def parse_args():
     parser.add_argument('--downsample', type=int, choices=(1, 2, 4, 8))
     parser.add_argument('--log', type=Path)
     parser.add_argument('--validate', action='store_true', help='Validate JSON and model without opening devices')
-    for name in ('execute', 'continuous', 'preview', 'clamp-to-workspace', 'print-decisions'):
+    for name in ('execute', 'continuous', 'preview', 'clamp-to-workspace', 'print-decisions',
+                 'paddle-only'):
         flags = parser.add_mutually_exclusive_group()
         flags.add_argument(f'--{name}', action='store_true', default=None)
         flags.add_argument(f'--no-{name}', dest=name.replace('-', '_'), action='store_false')
@@ -406,6 +420,29 @@ def prepare_recovery(client, workspace, settings):
     client.limit_recovery_seen = False
 
 
+def rehome_after_reset(client, workspace, settings, deadline, emit):
+    state = movement.query(client, 'STATE', 'state')
+    if (state.get('homed') is not False or state.get('position_source') != 'unknown'
+            or state.get('moving') is not False or state.get('homing') is not False
+            or state.get('limit_recovery_phase') != 'idle' or state.get('faults')
+            or state.get('recovery_failed') or 'move_id' in state or client.limit_recovery_seen):
+        return
+    homing.switches(client)
+    if time.monotonic() >= deadline:
+        raise RuntimeError('Session expired before automatic re-home')
+    emit('automatic_rehome', reason='Reconnected Pico lost its home reference')
+    try:
+        state = homing.home(client, workspace, settings,
+                            lambda reply: emit('home_status', reply=reply))
+    except Exception:
+        try:
+            client.stop()
+        except Exception as stop_error:
+            emit('stop_failed', reason=str(stop_error))
+        raise
+    emit('automatic_rehome_complete', state=state)
+
+
 def paused(emit, error):
     emit('motion_paused', reason=str(error), action='Inspect the reported fault and press Ctrl+C to exit')
     while True:
@@ -479,10 +516,12 @@ def run(args, policy, vision_cfg, motors, home_cfg, limits, emit):
                                 raise RuntimeError('Pico USB identity unavailable. Restart with its /dev/serial/by-id path.')
                             client = movement.connect_when_available(motors, emit, usb_serial)
                             client.limit_recovery_seen = limit_recovery_seen
+                            movement.disable_stream(client)
                             config, current_workspace = movement.configuration(client, motors)
                             homing.verify_config(config, home_cfg)
                             if current_workspace != workspace:
                                 raise RuntimeError('Pico workspace changed after reconnect')
+                            rehome_after_reset(client, workspace, home_cfg, deadline, emit)
                             prepare_recovery(client, workspace, motors)
                             movement.set_motion_limits(client, limits, workspace, motors)
                             emit('pico_usb_restored')
@@ -542,7 +581,7 @@ def main():
             print(json.dumps(dict(event='validated', execute=args.execute, model=str(args.model.resolve()),
                                   interface=policy.meta['interface'])), flush=True)
             return 0
-        diagnostics = Diagnostics(args.log, args.print_decisions)
+        diagnostics = Diagnostics(args.log, args.print_decisions, args.paddle_only)
         run(args, policy, camera, motors, home, limits, diagnostics.emit)
         diagnostics.emit('session_complete', move_rejections=dict(diagnostics.rejections))
         return 0

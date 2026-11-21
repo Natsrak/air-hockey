@@ -3,10 +3,14 @@
 Copy this folder to the Jetson. It requires Python 3, NumPy, OpenCV with V4L2 support, and access to the configured camera. Run from inside the copied folder.
 
 ```sh
-python3 vision.py --log /tmp/refactor-vision.jsonl
+python3 vision.py
 ```
 
 `settings.json` holds the camera mode, downsampling, rink measurements, landmark acceptance thresholds, calibration convergence, and puck HSV thresholds. Calibration uses full-resolution frames. Tracking uses the latest MJPEG packet and reports a puck position when exactly one accepted contour projects inside the eligible region.
+
+The optional `opponent_paddle` section sets the green HSV range, contour filters, and sample interval. When enabled, both the camera-only check and live launcher print `OPPONENT PADDLE · x=… mm · y=… mm` for a single eligible detection. Missing, ambiguous, filtered, and stale samples report their status when it changes. Paddle positions are terminal diagnostics and do not feed the policy. Set `enabled` to `false` to turn this off.
+
+If a hand partly covers the paddle, one green fragment near the last measured paddle footprint can support a short hold of the last center. The terminal labels it `estimated (partial view)`. Estimates expire after `occlusion_hold_s` (1.5 seconds by default) and never extend that timer. A fully hidden paddle receives no estimate.
 
 Use the `test` section for tracking duration, 1D filtering, and the optional JSONL output path. Relative JSON log paths resolve beside the settings file. `--seconds`, `--log`, `--one-dimensional`, and `--two-dimensional` override those settings for a run. The default 1D cutoff is 100 mm beyond the measured defensive dot line. For legacy parity, set the margin so the cutoff equals the model's `defense_y` value in millimeters plus 100 mm.
 

@@ -40,6 +40,7 @@ static volatile bool homeActive=false;
 static volatile uint32_t homeIrqEdges=0;
 static uint32_t homeInitialContacts=0;
 static uint32_t homeUnexpectedMask=0;
+static limit_safety::SeekGlitch homeSeekGlitch;
 static uint64_t homeReleasedSince[NUM_LIMIT_SWITCHES]={};
 static homing::Axis homeAxis;
 static uint8_t homeAxisIndex=0;
@@ -267,6 +268,7 @@ static bool processHoming(uint64_t now,Vec2 *velocity,uint32_t *blockMask) {
   }
   if (start) {
     homeUnexpectedMask=0;
+    homeSeekGlitch={};
     // Retain the initiating contact(s), including trailing release bounce.
     // They may bounce while homing a different axis or moving away from them.
     homeInitialContacts=limitTrip | motionSwitchInputs();
@@ -306,9 +308,27 @@ static bool processHoming(uint64_t now,Vec2 *velocity,uint32_t *blockMask) {
     if ((homeInitialContacts & (1u<<s.pin)) &&
         (s.axis!=h.axis || s.dir!=h.motion.direction)) allowedEdges |= 1u<<s.pin;
   }
-  if (edges & ~allowedEdges) {
-    homeUnexpectedMask=edges & ~allowedEdges;
-    finishHome("unexpected_switch_during_homing"); return true;
+  const auto glitch=homeSeekGlitch.update(uint32_t(now),home_settings::UNEXPECTED_SEEK_GLITCH_US,
+                                          homeAxis.phase()==homing::Phase::Seek,
+                                          edges,edges&~allowedEdges,inputs,
+                                          home_settings::ALLOW_SINGLE_INPUT_SEEK_CHATTER);
+  if (glitch==limit_safety::SeekGlitchResult::Fault ||
+      glitch==limit_safety::SeekGlitchResult::Repeated ||
+      glitch==limit_safety::SeekGlitchResult::Timeout) {
+    homeUnexpectedMask=homeSeekGlitch.mask;
+    if (glitch==limit_safety::SeekGlitchResult::Timeout)
+      finishHome("unexpected_switch_did_not_settle");
+    else if (glitch==limit_safety::SeekGlitchResult::Repeated)
+      finishHome("unexpected_switch_recurred_after_resume");
+    else
+      finishHome("unexpected_switch_during_homing");
+    return true;
+  }
+  if (glitch==limit_safety::SeekGlitchResult::Hold || glitch==limit_safety::SeekGlitchResult::Cleared) {
+    *velocity={0,0};
+    homeTarget=countedPosition();
+    publishHome(HomeStatus::Running);
+    return true;
   }
   Vec2 p=countedPosition();
   auto previousPhase=homeAxis.phase();

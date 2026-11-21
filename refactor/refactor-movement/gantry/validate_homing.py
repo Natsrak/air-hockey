@@ -9,6 +9,11 @@ def validate(c):
     errors=[]
     if c.get('version')!=1: errors.append('version must be 1')
     if c.get('enabled') is not True: errors.append('enabled is false: homing is intentionally unconfigured')
+    glitch_ms = c.get('unexpected_seek_glitch_ms', 0)
+    if type(glitch_ms) is not int or not 0 <= glitch_ms <= 10:
+        errors.append('unexpected_seek_glitch_ms must be an integer from 0 to 10')
+    if type(c.get('allow_single_input_seek_chatter', False)) is not bool:
+        errors.append('allow_single_input_seek_chatter must be true or false')
     order=c.get('homing_order',[])
     if sorted(order)!=['x','y']: errors.append('homing_order must contain x and y once')
     switches=c.get('switches',[])

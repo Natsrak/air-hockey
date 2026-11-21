@@ -1,6 +1,8 @@
 {
   "version": 1,
   "enabled": true,
+  "unexpected_seek_glitch_ms": 5,
+  "allow_single_input_seek_chatter": true,
   "coordinate_frame": {
     "units": "mm",
     "origin": "upper-left inner playing-surface corner",

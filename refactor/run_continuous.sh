@@ -5,12 +5,14 @@ set -euo pipefail
 MODEL="${MODEL:-$HOME/models/xy_i05_seed202.npz}"
 PORT="auto"  # Or set /dev/ttyACM1 or the Pico's /dev/serial/by-id/... path.
 CAMERA="/dev/video0"
-TRIGGER_MODE="crossing"  # crossing, approach (no trigger crossing), or visible
-TRIGGER_Y_MM="877.57"
+# Blank uses refactor-intercept/settings.json. Set either for a launcher override.
+TRIGGER_MODE=""  # crossing, approach (no trigger crossing), or visible
+TRIGGER_Y_MM=""
 SECONDS_TO_RUN="0"  # 0 runs until Ctrl+C.
 CLAMP_TO_WORKSPACE="false"
 PREVIEW="false"
 PRINT_DECISIONS="false"
+PADDLE_ONLY="true"  # Show paddle updates, READY, and faults. False restores routine output.
 
 root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 if [[ "$MODEL" != /* ]]; then
@@ -18,8 +20,13 @@ if [[ "$MODEL" != /* ]]; then
 fi
 
 options=(--execute --continuous --seconds "$SECONDS_TO_RUN"
-    --port "$PORT" --source "$CAMERA"
-    --trigger-mode "$TRIGGER_MODE" --trigger-y-mm "$TRIGGER_Y_MM")
+    --port "$PORT" --source "$CAMERA")
+if [[ -n "$TRIGGER_MODE" ]]; then
+    options+=(--trigger-mode "$TRIGGER_MODE")
+fi
+if [[ -n "$TRIGGER_Y_MM" ]]; then
+    options+=(--trigger-y-mm "$TRIGGER_Y_MM")
+fi
 
 case "${1:-}" in
     '') ;;
@@ -31,7 +38,8 @@ if (( $# > 1 )); then
     exit 2
 fi
 
-for setting in "$CLAMP_TO_WORKSPACE:clamp-to-workspace" "$PREVIEW:preview" "$PRINT_DECISIONS:print-decisions"; do
+for setting in "$CLAMP_TO_WORKSPACE:clamp-to-workspace" "$PREVIEW:preview" \
+    "$PRINT_DECISIONS:print-decisions" "$PADDLE_ONLY:paddle-only"; do
     flag="${setting#*:}"
     case "${setting%%:*}" in
         true) options+=("--$flag") ;;
