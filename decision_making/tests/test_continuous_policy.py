@@ -37,7 +37,7 @@ def test_center_requires_fresh_stopped_telemetry_and_empty_queue():
         c.settled_at(mid, 11)
 
 
-def simulate(monkeypatch, capsys, pucks, extra=(), settle=True, interrupt=False, quit_at=None, continuous=True, stale_camera=False, two_d=False):
+def simulate(monkeypatch, capsys, pucks, extra=(), settle=True, interrupt=False, quit_at=None, continuous=True, stale_camera=False, two_d=False, sensed=False):
     counts = dict(home=0, calibration=0, center=0, closed=0, camera_closed=0, frames=0)
     clock = [0.]
     def module(name, **attrs):
@@ -69,7 +69,7 @@ def simulate(monkeypatch, capsys, pucks, extra=(), settle=True, interrupt=False,
             assert counts['home'] == counts['calibration'] == 1
         def close(self): counts['closed'] += 1
     class Control:
-        def __init__(self, *a): pass
+        def __init__(self, *a, workspace=None): pass
         def start(self): pass
         def heartbeat(self): pass
         def check(self): pass
@@ -87,7 +87,12 @@ def simulate(monkeypatch, capsys, pucks, extra=(), settle=True, interrupt=False,
             meta.update(interface='interception_2d_v3', y_min=.08, y_max=.6, contact_radius=.05)
         mid = .33147
         def __init__(self, *a): pass
-        def observation(self, *a): return np.zeros(8)
+        observation_size = 16 if sensed else 8
+        def observation(self, *a, **kw):
+            if sensed:
+                assert kw['opponent'] == ((.18,1.15),True,0.)
+                counts['fixed_observation'] = True
+            return np.zeros(self.observation_size)
         def predict(self, *a): return [.5, -.5] if two_d else .5
         def target(self, *a): return [.45, .3] if two_d else .45
     samples = iter(pucks)
@@ -288,3 +293,9 @@ def test_2d_repeated_trials(monkeypatch, capsys, ending):
     assert any(e['observation'] == [0]*8 for e in decisions)
     assert all(e['target_y_m'] == .3 and len(e['action']) == 2 for e in decisions)
     assert len([e for e in events if e['event'] == 'trial_complete']) == 2
+
+
+def test_stationary_defender_serve_input(monkeypatch, capsys):
+    counts, _, error = simulate(monkeypatch,capsys,[[.3,.35,0,0]]*5,two_d=True,sensed=True,
+                                extra=('--control-when-visible','--stationary-opponent-m','.18','1.15'))
+    assert error is None and counts['fixed_observation']

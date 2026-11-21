@@ -12,6 +12,9 @@ def _worker(connection, config, seed, completed_steps):
         torch.set_num_threads(1)
         from .train_ppo import make_env
         env = make_env(config)
+        track_modes = 'serve_curriculum' in config['environment_kwargs']
+        if track_modes:
+            env.training_step = completed_steps
         if 'curriculum' in config:
             from .curriculum import apply
             apply(env, config['curriculum'], completed_steps)
@@ -25,6 +28,10 @@ def _worker(connection, config, seed, completed_steps):
                 continue
             if action is None:
                 break
+            if track_modes:
+                action, batch_end = action
+                # Resets following this synchronous batch see the aggregate count.
+                env.training_step = batch_end - 1
             obs, reward, terminated, truncated, info = env.step(action)
             final = obs.copy()
             if terminated or truncated:
@@ -42,6 +49,10 @@ class RolloutWorkers:
     def __init__(self, config, count, completed_steps=0):
         context = mp.get_context('spawn')
         self.connections, self.processes = [], []
+        self.completed_steps = completed_steps
+        self.track_modes = 'serve_curriculum' in config['environment_kwargs']
+        self.mode_counts = {mode: dict(attempts=0, transitions=0) for mode in ('practice','live')}
+        self.late_counts = {k: v.copy() for k,v in self.mode_counts.items()}
         self.returns = np.zeros(count)
         self.lengths = np.zeros(count, dtype=int)
         try:
@@ -84,8 +95,9 @@ class RolloutWorkers:
                 logs = distribution.log_prob(raw).sum(-1).cpu().numpy()
                 raw = raw.cpu().numpy()
                 values = values.cpu().numpy()
+            self.completed_steps += count
             for connection, action in zip(self.connections, actions):
-                connection.send(action)
+                connection.send((action, self.completed_steps) if self.track_modes else action)
             results = [self.receive(c) for c in self.connections[:count]]
             with torch.no_grad():
                 _, next_values = agent.network(torch.as_tensor(np.array([r[1] for r in results]), dtype=torch.float32, device=agent.device))
@@ -95,6 +107,14 @@ class RolloutWorkers:
                     float(values[i]), 0. if terminated else float(next_values[i]), terminated, truncated, i))
                 self.observations[i] = next_obs
                 self.returns[i] += reward
+                if self.track_modes:
+                    counters = self.mode_counts['practice' if info['serve_practice'] else 'live']
+                    counters['attempts'] += int(self.lengths[i] == 0)
+                    counters['transitions'] += 1
+                    if self.completed_steps - count + i >= 500000:
+                        late = self.late_counts['practice' if info['serve_practice'] else 'live']
+                        late['attempts'] += int(self.lengths[i] == 0)
+                        late['transitions'] += 1
                 self.lengths[i] += 1
                 if terminated or truncated:
                     completed.append(dict(return_=self.returns[i], length=int(self.lengths[i]),

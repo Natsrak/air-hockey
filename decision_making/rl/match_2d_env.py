@@ -11,7 +11,8 @@ class Match2DEnv(AirHockeyEnv):
                  limits=MotionLimits(), opponent_speed=1.5,
                  opponent_acceleration=7., render_mode=None, workspace=None, vary_serves=False, action_mode="xy", arrival_time_range_s=None,
                  observation_schema="goal_v1", opponent_sensor=None,
-                 rejection_penalty_per_second=0.):
+                 rejection_penalty_per_second=0., shaping=None, command_interval_ms=0, serve_curriculum=False, late_practice_probability=0.,
+                 drill_schedule=None):
         from .rejection import validate_rate
         self.rejection_penalty_per_second = validate_rate(rejection_penalty_per_second)
         if not all(np.isfinite(v) and v > 0 for v in
@@ -60,6 +61,23 @@ class Match2DEnv(AirHockeyEnv):
             self.motion = motion_class(self.bounds, limits.max_speed, limits.max_acceleration, limits.max_acceleration_x, limits.max_acceleration_y)
         self.action_space = spaces.Box(-1., 1., (5 if action_mode == "xy_velocity_time" else 4 if action_mode == "xy_velocity" else 2,), dtype=np.float32)
         self.command_count = self.rejected_commands = 0
+        if command_interval_ms not in (0, 20, 40, 80) or (command_interval_ms != 0 and action_mode != 'xy_velocity_time'):
+            raise ValueError('Unsupported command interval for action mode')
+        self.command_interval_ms = command_interval_ms
+        self.release_time = 0.
+        self.live_seconds = self.episode_seconds
+        self.late_practice_probability = late_practice_probability
+        self.serve_curriculum = serve_curriculum
+        self.drill_schedule = drill_schedule
+        self.training_step = None
+        self.mode_counts = {mode: dict(attempts=0, transitions=0) for mode in ('practice','live')}
+        self.practice = False
+        self.events = None
+        self.shaping = shaping
+        self.shaping_step = None
+        if shaping:
+            from .match_events import MatchEvents
+            self.events = MatchEvents(self)
         self.elapsed = 0.
         self.controller_mode = 'defend'
         self.command_count = self.rejected_commands = 0
@@ -82,9 +100,12 @@ class Match2DEnv(AirHockeyEnv):
                                for player, position in self.serve_positions.items()}
 
     def _serve(self, player):
+        self.release_time = 0.
         if self.vary_serves:
             self._set_serve_x(self.np_random.uniform(*self.serve_x_bounds))
         super()._serve(player)
+        if self.events is not None:
+            self.events.serve(player)
         if self.opponent_sensor is not None:
             self.opponent_sensor.reset_history()
         self.opponent_motion.reset(self.opponent_park)
@@ -96,10 +117,6 @@ class Match2DEnv(AirHockeyEnv):
         gym.Env.reset(self, seed=seed)
         phase, speed, acceleration = self.pending_difficulty
         self.curriculum_phase = phase
-        self.active_opponent_speed = self.full_opponent_speed * speed
-        self.active_opponent_acceleration = self.full_opponent_acceleration * acceleration
-        self.opponent_motion = CubicGantry2D(self.opponent_bounds, self.active_opponent_speed,
-            self.active_opponent_acceleration, self.active_opponent_acceleration, self.active_opponent_acceleration)
         if self.observation_schema == "opponent_position_v1":
             from .opponent_observations import OpponentSensor
             if seed is not None or self.sensor_rng is None:
@@ -109,7 +126,46 @@ class Match2DEnv(AirHockeyEnv):
         options.setdefault('server', self.np_random.choice(['robot', 'opponent']))
         if self.vary_serves:
             self._set_serve_x(self.np_random.uniform(*self.serve_x_bounds))
+        self.release_time = 0.
+        self.held_commands = 0
+        self.practice = options.pop('serve_practice', False)
+        if type(self.practice) is not bool:
+            raise ValueError('serve_practice must be a boolean')
+        side = options.pop('defender_side', None)
+        if side is not None and (side not in ('left', 'right') or not self.practice):
+            raise ValueError('defender_side requires a left or right practice placement')
+        self.opponent_park = (self.serve_positions['opponent'][0], self.opponent_park[1])
+        drill_speed = options.pop('drill_speed', 0.)
+        if not np.isfinite(drill_speed) or not 0 <= drill_speed <= 1:
+            raise ValueError('Expected drill speed between zero and one')
+        if self.serve_curriculum and self.training_step is not None:
+            chance = .75 if self.training_step < 250000 else .25 if self.training_step < 500000 else self.late_practice_probability
+            if self.drill_schedule:
+                schedule = self.drill_schedule
+                age = max(0, self.training_step - schedule['branch_step'])
+                index = min(age // schedule['phase_steps'], len(schedule['speeds']) - 1)
+                chance = schedule['start_probability']
+                drill_speed = schedule['speeds'][index]
+            self.practice = self.np_random.random() < chance
+        self.drill_speed = drill_speed if self.practice else 0.
+        if self.drill_speed:
+            speed = acceleration = self.drill_speed
+        self.active_opponent_speed = self.full_opponent_speed * speed
+        self.active_opponent_acceleration = self.full_opponent_acceleration * acceleration
+        self.opponent_motion = CubicGantry2D(self.opponent_bounds, self.active_opponent_speed,
+            self.active_opponent_acceleration, self.active_opponent_acceleration, self.active_opponent_acceleration)
+        self.episode_seconds = 5. if self.practice else self.live_seconds
+        if self.practice:
+            options['server'] = 'robot'
+            low, high = self.opponent_bounds[0]
+            if side == 'left':
+                high = self.center_x
+            elif side == 'right':
+                low = self.center_x
+            self.opponent_park = (self.np_random.uniform(low, high), self.opponent_park[1])
         self.initial_server = options['server']
+        if self.events is not None:
+            self.events.reset(self.initial_server)
         self.initial_serve_position = list(options.get('puck_position', self.serve_positions[self.initial_server]))
         self.command_count = self.rejected_commands = 0
         self.rejection_reasons = {}
@@ -184,15 +240,23 @@ class Match2DEnv(AirHockeyEnv):
                 target = decode_action(action, self.bounds, self.limits.max_speed)
         else:
             target = self.bounds[:, 0] + (np.clip(action, -1, 1) + 1) * .5 * np.diff(self.bounds)[:, 0]
-        accepted = self.motion.command(target)
+        held = self.elapsed + 1e-9 < self.release_time
+        accepted = None if held else self.motion.command(target)
+        if accepted and self.action_mode == 'xy_velocity_time':
+            self.release_time = self.elapsed + min(target[4], self.command_interval_ms / 1000.)
+        self.held_commands += int(held)
         from .motion_diagnostics import command_reason
-        reason = command_reason(self.motion, target, accepted)
-        if not accepted:
+        reason = "held" if held else command_reason(self.motion, target, accepted)
+        if not held and not accepted:
             self.rejection_reasons[reason] = self.rejection_reasons.get(reason, 0) + 1
+        bonus = 0.
+        if self.events is not None:
+            self.events.command(target, accepted)
         started = self.elapsed
-        self.command_count += 1
-        self.rejected_commands += int(not accepted)
-        self.opponent_motion.command(self._opponent_target(self.physics.get_state()))
+        self.command_count += int(not held)
+        self.rejected_commands += int(not held and not accepted)
+        if not self.practice or self.drill_speed > 0:
+            self.opponent_motion.command(self._opponent_target(self.physics.get_state()))
         self.goal_scored = self.goal_conceded = False
         goal = scorer = goal_state = None
         reward = 0.
@@ -207,9 +271,15 @@ class Match2DEnv(AirHockeyEnv):
             pair = {self.physics.model.geom('puck_geom').id, self.physics.model.geom('mallet_geom').id}
             contact = any({c.geom1, c.geom2} == pair and c.dist <= 0 for c in self.physics.data.contact)
             self.contact_count += int(contact and not self._robot_contact)
+            new_touch = contact and not self._robot_contact
             self._robot_contact = contact
             self.elapsed += self.dt
             goal = self.physics.check_goal()
+            if self.events is not None:
+                events = self.events.tick(before, state, new_touch, goal)
+                if self.shaping and self.shaping_step is not None and self.shaping['event'] in events:
+                    fraction = self.shaping_step / self.shaping['steps']
+                    bonus += self.shaping['weight'] * max(0., min(1., 2.-4.*fraction))
             if goal is not None:
                 goal_state = dict(state)
                 scorer = 'opponent' if goal == 'robot' else 'robot'
@@ -217,7 +287,8 @@ class Match2DEnv(AirHockeyEnv):
                 self.goal_scored = scorer == 'robot'
                 self.goal_conceded = not self.goal_scored
                 reward = 1. if self.goal_scored else -1.
-                self._serve(goal)
+                if not self.practice:
+                    self._serve(goal)
                 self._robot_contact = False
                 break
             if self.elapsed >= self.episode_seconds - 1e-10:
@@ -225,13 +296,23 @@ class Match2DEnv(AirHockeyEnv):
         self.steps += 1
         goal_reward = reward
         from .rejection import rejection_cost
-        penalty = rejection_cost(self.rejection_penalty_per_second, accepted, self.elapsed-started)
-        reward += penalty
+        penalty = rejection_cost(self.rejection_penalty_per_second, accepted, self.elapsed-started, policy_requested=not held)
+        if self.shaping_step is not None:
+            self.shaping_step += 1
+        reward += penalty + bonus
         self.goal_reward_total += goal_reward
         self.rejection_penalty_total += penalty
-        self._finished = self.elapsed >= self.episode_seconds - 1e-10
+        terminal = self.practice and goal is not None
+        self._finished = terminal or self.elapsed >= self.episode_seconds - 1e-10
+        if self.training_step is not None:
+            counts = self.mode_counts['practice' if self.practice else 'live']
+            counts['attempts'] += int(self.steps == 1)
+            counts['transitions'] += 1
+            self.training_step += 1
         info = self._info(goal, scorer, goal_state)
-        info['command_accepted'] = accepted
+        if self.shaping:
+            info['shaping_bonus'] = bonus
+        info.update(command_accepted=accepted, held_commands=self.held_commands, serve_practice=self.practice)
         info.update(command_reason=reason, goal_reward=goal_reward, task_reward=goal_reward,
                     task_reward_total=self.goal_reward_total, rejection_penalty=penalty)
-        return self._observation(), reward, False, self._finished, info
+        return self._observation(), reward, terminal, self._finished and not terminal, info

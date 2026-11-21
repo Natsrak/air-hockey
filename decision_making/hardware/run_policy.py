@@ -65,6 +65,8 @@ def main():
     parser.add_argument('--port')
     parser.add_argument('--source', default='/dev/video0')
     parser.add_argument('--config', type=Path, default=ROOT/'puckTracking/configs/diagnostics.json')
+    parser.add_argument('--stationary-opponent-m', nargs=2, type=float, metavar=('X', 'Y'),
+                        help='Measured fixed defender center in table meters for opponent-aware serve trials')
     parser.add_argument('--preview', action='store_true')
     parser.add_argument('--clamp-to-workspace', action='store_true',
                         help='2D: constrain physical targets to model/firmware workspace intersection')
@@ -103,6 +105,18 @@ def main():
     center = [policy.mid, m['defense_y']] if policy.is_2d else policy.mid
     if not m['defense_y']+.12 < args.trigger_y_mm/1000 < 1.30:
         parser.error('Trigger must be ahead of exclusion zone and inside table')
+
+    opponent_features = {}
+    if getattr(policy, 'observation_size', 8) == 16:
+        if args.stationary_opponent_m is None:
+            parser.error('This actor requires --stationary-opponent-m X Y for a fixed-defender trial')
+        table = json.loads((ROOT/'puckTracking/configs/rink_measurements.json').read_text())['table']
+        x, y = args.stationary_opponent_m
+        if not (0 <= x <= table['width_mm']/1000 and table['length_mm']/2000 <= y <= table['length_mm']/1000):
+            parser.error('Stationary defender center must be on the opponent half in table meters')
+        opponent_features['opponent'] = ((x, y), True, 0.)
+    elif args.stationary_opponent_m is not None:
+        parser.error('This model does not use opponent observations')
 
     import cv2
     from calibration import project
@@ -173,7 +187,7 @@ def main():
                trigger_y_mm=args.trigger_y_mm, execution_limits=execution,
                clamp_to_workspace=args.clamp_to_workspace,
                control_when_visible=args.control_when_visible,
-               offensive_goal_m=goal, goal_directed_speed_m_s=args.goal_directed_speed_m_s)
+               stationary_opponent_m=args.stationary_opponent_m, offensive_goal_m=goal, goal_directed_speed_m_s=args.goal_directed_speed_m_s)
         tracker = PuckTracker()
         coast = PuckCoast(args.tracking_grace_ms/1000.)
         start = time.monotonic()
@@ -302,7 +316,7 @@ def main():
                         else:
                             mallet = (policy.mid, m['defense_y'], 0., 0.)
                             reference = (policy.mid, 0., policy.mid, 0.)
-                        observation = policy.observation(puck, mallet, reference, elapsed)
+                        observation = policy.observation(puck, mallet, reference, elapsed, **opponent_features)
                         inference_start = time.monotonic()
                         action = policy.predict(observation)
                         inference_ms = (time.monotonic()-inference_start)*1000

@@ -183,7 +183,7 @@ def _resolve_config(config: dict[str, Any], *, checkpoint=False) -> dict[str, An
         defaults = dict(episode_seconds=30., frame_skip=10, limits=asdict(MotionLimits()),
                         opponent_speed=1.5, opponent_acceleration=7., render_mode=None)
         kwargs = config.get('environment_kwargs', {})
-        if not isinstance(kwargs, dict) or set(kwargs) - (set(defaults) | {'workspace', 'vary_serves', 'action_mode', 'arrival_time_range_s', 'opponent_sensor', 'rejection_penalty_per_second'}):
+        if not isinstance(kwargs, dict) or set(kwargs) - (set(defaults) | {'workspace', 'vary_serves', 'action_mode', 'arrival_time_range_s', 'opponent_sensor', 'rejection_penalty_per_second', 'shaping', 'command_interval_ms', 'serve_curriculum', 'late_practice_probability', 'drill_schedule'}):
             raise ValueError('Invalid match environment_kwargs')
         for key in ('workspace', 'vary_serves', 'action_mode', 'arrival_time_range_s'):
             if key in kwargs:
@@ -199,6 +199,33 @@ def _resolve_config(config: dict[str, Any], *, checkpoint=False) -> dict[str, An
             raise ValueError('vary_serves must be a boolean')
         if defaults['render_mode'] is not None:
             raise ValueError('Training environments must be headless')
+        if 'drill_schedule' in defaults:
+            schedule = defaults['drill_schedule']
+            if (not defaults.get('serve_curriculum') or not isinstance(schedule, dict)
+                    or set(schedule) != {'branch_step', 'phase_steps', 'speeds', 'start_probability'}
+                    or not isinstance(schedule['speeds'], list) or not schedule['speeds']):
+                raise ValueError('Invalid serve drill schedule')
+            integer(schedule['branch_step'], 'branch_step', 0)
+            integer(schedule['phase_steps'], 'phase_steps')
+            number(schedule['start_probability'], 'start_probability', maximum=1.)
+            for speed in schedule['speeds']:
+                number(speed, 'drill speed', maximum=1.)
+        if 'late_practice_probability' in defaults:
+            number(defaults['late_practice_probability'], 'late_practice_probability', maximum=1.)
+            if not defaults.get('serve_curriculum'):
+                raise ValueError('Late practice requires the serve curriculum')
+        if 'serve_curriculum' in defaults and (type(defaults['serve_curriculum']) is not bool
+                or not defaults.get('vary_serves')
+                or action_mode != 'xy_velocity_time'):
+            raise ValueError('Serve practice requires timed matches with varied serves')
+        if 'shaping' in defaults:
+            spec = defaults['shaping']
+            if (action_mode != 'xy_velocity_time' or not isinstance(spec, dict)
+                    or set(spec) != {'event','weight','steps'} or spec['event'] not in ('contact','crossing','direct')
+                    or config.get('execution', {}).get('rollout_workers', 1) != 1):
+                raise ValueError('Invalid timed match shaping configuration')
+            number(spec['weight'], 'shaping weight')
+            integer(spec['steps'], 'shaping steps')
         if 'opponent_sensor' in defaults:
             from .opponent_observations import sensor_config
             defaults['opponent_sensor'] = sensor_config(defaults['opponent_sensor'])
@@ -541,7 +568,7 @@ def _restore_rng_state(state: dict[str, Any]) -> None:
 
 def train(config: dict[str, Any], resume: Path | None = None, *,
           output_root: Path = RUNS_ROOT, device: str = 'cpu',
-          evaluation_config: dict | None = None) -> Path:
+          evaluation_config: dict | None = None, checkpoint_steps=()) -> Path:
     """Run one experiment and return its artifact directory.
 
     Resume restores learning state but starts a fresh environment episode.
@@ -599,6 +626,10 @@ def train(config: dict[str, Any], resume: Path | None = None, *,
             previous_context = restored.get('evaluation_context')
             if (previous_context is not None or environment_steps > 0 and context is not None) and previous_context != context:
                 raise ValueError('Resume evaluation suite changed; transfer into a fresh run instead')
+        if 'serve_curriculum' in config['environment_kwargs']:
+            env.training_step = environment_steps
+        if config['environment_kwargs'].get('shaping'):
+            env.shaping_step = environment_steps
         if 'curriculum' in config:
             from .curriculum import apply
             apply(env, config['curriculum'], environment_steps)
@@ -750,6 +781,8 @@ def train(config: dict[str, Any], resume: Path | None = None, *,
                 if update_count % settings['checkpoint_every_updates'] == 0:
                     save('latest.pt')
                     save(f'step_{environment_steps:09d}.pt')
+                if any(environment_steps - steps < target <= environment_steps for target in checkpoint_steps):
+                    save(f'step_{environment_steps:09d}.pt')
                 row.update(timing())
                 writer.writerow(row)
                 stream.flush()
@@ -774,6 +807,10 @@ def train(config: dict[str, Any], resume: Path | None = None, *,
                        session_environment_steps=environment_steps - starting_steps,
                        update_count=update_count, early_stopping_streak=early_stopping_streak,
                        best_success_rate=(best_success_rate if math.isfinite(best_success_rate) else None))
+        if 'serve_curriculum' in config['environment_kwargs']:
+            summary['episode_modes'] = workers.mode_counts if workers is not None else env.mode_counts
+        if workers is not None and 'late_practice_probability' in config['environment_kwargs']:
+            summary['late_episode_modes'] = workers.late_counts
         (run / 'summary.json').write_text(json.dumps(summary, indent=2) + '\n')
         print(f"Training stopped: {stop_reason}; "
               f"elapsed={final_timing['elapsed_seconds'] / 60:.1f}min; latest checkpoint saved.",
