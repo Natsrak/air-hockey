@@ -26,14 +26,14 @@ def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def cases(env):
+def cases(env, start=START):
     radius = sum(float(env.physics.model.geom(g).size[0]) for g in ('puck_geom', 'mallet_geom'))
     margin = (radius + max(GAPS)/100) * .5
     low, high = env.serve_x_bounds
     assert low + margin < high - margin
     rows = []
     for i in range(50):
-        seed = START + i
+        seed = start + i
         rng = np.random.default_rng(seed)
         x = rng.uniform(low + margin, high - margin)
         left = rng.uniform(max(env.opponent_bounds[0, 0], 2*env.center_x-env.opponent_bounds[0, 1]), env.center_x)

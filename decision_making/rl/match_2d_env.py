@@ -12,7 +12,7 @@ class Match2DEnv(AirHockeyEnv):
                  opponent_acceleration=7., render_mode=None, workspace=None, vary_serves=False, action_mode="xy", arrival_time_range_s=None,
                  observation_schema="goal_v1", opponent_sensor=None,
                  rejection_penalty_per_second=0., shaping=None, command_interval_ms=0, serve_curriculum=False, late_practice_probability=0.,
-                 drill_schedule=None):
+                 drill_schedule=None, practice_placement=None):
         from .rejection import validate_rate
         self.rejection_penalty_per_second = validate_rate(rejection_penalty_per_second)
         if not all(np.isfinite(v) and v > 0 for v in
@@ -69,6 +69,19 @@ class Match2DEnv(AirHockeyEnv):
         self.late_practice_probability = late_practice_probability
         self.serve_curriculum = serve_curriculum
         self.drill_schedule = drill_schedule
+        self.practice_placement = practice_placement
+        self.practice_rngs = None
+        self.practice_geometry = None
+        if practice_placement is not None:
+            puck_radius = float(self.physics.model.geom('puck_geom').size[0])
+            self.practice_radii = puck_radius + float(self.physics.model.geom('mallet_geom').size[0])
+            reach = self.practice_radii + max(practice_placement['max_gaps_m'])
+            margin = reach * math.sin(math.radians(practice_placement['bearing_deg']))
+            low, high = self.serve_x_bounds
+            self.practice_x_bounds = (low + margin, high - margin)
+            if (low + margin >= high - margin or self.park[1] + reach > self.bounds[1, 1]
+                    or self.park[1] > self.bounds[1, 1]):
+                raise ValueError('Practice placement envelope does not fit the workspace')
         self.training_step = None
         self.mode_counts = {mode: dict(attempts=0, transitions=0) for mode in ('practice','live')}
         self.practice = False
@@ -122,6 +135,10 @@ class Match2DEnv(AirHockeyEnv):
             if seed is not None or self.sensor_rng is None:
                 self.sensor_rng = np.random.default_rng(np.random.SeedSequence(seed, spawn_key=(9321,)))
             self.opponent_sensor = OpponentSensor(self.sensor_settings, self.sensor_rng)
+        self.practice_geometry = None
+        if self.practice_placement is not None and (seed is not None or self.practice_rngs is None):
+            root = np.random.SeedSequence(seed, spawn_key=(9322,))
+            self.practice_rngs = tuple(np.random.default_rng(child) for child in root.spawn(3))
         options = dict(options or {})
         options.setdefault('server', self.np_random.choice(['robot', 'opponent']))
         if self.vary_serves:
@@ -174,8 +191,25 @@ class Match2DEnv(AirHockeyEnv):
                 high = self.center_x
             elif side == 'right':
                 low = self.center_x
-            self.opponent_park = (self.np_random.uniform(low, high) if defender_x is None
+            defender_rng = self.np_random
+            if self.practice_placement is not None and self.training_step is not None:
+                paddle_rng, defender_rng, placement_rng = self.practice_rngs
+                spec = self.practice_placement
+                self._set_serve_x(paddle_rng.uniform(*self.practice_x_bounds))
+                bearing = float(placement_rng.uniform(-spec['bearing_deg'], spec['bearing_deg']))
+                gap = float(placement_rng.uniform(.01, spec['max_gaps_m'][index]))
+                if not spec['varied']:
+                    bearing, gap = 0., .01
+                distance = self.practice_radii + gap
+                angle = math.radians(bearing)
+                options['puck_position'] = (self.park[0] + distance * math.sin(angle),
+                                            self.park[1] + distance * math.cos(angle))
+                self.practice_geometry = dict(phase=index, bearing_deg=bearing, gap_m=gap,
+                                              paddle_x=self.park[0])
+            self.opponent_park = (defender_rng.uniform(low, high) if defender_x is None
                                   else float(defender_x), self.opponent_park[1])
+            if self.practice_geometry is not None:
+                self.practice_geometry['defender_x'] = self.opponent_park[0]
         self.initial_server = options['server']
         if self.events is not None:
             self.events.reset(self.initial_server)
@@ -232,6 +266,8 @@ class Match2DEnv(AirHockeyEnv):
                     if self._finished else None)
         if self.action_mode in ('xy_velocity', 'xy_velocity_time'):
             info.update(command_count=self.command_count, rejected_commands=self.rejected_commands)
+        if self.practice_geometry is not None:
+            info['practice_geometry'] = self.practice_geometry
         info.update(rejection_reasons=dict(self.rejection_reasons), path_length_m=self.path_length_m,
                     stationary_seconds=self.stationary_seconds, contact_count=self.contact_count,
                     contacted=self.contact_count > 0, goal_reward_total=self.goal_reward_total,

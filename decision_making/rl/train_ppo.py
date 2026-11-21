@@ -183,7 +183,7 @@ def _resolve_config(config: dict[str, Any], *, checkpoint=False) -> dict[str, An
         defaults = dict(episode_seconds=30., frame_skip=10, limits=asdict(MotionLimits()),
                         opponent_speed=1.5, opponent_acceleration=7., render_mode=None)
         kwargs = config.get('environment_kwargs', {})
-        if not isinstance(kwargs, dict) or set(kwargs) - (set(defaults) | {'workspace', 'vary_serves', 'action_mode', 'arrival_time_range_s', 'opponent_sensor', 'rejection_penalty_per_second', 'shaping', 'command_interval_ms', 'serve_curriculum', 'late_practice_probability', 'drill_schedule'}):
+        if not isinstance(kwargs, dict) or set(kwargs) - (set(defaults) | {'workspace', 'vary_serves', 'action_mode', 'arrival_time_range_s', 'opponent_sensor', 'rejection_penalty_per_second', 'shaping', 'command_interval_ms', 'serve_curriculum', 'late_practice_probability', 'drill_schedule', 'practice_placement'}):
             raise ValueError('Invalid match environment_kwargs')
         for key in ('workspace', 'vary_serves', 'action_mode', 'arrival_time_range_s'):
             if key in kwargs:
@@ -210,6 +210,21 @@ def _resolve_config(config: dict[str, Any], *, checkpoint=False) -> dict[str, An
             number(schedule['start_probability'], 'start_probability', maximum=1.)
             for speed in schedule['speeds']:
                 number(speed, 'drill speed', maximum=1.)
+        if 'practice_placement' in defaults:
+            spec = defaults['practice_placement']
+            schedule = defaults.get('drill_schedule')
+            if (not schedule or not isinstance(spec, dict)
+                    or set(spec) != {'varied', 'bearing_deg', 'max_gaps_m'}
+                    or type(spec['varied']) is not bool
+                    or not isinstance(spec['max_gaps_m'], list)
+                    or len(spec['max_gaps_m']) != len(schedule['speeds'])
+                    or any(schedule['speeds'])):
+                raise ValueError('Practice placement requires a stationary drill schedule')
+            number(spec['bearing_deg'], 'practice bearing', maximum=89.)
+            for gap in spec['max_gaps_m']:
+                number(gap, 'practice maximum gap', minimum=.01)
+            if config.get('execution', {}).get('rollout_workers', 1) < 2:
+                raise ValueError('Practice placement requires parallel rollout workers')
         if 'late_practice_probability' in defaults:
             number(defaults['late_practice_probability'], 'late_practice_probability', maximum=1.)
             if not defaults.get('serve_curriculum'):
@@ -809,6 +824,8 @@ def train(config: dict[str, Any], resume: Path | None = None, *,
                        best_success_rate=(best_success_rate if math.isfinite(best_success_rate) else None))
         if 'serve_curriculum' in config['environment_kwargs']:
             summary['episode_modes'] = workers.mode_counts if workers is not None else env.mode_counts
+        if workers is not None and 'practice_placement' in config['environment_kwargs']:
+            summary['practice_placement'] = workers.placement_counts
         if workers is not None and 'late_practice_probability' in config['environment_kwargs']:
             summary['late_episode_modes'] = workers.late_counts
         (run / 'summary.json').write_text(json.dumps(summary, indent=2) + '\n')

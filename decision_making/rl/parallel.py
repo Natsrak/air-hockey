@@ -52,6 +52,7 @@ class RolloutWorkers:
         self.completed_steps = completed_steps
         self.track_modes = 'serve_curriculum' in config['environment_kwargs']
         self.mode_counts = {mode: dict(attempts=0, transitions=0) for mode in ('practice','live')}
+        self.placement_counts = {}
         self.late_counts = {k: v.copy() for k,v in self.mode_counts.items()}
         self.returns = np.zeros(count)
         self.lengths = np.zeros(count, dtype=int)
@@ -115,6 +116,15 @@ class RolloutWorkers:
                         late = self.late_counts['practice' if info['serve_practice'] else 'live']
                         late['attempts'] += int(self.lengths[i] == 0)
                         late['transitions'] += 1
+                geometry = info.get('practice_geometry')
+                if geometry is not None and self.lengths[i] == 0:
+                    phase = self.placement_counts.setdefault(geometry['phase'], {'attempts': 0, 'ranges': {}})
+                    phase['attempts'] += 1
+                    for field in ('bearing_deg', 'gap_m', 'paddle_x', 'defender_x'):
+                        value = geometry[field]
+                        limits = phase['ranges'].setdefault(field, [value, value])
+                        limits[0] = min(limits[0], value)
+                        limits[1] = max(limits[1], value)
                 self.lengths[i] += 1
                 if terminated or truncated:
                     completed.append(dict(return_=self.returns[i], length=int(self.lengths[i]),
