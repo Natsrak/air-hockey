@@ -126,12 +126,24 @@ class Match2DEnv(AirHockeyEnv):
         options.setdefault('server', self.np_random.choice(['robot', 'opponent']))
         if self.vary_serves:
             self._set_serve_x(self.np_random.uniform(*self.serve_x_bounds))
+        else:
+            self._set_serve_x(self.serve_x)
         self.release_time = 0.
         self.held_commands = 0
         self.practice = options.pop('serve_practice', False)
         if type(self.practice) is not bool:
             raise ValueError('serve_practice must be a boolean')
+        park_x = options.pop('practice_paddle_x', None)
+        defender_x = options.pop('practice_defender_x', None)
+        for x, bounds in ((park_x, self.serve_x_bounds), (defender_x, self.opponent_bounds[0])):
+            if x is not None and (not self.practice or self.training_step is not None
+                                  or not bounds[0] <= x <= bounds[1]):
+                raise ValueError('Explicit park requires a legal frozen practice placement')
+        if park_x is not None:
+            self._set_serve_x(park_x)
         side = options.pop('defender_side', None)
+        if side is not None and defender_x is not None:
+            raise ValueError('Choose a defender side or an explicit center')
         if side is not None and (side not in ('left', 'right') or not self.practice):
             raise ValueError('defender_side requires a left or right practice placement')
         self.opponent_park = (self.serve_positions['opponent'][0], self.opponent_park[1])
@@ -162,7 +174,8 @@ class Match2DEnv(AirHockeyEnv):
                 high = self.center_x
             elif side == 'right':
                 low = self.center_x
-            self.opponent_park = (self.np_random.uniform(low, high), self.opponent_park[1])
+            self.opponent_park = (self.np_random.uniform(low, high) if defender_x is None
+                                  else float(defender_x), self.opponent_park[1])
         self.initial_server = options['server']
         if self.events is not None:
             self.events.reset(self.initial_server)

@@ -32,6 +32,7 @@ def matches(rows):
 def report(root):
     drills, development, games, modes, replay_notes = [], [], [], [], []
     scores = {}
+    opening_notes = []
     metrics = ('goals','opening_contact','opening_crossing','direct','opponent_save')
     for seed in SEEDS:
         parent = root/'parents'/str(seed)
@@ -60,6 +61,21 @@ def report(root):
         x,y = rep['pair']
         displaced = max(abs(z[5]-y['samples'][0][5]) for z in y['samples'])
         replay_notes.append(f"Seed {seed} lost {len(replay['lost'])} stationary goals and gained {len(replay['gained'])} at {replay['speed']:.0%} speed. The defender saved a crossing on {saved} of the lost keys. On key {y['seed']} ({y['side']}), its lateral displacement reached {displaced:.3f} m. [Matched trajectories](parents/{seed}/matched_replays.json)")
+        reversal = next((cur for prev,cur in zip(y['samples'],y['samples'][1:])
+                         if cur[2] > y['samples'][0][6] * .8 and prev[4]>0>cur[4]),None)
+        if reversal and x['goal']=='opponent':
+            replay_notes.append(f"On that serve the stationary goal came at {x['samples'][-1][0]:.2f} s. With the defender moving, the puck reversed at {reversal[0]:.2f} s with puck x {reversal[1]:.3f} m and defender x {reversal[5]:.3f} m.")
+        for arm in ARMS:
+            pairs = [p for p in replay['final_pairs'] if p['arm'] == arm]
+            idx = next((i for i,p in enumerate(pairs) if p['drill']['goal']=='opponent'),0)
+            pair = pairs[idx]
+            def describe(row):
+                c = row['counts']
+                return '/'.join(str(c.get(k,0)) for k in ('opening_contact','opening_crossing','direct','opponent_save')) + '/' + str(int(row['goal']=='opponent'))
+            drill,match = pair['drill'],pair['match']
+            opening_notes.append([seed,arm,drill['seed'],drill['side'],
+                                  f"{drill['samples'][0][5]:.3f} / {match['samples'][0][5]:.3f}",
+                                  describe(drill),describe(match)])
     def pool(arm):
         return sum((scores[s,arm,'original'] for s in SEEDS),Counter())
     base,treat,parent = [pool(a) for a in (*ARMS,'parent')]
@@ -76,9 +92,23 @@ def report(root):
                 c=scores[seed,arm,name]
                 games.append([name,seed,arm,c['games'],c['goals'],f"{c['goals']/c['games']:.3f}",c['conceded'],c['wins'],
                     f"{c['incoming']}/{c['deliveries']}",c['serve_goals']])
+    final_drills = {arm:sum(r[4] for r in development if r[1]==arm and r[2]==STEPS[-1] and r[3]==100)
+                    for arm in ARMS}
+    stationary_goals, shots, crossings = {}, {}, {}
+    for arm in ARMS:
+        final = [r for r in development if r[1]==arm and r[2]==STEPS[-1]]
+        stationary_goals[arm] = sum(r[4] for r in final if r[3]==0)
+        crossings[arm] = sum(r[6] for r in final if r[3]==100)
+        shots[arm] = sum(r[7] for r in final if r[3]==100)
+    first_speeds = []
+    for seed in SEEDS:
+        rows = [r for r in drills if r[0]==seed]
+        first_speeds.append(next((r[1] for r in rows[1:] if r[2]<rows[0][2]), 'none'))
     header = ['Goals','Touches','Crossings','Projected direct shots','Saves']
     lines=['# Does moving-defender practice improve match scoring?','',decision,'',
            f"On 900 original-opponent matches per condition, the parents scored {parent['goals']} goals, stationary practice scored {base['goals']}, and moving practice scored {treat['goals']}. Treatment improved scoring in {gains}/3 pairs. Wins changed from {base['wins']}/900 to {treat['wins']}/900 and incoming contact changed by {100*diff:+.2f} percentage points.",'',
+           f"Full-speed drill scoring at the last boundary was {final_drills['stationary']}/300 for control and {final_drills['moving']}/300 for treatment. The first measured decline from stationary occurred at {', '.join(first_speeds)} for seeds 601, 602, and 603 respectively.",'',
+           f"At the final boundary, moving practice produced {crossings['moving']} crossings and {shots['moving']} projected direct shots against full-speed defense, compared with {crossings['stationary']} and {shots['stationary']} for control. On the same development serves with the defender stationary, treatment scored {stationary_goals['moving']} goals and control scored {stationary_goals['stationary']}.",'',
            '## Frozen parents on 100 matched serves per setting','',
            *table(['Seed','Defender speed',*header],drills),*replay_notes,'',
            '## Ordinary matches','',
@@ -87,6 +117,9 @@ def report(root):
            '## Phase checkpoints','',
            'Each row uses 100 development serves, balanced by initial defender side. Touches and crossings count opening opportunities. Direct shots project the puck into the goal mouth from midline velocity. Saves count opponent contact on a tracked crossing and can include shots projected wide.','',
            *table(['Seed','Arm','Total steps','Defender %',*header],development),
+           '## Matched opening possessions','',
+           'Each example pairs a full-speed drill with an ordinary robot opening using the same puck start and sensor seed. The defender starts at the sampled drill position or at its usual match position. The replay stops at the first goal or five seconds. Each event string lists touch / crossing / projected direct shots / saves / robot goal. A scoring drill is shown when available in the representative set.','',
+           *table(['Seed','Arm','Replay key','Drill side','Defender x in drill / match (m)','Drill events','Match events'],opening_notes),
            '## Training exposure','',*table(['Seed','Arm','Drill starts','Drill transitions','Match starts','Match transitions'],modes),
            'Each fork restored the full 256,000-step checkpoint. Only the drill schedule and training endpoint changed. Live resets used the parent’s million-step difficulty schedule. Four rollout workers collected 245,760 transitions per actor. Phase checkpoints were fixed in advance. The periodic PPO evaluations, drill development suite, original matches, and faster-opponent matches used separate seed blocks.','']
     (root/'report.md').write_text('\n'.join(lines))
