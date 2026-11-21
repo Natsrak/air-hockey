@@ -118,7 +118,7 @@ class Controller:
                 raise MotionFault('Stale controller telemetry')
             return validate_state(self.state, self.meta, self.workspace), self.reference.state(now)
 
-    def target(self, x, goal=None, arrival_speed=0.):
+    def target(self, x, goal=None, arrival_speed=0., arrival_deadline=None):
         duration = 0.
         if self.timed_mode and len(x) != 2:
             if len(x) != 5:
@@ -150,7 +150,7 @@ class Controller:
                 velocity = (dx*scale, dy*scale)
             else:
                 velocity = (0., 0.)
-        request = (x, y, velocity, duration)
+        request = (x, y, velocity, duration, arrival_deadline)
         with self.lock:
             self.check()
             if not math.isfinite(x) or not self.meta['x_min'] <= x <= self.meta['x_max']:
@@ -158,10 +158,11 @@ class Controller:
             if self.pending is not None or self.queued is not None:
                 return False
             # Do not repeatedly restart an unchanged target (wire resolution 0.01 mm).
-            if (not self.velocity_mode and goal is None and abs(x-self.reference.target) < .00001
+            if (arrival_deadline is None and not self.velocity_mode and goal is None
+                    and abs(x-self.reference.target) < .00001
                     and abs(y-self.y_reference.target) < .00001 and not any(self.arrival_velocity)):
                 return False
-            if (duration == 0 and self.last_request is not None
+            if (arrival_deadline is None and duration == 0 and self.last_request is not None
                     and max(abs(a-b) for a, b in zip(
                         request[:2] + velocity, self.last_request[:2] + self.last_request[2]
                     )) < 1e-10 and self.last_request[3] == 0):
@@ -184,6 +185,26 @@ class Controller:
                     and abs(mallet[1]-y) <= .0005
                     and abs(self.y_reference.target-y) < .00001
                     and abs(mallet[2]) <= .00001 and abs(mallet[3]) <= .00001)
+
+    def search_forward(self, distance_m, duration):
+        """Queue one slow, rest-to-rest move toward +Y from fresh idle telemetry."""
+        with self.lock:
+            (x, y, vx, vy), _ = self.snapshot(self.clock())
+            if (self.pending is not None or self.queued is not None
+                    or self.state.get('moving') is not False or 'move_id' in self.state
+                    or self.state_at <= self.accepted_at or abs(vx) > 1e-5 or abs(vy) > 1e-5):
+                return None
+            lo, hi = self.meta['y_min'], self.meta['y_max']
+            if self.workspace:
+                lo = max(lo, self.workspace['ymin']/1000)
+                hi = min(hi, self.workspace['ymax']/1000)
+            if not self.meta['x_min'] <= x <= self.meta['x_max'] or not lo <= y <= hi:
+                return None
+            target_y = min(y+distance_m, hi)
+            if target_y-y < .001:
+                return None
+            self.queued = (x, target_y, (0., 0.), duration, None)
+            return [x, target_y]
 
     def drain_events(self):
         with self.lock:
@@ -231,6 +252,8 @@ class Controller:
                 self.accepted_at = now
                 self.events.append(dict(event='accepted', id=p['id'], target_x_m=p['x'],
                                         target_y_m=p.get('y', self.meta['defense_y']),
+                                        arrival_speed_m_s=math.hypot(vx, vy),
+                                        arrival_angle_rad=math.atan2(vy, vx) if (vx or vy) else None,
                                         duration_s=duration, requested_duration_s=p.get('duration', 0.), ack_latency_s=now-p['sent']))
                 self.pending = None
             elif message.get('status') in ('DONE', 'PREEMPTED'):
@@ -244,8 +267,16 @@ class Controller:
         if self.pending is not None and now-self.pending['sent'] > self.timeout:
             raise RuntimeError('MOVE acknowledgement timed out; no retry')
         if self.queued is not None and self.pending is None:
-            x, y, velocity, duration = self.queued
+            x, y, velocity, duration, deadline = self.queued
             self.queued = None
+            if deadline is not None:
+                now = self.clock()
+                duration = deadline-now
+                if not .02 <= duration <= 5.:
+                    self.events.append(dict(event='camera_timing_skipped',
+                                            reason='deadline_outside_dispatch_window',
+                                            remaining_ms=duration*1000))
+                    return
             ident = self.client.next_id
             self.client.next_id += 1
             self.pending = dict(id=ident, x=x, y=y, sent=now, velocity=velocity, duration=duration)

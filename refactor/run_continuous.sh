@@ -8,6 +8,8 @@ CAMERA="/dev/video0"
 # Blank uses refactor-intercept/settings.json. Set either for a launcher override.
 TRIGGER_MODE=""  # crossing, approach (no trigger crossing), or visible
 TRIGGER_Y_MM=""
+GOAL_DIRECTED_SPEED_M_S=""  # Blank uses JSON. Set 0.2 to aim at goal, or 0 to disable.
+CAMERA_INTERCEPT_TIMING=""  # Blank uses JSON. Set true for the crossing-mode experiment.
 SECONDS_TO_RUN="0"  # 0 runs until Ctrl+C.
 CLAMP_TO_WORKSPACE="false"
 PREVIEW="false"
@@ -27,6 +29,15 @@ fi
 if [[ -n "$TRIGGER_Y_MM" ]]; then
     options+=(--trigger-y-mm "$TRIGGER_Y_MM")
 fi
+if [[ -n "$GOAL_DIRECTED_SPEED_M_S" ]]; then
+    options+=(--goal-directed-speed-m-s "$GOAL_DIRECTED_SPEED_M_S")
+fi
+case "$CAMERA_INTERCEPT_TIMING" in
+    '') ;;
+    true) options+=(--camera-intercept-timing) ;;
+    false) options+=(--no-camera-intercept-timing) ;;
+    *) printf 'Set CAMERA_INTERCEPT_TIMING to true, false, or blank.\n' >&2; exit 2 ;;
+esac
 
 case "${1:-}" in
     '') ;;

@@ -2,8 +2,10 @@
 from collections import deque
 import errno
 import json
+import math
 from pathlib import Path
 import sys
+import tempfile
 import time
 from types import SimpleNamespace
 import unittest
@@ -96,7 +98,7 @@ class SyntheticCamera:
         image = np.zeros((720, 1280, 3), np.uint8)
         for point in [(275, 195), (1005, 195), (275, 525), (1005, 525), (640, 360)]:
             cv2.circle(image, point, 19, (255, 0, 0), -1)
-        cv2.circle(image, (690, 270), 20, (0, 0, 255), -1)
+        cv2.circle(image, (610, 270), 20, (0, 0, 255), -1)
         _, self.packet = cv2.imencode('.jpg', image)
 
     def open(self):
@@ -112,6 +114,95 @@ class SyntheticCamera:
 
 
 class PipelineTests(unittest.TestCase):
+    def test_live_runner_rejects_model_that_requires_opponent_inputs(self):
+        legacy_model = ROOT.parent / 'decision_making/hardware/models/good/xy_i05_seed202.npz'
+        meta = dict(intercept.Policy(legacy_model).meta, interface='match_2d_velocity_v5',
+                    action_size=4, observation_size=16, observation_schema='opponent_position_v1',
+                    hidden_sizes=[])
+        with tempfile.TemporaryDirectory() as temp:
+            model = Path(temp) / 'opponent.npz'
+            np.savez(model, metadata=json.dumps(meta), w0=np.zeros((4, 16)), b0=np.zeros(4))
+            with patch.object(sys, 'argv', ['intercept.py', str(model), '--control-when-visible']):
+                args = intercept.parse_args()
+            with self.assertRaisesRegex(ValueError, 'Opponent-position inputs are disabled'):
+                intercept.configure(args)
+
+    def test_visible_search_begins_once_and_measured_puck_past_center_ends_trial(self):
+        with patch.object(sys, 'argv', ['intercept.py', '--control-when-visible']):
+            args = intercept.parse_args()
+        policy, settings, _, _ = intercept.configure(args)
+        self.assertAlmostEqual(args.visible_return_y_mm, 674.37)
+        readings = [[.33, .61]]*3 + [None]*5 + [[.33, .61]]*2 + [[.33, .69]]
+        clock = [10.]
+        camera = SimpleNamespace(received=clock[0], max_age_s=.12)
+        def read(divisor):
+            clock[0] += .04
+            camera.received = clock[0]
+            return None
+        camera.read = read
+        controller = SimpleNamespace(
+            heartbeat=lambda: None, check=lambda: None, drain_events=lambda: [],
+            snapshot=lambda now: ((.33, .207645, 0., 0.), (0., 0., 0., 0.)),
+            settled_at=lambda *a: False,
+        )
+        events = []
+        from unittest.mock import Mock
+        controller.target = Mock(return_value=True)
+        controller.search_forward = Mock(return_value=[.33, .232645])
+        with patch.object(intercept.time, 'monotonic', side_effect=lambda: clock[0]), \
+                patch.object(intercept.vision, 'observe', side_effect=[
+                    dict(puck_xy_m=puck, eligible_count=int(puck is not None)) for puck in readings
+                ]):
+            intercept.run_trials(args, policy, policy.meta, camera, {'matrix': np.eye(3)},
+                                 settings, controller, lambda event, **fields: events.append((event, fields)),
+                                 10.45, 10)
+        controller.search_forward.assert_called_once_with(.025, 1)
+        reasons = {fields.get('reason') for _, fields in events}
+        self.assertIn('puck_past_return_line', reasons)
+        self.assertIn('puck_search_reacquired', [name for name, _ in events])
+
+    def test_forward_search_uses_idle_state_and_caps_y(self):
+        peer = SerialPeer()
+        client = client_with(peer)
+        clock = [10.]
+        policy = intercept.Policy(ROOT.parent / 'decision_making/hardware/models/good/xy_i05_seed202.npz')
+        state = dict(STATE, x_mm=330., y_mm=620.)
+        worker = Controller(client, policy.meta, state, workspace=WORKSPACE, clock=lambda: clock[0])
+        self.assertIsNone(worker.search_forward(.025, 1))
+        clock[0] += .05
+        worker.state_at = clock[0]
+        target = worker.search_forward(.025, 1)
+        self.assertAlmostEqual(target[1], policy.meta['y_max'])
+        worker._service(clock[0])
+        self.assertAlmostEqual(peer.sent[-1]['x_mm'], 330)
+        self.assertAlmostEqual(peer.sent[-1]['t_ms'], 1000)
+        self.assertEqual(peer.sent[-1]['v_mm_ms'], 0)
+
+    def test_camera_timing_predicts_first_contact_and_rejects_misses(self):
+        puck = (.33, .86, 0., -1.)
+        self.assertAlmostEqual(intercept.contact_time(puck, (.33, .30), .06, 1.), .50)
+        self.assertIsNone(intercept.contact_time(puck, (.50, .30), .06, 1.))
+        self.assertIsNone(intercept.contact_time(puck, (.33, .30), .06, .4))
+        self.assertIsNone(intercept.contact_time((.33, .86, 0., 1.), (.33, .30), .06, 1.))
+
+    def test_camera_deadline_uses_dispatch_time_and_drops_expired_move(self):
+        peer = SerialPeer()
+        client = client_with(peer)
+        clock = [10.]
+        model = intercept.Policy(ROOT.parent / 'decision_making/hardware/models/good/xy_i05_seed202.npz')
+        worker = Controller(client, model.meta, STATE, workspace=WORKSPACE, clock=lambda: clock[0])
+        self.assertTrue(worker.target([.33, .30], goal=(.33, 1.35), arrival_speed=.2,
+                                      arrival_deadline=10.30))
+        clock[0] = 10.05
+        worker._service(clock[0])
+        self.assertAlmostEqual(peer.sent[-1]['t_ms'], 250)
+        self.assertAlmostEqual(peer.sent[-1]['angle_rad'], math.pi/2)
+        worker.pending = None
+        self.assertTrue(worker.target([.33, .30], arrival_deadline=10.06))
+        worker._service(clock[0])
+        self.assertEqual(len(peer.sent), 1)
+        self.assertEqual(worker.drain_events()[0]['event'], 'camera_timing_skipped')
+
     def test_pico_scan_selects_by_identity_and_rejects_ambiguity(self):
         devices = [
             SimpleNamespace(vid=0x1234, device='/dev/ttyACM0', serial_number='other'),
@@ -222,7 +313,21 @@ class PipelineTests(unittest.TestCase):
         self.assertLess(commands.index('HOME'), commands.index('LIMITS'))
         self.assertLess(commands.index('LIMITS'), commands.index('MOVE'))
         self.assertEqual(commands[-1], 'STOP')
-        self.assertTrue(any(item.get('v_mm_ms', 0) > 0 for item in peer.sent if item['cmd'] == 'MOVE'))
+        moves = [item for item in peer.sent if item['cmd'] == 'MOVE']
+        self.assertEqual(moves[0].get('v_mm_ms', 0), 0)
+        goal_x, goal_y = vision['table']['width_mm']/2, vision['table']['length_mm']
+        aimed = [item for item in moves[1:] if item.get('v_mm_ms', 0) > 0]
+        self.assertTrue(aimed)
+        for item in aimed:
+            self.assertAlmostEqual(item['v_mm_ms'], .2)
+            self.assertAlmostEqual(
+                item['angle_rad'], math.atan2(goal_y-item['y_mm'], goal_x-item['x_mm'])
+            )
+        requests = {item['id']: item for item in aimed}
+        for name, fields in events:
+            if name == 'accepted' and fields['id'] in requests:
+                self.assertAlmostEqual(fields['arrival_angle_rad'], requests[fields['id']]['angle_rad'])
+                self.assertAlmostEqual(fields['arrival_speed_m_s'], .2)
 
     def test_camera_stall_recalibrates_and_rearms_full_pipeline(self):
         args = ['intercept.py', '--execute', '--control-when-visible', '--seconds', '.65']
@@ -299,7 +404,7 @@ class PipelineTests(unittest.TestCase):
         worker = Controller(client, dict(defense_y=.208), STATE, workspace=WORKSPACE,
                             clock=lambda: clock[0])
         worker.pending = dict(id=42, sent=0.)
-        worker.queued = (.3, .208, (0., 0.), 0.)
+        worker.queued = (.3, .208, (0., 0.), 0., None)
 
         def read_without_move_ack():
             clock[0] += .07

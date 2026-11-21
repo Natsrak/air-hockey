@@ -76,6 +76,20 @@ def constrain_target(target, limits):
     return result.tolist()
 
 
+def contact_time(puck, target, radius, horizon):
+    """Seconds to first contact with a paddle at target, on the current puck ray."""
+    dx, dy = puck[0]-target[0], puck[1]-target[1]
+    vx, vy = puck[2], puck[3]
+    speed_squared = vx*vx + vy*vy
+    approach = dx*vx + dy*vy
+    separation = dx*dx + dy*dy - radius*radius
+    discriminant = approach*approach - speed_squared*separation
+    if approach >= 0 or separation <= 0 or discriminant < 0:
+        return None
+    seconds = separation / (-approach + math.sqrt(discriminant))
+    return float(seconds) if 0 < seconds <= horizon else None
+
+
 def run_trials(args, policy, execution, camera, profile, settings, controller, emit, deadline,
                park_timeout):
     m = policy.meta
@@ -94,6 +108,8 @@ def run_trials(args, policy, execution, camera, profile, settings, controller, e
     coast = PuckCoast(args.tracking_grace_ms/1000.)
     start = time.monotonic()
     shot_start = hold_until = centering_since = None
+    search_until = None
+    search_sent = False
     armed = False
     next_decision = start
     while time.monotonic() < deadline:
@@ -155,6 +171,20 @@ def run_trials(args, policy, execution, camera, profile, settings, controller, e
         if now-received > camera.max_age_s:
             raise CameraFault('Puck observation became stale during processing')
         if shot_start is not None and puck is None:
+            if (args.control_when_visible and policy.is_2d and controller and args.occlusion_search_mm
+                    and tracking_age is not None and tracking_age >= args.tracking_grace_ms/1000):
+                if search_until is None:
+                    search_until = now + .5  # Wait briefly for the previous MOVE to settle.
+                if now < search_until:
+                    if not search_sent and reading['eligible_count'] == 0:
+                        target = controller.search_forward(args.occlusion_search_mm/1000,
+                                                           args.occlusion_search_s)
+                        if target is not None:
+                            search_sent = True
+                            search_until = now + args.occlusion_search_s + .25
+                            emit(event='puck_search_started', target_m=target,
+                                 duration_s=args.occlusion_search_s)
+                    continue
             emit(event='trial_lost', outcome='unmeasured', reason='tracking_unavailable',
                  tracking_age_ms=None if tracking_age is None else tracking_age*1000)
             if not args.continuous:
@@ -162,6 +192,7 @@ def run_trials(args, policy, execution, camera, profile, settings, controller, e
             # Stop policy updates; let the last accepted plan finish or be
             # replaced by the existing bounded return-to-center operation.
             shot_start = hold_until = None
+            search_until, search_sent = None, False
             centering_since = now
             armed = False
             tracker = PuckTracker()
@@ -169,10 +200,15 @@ def run_trials(args, policy, execution, camera, profile, settings, controller, e
             emit(event='returning_to_center', target_x_m=policy.mid)
             continue
         if puck is not None:
+            if measured_puck is not None and search_until is not None:
+                if search_sent:
+                    emit(event='puck_search_reacquired', puck_xy_m=measured_puck[:2].tolist())
+                search_until, search_sent = None, False
             if puck[1] >= args.trigger_y_mm/1000+.005:
                 armed = True
             incoming = measured_puck is not None and puck[3] < -.04
-            eligible_start = (puck[1] <= args.trigger_y_mm/1000 if args.control_when_visible
+            eligible_start = (puck[1] <= min(args.trigger_y_mm, args.visible_return_y_mm)/1000
+                              if args.control_when_visible
                               else incoming and (args.start_on_approach or
                                    (armed and puck[1] <= args.trigger_y_mm/1000)))
             if shot_start is None and measured_puck is not None and eligible_start:
@@ -182,6 +218,13 @@ def run_trials(args, policy, execution, camera, profile, settings, controller, e
                 emit(event='shot_started', monotonic_s=shot_start)
             if shot_start is not None:
                 elapsed = now-shot_start
+                if (args.control_when_visible and measured_puck is not None
+                        and measured_puck[1] > args.visible_return_y_mm/1000):
+                    emit(event='trial_complete', outcome='unmeasured', reason='puck_past_return_line',
+                         return_y_mm=args.visible_return_y_mm)
+                    centering_since, shot_start = now, None
+                    emit(event='returning_to_center', target_x_m=policy.mid)
+                    continue
                 if not args.control_when_visible and (elapsed >= m['episode_seconds'] or puck[3] >= 0
                         or (policy.is_2d and puck[1] < execution['y_min']-m['contact_radius'])):
                     emit(event='trial_complete', outcome='unmeasured', reason=('behind_workspace' if policy.is_2d and puck[1] < execution['y_min']-m['contact_radius'] else 'horizon_or_outgoing_puck'))
@@ -195,8 +238,9 @@ def run_trials(args, policy, execution, camera, profile, settings, controller, e
                     hold_until = now+min(.5, (puck[1]-m['defense_y'])/max(.04, -puck[3])+.10)
                     emit(event='holding_final_target', until_monotonic_s=hold_until)
                     continue
-                if args.control_when_visible and puck[1] > args.trigger_y_mm/1000:
-                    # Keep tracking the entire table; no policy targets above the trigger.
+                if (args.control_when_visible
+                        and puck[1] > min(args.trigger_y_mm, args.visible_return_y_mm)/1000):
+                    # Keep tracking, but wait for a measurement before ending the trial.
                     continue
                 if now >= next_decision:
                     late = now-next_decision
@@ -218,7 +262,23 @@ def run_trials(args, policy, execution, camera, profile, settings, controller, e
                         target = constrain_target(target, execution)
                     if time.monotonic()-received > camera.max_age_s:
                         raise CameraFault('Puck observation became stale during inference')
-                    queued = controller.target(target, **policy_move_options) if controller else False
+                    timing = {}
+                    move_options = policy_move_options
+                    if args.camera_intercept_timing:
+                        eta = (contact_time(measured_puck, target, m['contact_radius'],
+                                            min(5., m['episode_seconds']-elapsed))
+                               if measured_puck is not None else None)
+                        timing['predicted_contact_s'] = eta
+                        if eta is None:
+                            timing['timing_skipped'] = ('no_fresh_puck_measurement' if measured_puck is None
+                                                        else 'no_future_contact_with_target')
+                        else:
+                            deadline_at = received + eta - args.camera_timing_lead_ms/1000
+                            move_options = dict(policy_move_options, arrival_deadline=deadline_at)
+                            if deadline_at-time.monotonic() < .02:
+                                timing['timing_skipped'] = 'contact_too_soon'
+                    queued = (controller.target(target, **move_options)
+                              if controller and 'timing_skipped' not in timing else False)
                     entry = dict(event='decision', monotonic_s=now, elapsed_s=elapsed,
                                  target_clamped=target != requested_target,
                                  requested_target_m=requested_target,
@@ -226,7 +286,7 @@ def run_trials(args, policy, execution, camera, profile, settings, controller, e
                                  tracking_age_ms=tracking_age*1000,
                                  observation=observation.tolist(), action=action, target_x_m=target[0] if policy.is_2d else target,
                                  frame_age_ms=(now-received)*1000, queued=queued,
-                                 decision_lateness_ms=late*1000)
+                                 decision_lateness_ms=late*1000, **timing)
                     entry['inference_ms'] = inference_ms
                     if getattr(policy, 'timed_mode', False):
                         entry['requested_duration_s'] = target[4]
@@ -239,7 +299,8 @@ class Diagnostics:
     PADDLE_ONLY_EVENTS = {
         'ready', 'trial_aborted', 'motion_fault', 'motion_paused', 'stop_failed',
         'waiting_for_pico_usb', 'pico_usb_lost', 'pico_usb_restored', 'session_failed',
-        'automatic_rehome', 'automatic_rehome_complete',
+        'automatic_rehome', 'automatic_rehome_complete', 'puck_search_started',
+        'puck_search_reacquired',
     }
 
     def __init__(self, path, print_decisions, paddle_only=False):
@@ -271,8 +332,11 @@ class Diagnostics:
                            allow_nan=False)
         if show:
             if event == 'ready' and (self.paddle_only or not self.print_decisions):
+                timing = ' · camera timing' if fields.get('camera_intercept_timing') else ''
+                line = (f'return line {fields["visible_return_y_mm"]:g} mm' if fields['trigger_mode'] == 'visible'
+                        else f'trigger {fields["trigger_y_mm"]:g} mm')
                 print(f'READY · {Path(fields["model"]).name} · {fields["trigger_mode"]} '
-                      f'· trigger {fields["trigger_y_mm"]:g} mm', flush=True)
+                      f'· {line}{timing}', flush=True)
             else:
                 print(entry, flush=True)
         if self.log:
@@ -304,11 +368,11 @@ def parse_args():
     parser.add_argument('--log', type=Path)
     parser.add_argument('--validate', action='store_true', help='Validate JSON and model without opening devices')
     for name in ('execute', 'continuous', 'preview', 'clamp-to-workspace', 'print-decisions',
-                 'paddle-only'):
+                 'paddle-only', 'camera-intercept-timing'):
         flags = parser.add_mutually_exclusive_group()
         flags.add_argument(f'--{name}', action='store_true', default=None)
         flags.add_argument(f'--no-{name}', dest=name.replace('-', '_'), action='store_false')
-    for name in ('seconds', 'trigger-y-mm', 'tracking-grace-ms'):
+    for name in ('seconds', 'trigger-y-mm', 'tracking-grace-ms', 'camera-timing-lead-ms'):
         parser.add_argument(f'--{name}', type=float)
     trigger = parser.add_mutually_exclusive_group()
     trigger.add_argument('--trigger-mode', choices=('crossing', 'visible', 'approach'))
@@ -322,6 +386,15 @@ def parse_args():
 
 def configure(args):
     settings = json.loads(args.config.read_text())
+    if args.camera_intercept_timing is None:
+        args.camera_intercept_timing = settings.get('camera_intercept_timing', False)
+    if args.camera_timing_lead_ms is None:
+        args.camera_timing_lead_ms = settings.get('camera_timing_lead_ms', 5)
+    if type(args.camera_intercept_timing) is not bool:
+        raise ValueError('camera_intercept_timing must be true or false')
+    if (type(args.camera_timing_lead_ms) not in (int, float)
+            or not 0 <= args.camera_timing_lead_ms <= 100):
+        raise ValueError('camera_timing_lead_ms must be between 0 and 100')
     for key in ('execute', 'preview', 'continuous', 'clamp_to_workspace', 'print_decisions',
                 'seconds', 'trigger_y_mm', 'tracking_grace_ms', 'goal_directed_speed_m_s', 'trigger_mode'):
         if getattr(args, key) is None:
@@ -351,7 +424,10 @@ def configure(args):
         args.log = base / settings['log']
     policy = Policy(args.model)
     if policy.observation_size == 16:
-        raise ValueError('Opponent-position models require an opponent sensor unavailable in this pipeline')
+        raise ValueError('Opponent-position inputs are disabled. Select an 8- or 12-input model.')
+    if args.camera_intercept_timing and (args.trigger_mode != 'crossing' or not policy.is_2d
+                                        or policy.timed_mode):
+        raise ValueError('Camera intercept timing requires crossing mode and a 2D model without model timing')
     if policy.meta.get('action_size', 1 if not policy.is_2d else 2) != (
         5 if policy.timed_mode else 4 if policy.velocity_mode else 2 if policy.is_2d else 1
     ):
@@ -374,6 +450,17 @@ def configure(args):
         camera['camera']['source'] = args.source
     args.downsample = camera['camera']['downsample'] if args.downsample is None else args.downsample
     table = camera['table']
+    return_y = settings.get('visible_return_y_mm')
+    args.visible_return_y_mm = table['length_mm']/2 if return_y is None else return_y
+    if (type(args.visible_return_y_mm) not in (int, float)
+            or not 0 < args.visible_return_y_mm < table['length_mm']):
+        raise ValueError('visible_return_y_mm must be null or a position inside the rink')
+    args.occlusion_search_mm = settings.get('occlusion_search_mm', 25)
+    args.occlusion_search_s = settings.get('occlusion_search_s', 1)
+    if (type(args.occlusion_search_mm) not in (int, float) or not 0 <= args.occlusion_search_mm <= 100
+            or type(args.occlusion_search_s) not in (int, float) or not .25 <= args.occlusion_search_s <= 3
+            or args.occlusion_search_mm/args.occlusion_search_s > 50):
+        raise ValueError('Occlusion search requires 0–100 mm, 0.25–3 seconds, and at most 50 mm/s average')
     meta = policy.meta
     line_mm = camera['zone_dots']['end_offset_mm']
     if abs(line_mm - meta['defense_y'] * 1000) > .1:
@@ -486,7 +573,9 @@ def run(args, policy, vision_cfg, motors, home_cfg, limits, emit):
              vision_settings=vision_cfg, downsample=args.downsample,
              execute=args.execute, trigger_mode=args.trigger_mode, trigger_y_mm=args.trigger_y_mm,
              execution_limits=execution, clamp_to_workspace=args.clamp_to_workspace,
-             goal_directed_speed_m_s=args.goal_directed_speed_m_s)
+             goal_directed_speed_m_s=args.goal_directed_speed_m_s,
+             camera_intercept_timing=args.camera_intercept_timing,
+             visible_return_y_mm=args.visible_return_y_mm)
         if args.seconds:
             deadline = time.monotonic() + args.seconds
         while time.monotonic() < deadline:
