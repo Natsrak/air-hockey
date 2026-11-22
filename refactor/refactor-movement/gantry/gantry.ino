@@ -23,6 +23,7 @@
 bool core1_disable_systick = true;
 
 static Limits lim = {DEFAULT_V_MAX, DEFAULT_A_MAX, X_MIN, X_MAX, Y_MIN, Y_MAX, DEFAULT_AX_MAX, DEFAULT_AY_MAX};
+static float activeYFloor = NAN;   // Applies to STOP for the current MOVE too.
 
 // Core 1 runs `running` until submitted.startUs, then `submitted`
 static Trajectory running, submitted;
@@ -121,6 +122,14 @@ static void cmdMove(JsonDocument &d, long id, uint64_t rxUs) {
   float heading = d["angle_rad"] | 0.0f;
   Vec2 vGoal = {speed * cosf(heading), speed * sinf(heading)};
   float tMs = d["t_ms"] | 0.0f;  // after receipt; 0 or absent = as fast as possible
+  Limits moveLimits=lim;
+  if (!d["min_y_mm"].isNull()) {
+    const float floor=d["min_y_mm"].as<float>();
+    if (!d["min_y_mm"].is<float>() || !isfinite(floor) || floor<lim.yMin || floor>=lim.yMax)
+      return reply(id, "ERROR", "invalid_move_y_floor");
+    moveLimits.yMin=floor;
+    moveLimits.strictYMin=true;
+  }
 
   Vec2 p0, v0;
   uint64_t start = handoff(&p0, &v0);
@@ -130,8 +139,9 @@ static void cmdMove(JsonDocument &d, long id, uint64_t rxUs) {
     if (T <= 0) return reply(id, "ERROR", "too_late");
   }
   Trajectory tr = {};
-  PlanResult r = planMove(p0, v0, goal, vGoal, T, lim, &tr);
+  PlanResult r = planMove(p0, v0, goal, vGoal, T, moveLimits, &tr);
   if (r != PLAN_OK) return reply(id, "ERROR", planResultName(r));
+  activeYFloor=moveLimits.strictYMin ? moveLimits.yMin : NAN;
   commit(tr, start, id);
 
   JsonDocument out;
@@ -153,7 +163,12 @@ static void cmdStop(long id, bool preserveLimitRecovery) {
   Vec2 p, v;
   uint64_t start = handoff(&p, &v);
   Trajectory tr = {};
-  if (planStop(p, v, lim, &tr) != PLAN_OK) {
+  Limits stopLimits=lim;
+  if (isfinite(activeYFloor)) {
+    stopLimits.yMin=activeYFloor;
+    stopLimits.strictYMin=true;
+  }
+  if (planStop(p, v, stopLimits, &tr) != PLAN_OK) {
     // Braking straight would hit a wall; the current path already ends
     // stopped inside the walls, so let it finish
     return reply(id, "ERROR", "stop_leaves_bounds");
@@ -234,6 +249,7 @@ static void cmdConfig(long id) {
   d["limit_recovery"] = "home_only";
   d["limit_safety_revision"] = 2;
   d["limit_debounce_us"] = limit_safety::NORMAL_DEBOUNCE_US;
+  d["move_y_floor"] = true;
   d["homing_config"] = home_settings::DIGEST;
   send(d);
 }
@@ -269,6 +285,7 @@ static void checkLimitTrip() {
   moveId = -1;
   homed = false;
   positionSource="unknown";
+  activeYFloor=NAN;
   lastLimitMask=trip;
   if (limit_safety::shouldRecover(homeBusy(),recoveryFailed,motionFaults()) && home_settings::ENABLED) {
     // Keep the IRQ latch asserted while the ORIGINAL contact bounces. Do not
@@ -337,6 +354,7 @@ static void cmdHome(long id) {
   if (motionFaults()) return reply(id,"ERROR","step_timing_fault");
   if (!motionHomeStart()) return reply(id,"ERROR","homing_busy");
   automaticLimitHome=false; recoveryFailed=false;
+  activeYFloor=NAN;
   lastHomeError=nullptr; recoveryPhase="manual_homing";
   homed=false; positionSource="unknown"; moveId=-1; homeCommandId=id; homeCommandPending=true;
   reply(id,"ACCEPTED");

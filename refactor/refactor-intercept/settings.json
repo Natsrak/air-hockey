@@ -4,6 +4,7 @@
   "preview": false,
   "continuous": true,
   "clamp_to_workspace": false,
+  "min_motion_y_mm": null,
   "trigger_mode": "visible",
   "trigger_y_mm": 877.57,
   "visible_return_y_mm": null,

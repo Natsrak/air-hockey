@@ -34,7 +34,7 @@ def read_frame(camera, divisor):
 
 
 def verify_workspace(meta, workspace):
-    if (meta.get('interface') == 'interception_2d_v3' or meta.get('action_size') in (4, 5)):
+    if meta.get('interface') == 'interception_2d_v3' or meta.get('action_size') in (2, 4, 5):
         if workspace['ymin'] > meta['y_min']*1000+.1 or workspace['ymax'] < meta['y_max']*1000-.1:
             raise ValueError('Firmware workspace does not contain trained XY bounds')
     if (workspace['xmin'] > meta['x_min']*1000+.1
@@ -49,7 +49,7 @@ def runtime_limits(meta, workspace, clamp=False):
     if not clamp:
         verify_workspace(meta, workspace)
         return dict(meta)
-    if meta.get('interface') != 'interception_2d_v3' and meta.get('action_size') not in (4, 5):
+    if meta.get('interface') != 'interception_2d_v3' and meta.get('action_size') not in (2, 4, 5):
         raise ValueError('Workspace clamping requires a 2D policy')
     result = dict(meta)
     for axis in ('x', 'y'):
@@ -76,6 +76,21 @@ def constrain_target(target, limits):
     return result.tolist()
 
 
+def apply_motion_y_floor(execution, workspace, config, floor_mm):
+    if floor_mm is None:
+        return execution
+    if config.get('move_y_floor') is not True:
+        raise RuntimeError('Pico firmware must support move_y_floor to enforce min_motion_y_mm')
+    if not workspace['ymin'] <= floor_mm < workspace['ymax']:
+        raise ValueError('min_motion_y_mm must be inside the Pico workspace')
+    floor_m = floor_mm/1000
+    result = dict(execution, y_min=max(execution['y_min'], floor_m),
+                  defense_y=max(execution['defense_y'], floor_m), min_motion_y_mm=floor_mm)
+    if result['y_min'] >= result['y_max'] or result['defense_y'] > result['y_max']:
+        raise ValueError('min_motion_y_mm leaves no usable model workspace or parking point')
+    return result
+
+
 def contact_time(puck, target, radius, horizon):
     """Seconds to first contact with a paddle at target, on the current puck ray."""
     dx, dy = puck[0]-target[0], puck[1]-target[1]
@@ -94,7 +109,7 @@ def run_trials(args, policy, execution, camera, profile, settings, controller, e
                park_timeout):
     m = policy.meta
     table = settings['table']
-    center = [policy.mid, m['defense_y']] if policy.is_2d else policy.mid
+    center = [policy.mid, execution['defense_y']] if policy.is_2d else policy.mid
     min_y_m = 0. if policy.is_2d else m['defense_y'] + .100
     matrix = vision.tracking_matrix(profile['matrix'], args.downsample)
     hsv = vision.detector_settings(settings['hsv'], args.downsample)
@@ -258,7 +273,7 @@ def run_trials(args, policy, execution, camera, profile, settings, controller, e
                     inference_ms = (time.monotonic()-inference_start)*1000
                     target = policy.target(action)
                     requested_target = target
-                    if args.clamp_to_workspace:
+                    if args.clamp_to_workspace or 'min_motion_y_mm' in execution:
                         target = constrain_target(target, execution)
                     if time.monotonic()-received > camera.max_age_s:
                         raise CameraFault('Puck observation became stale during inference')
@@ -450,6 +465,11 @@ def configure(args):
         camera['camera']['source'] = args.source
     args.downsample = camera['camera']['downsample'] if args.downsample is None else args.downsample
     table = camera['table']
+    args.min_motion_y_mm = settings.get('min_motion_y_mm')
+    floor = args.min_motion_y_mm
+    if floor is not None and (not policy.is_2d or type(floor) not in (int, float)
+                              or not 0 <= floor < table['length_mm']):
+        raise ValueError('min_motion_y_mm must be null or a Y position inside the rink for a 2D policy')
     return_y = settings.get('visible_return_y_mm')
     args.visible_return_y_mm = table['length_mm']/2 if return_y is None else return_y
     if (type(args.visible_return_y_mm) not in (int, float)
@@ -463,7 +483,8 @@ def configure(args):
         raise ValueError('Occlusion search requires 0–100 mm, 0.25–3 seconds, and at most 50 mm/s average')
     meta = policy.meta
     line_mm = camera['zone_dots']['end_offset_mm']
-    if abs(line_mm - meta['defense_y'] * 1000) > .1:
+    # Match v4 uses absolute XY observations and a separate parking reference.
+    if meta['interface'] != 'match_2d_v4' and abs(line_mm - meta['defense_y'] * 1000) > .1:
         raise ValueError(f'Camera defensive line {line_mm:g} mm differs from model {meta["defense_y"]*1000:g} mm')
     if not line_mm + 120 < args.trigger_y_mm < table['length_mm']:
         raise ValueError('Trigger must be ahead of the exclusion zone and inside the rink')
@@ -494,9 +515,13 @@ def check_camera(camera, args):
         raise CameraFault('Camera could not supply a fresh frame')
 
 
-def arm_motion(client, policy, workspace, settings):
-    center = [policy.mid, policy.meta['defense_y']]
-    return movement.move(client, center, workspace, settings['park_timeout_s'])
+def arm_motion(client, policy, execution, workspace, settings):
+    center = [policy.mid, execution['defense_y']]
+    state = movement.move(client, center, workspace, settings['park_timeout_s'])
+    floor = execution.get('min_motion_y_mm')
+    if floor is not None and state['y_mm'] < floor-.001:
+        raise RuntimeError(f'Parked Y {state["y_mm"]} mm is below the configured {floor} mm floor')
+    return state
 
 
 def prepare_recovery(client, workspace, settings):
@@ -554,6 +579,7 @@ def run(args, policy, vision_cfg, motors, home_cfg, limits, emit):
             firmware, workspace = movement.configuration(client, motors)
             homing.verify_config(firmware, home_cfg)
             execution = runtime_limits(policy.meta, workspace, args.clamp_to_workspace)
+            execution = apply_motion_y_floor(execution, workspace, firmware, args.min_motion_y_mm)
             emit('firmware_config', config=firmware, switches=homing.switches(client))
             emit('homing')
             motion_authorized = True
@@ -564,7 +590,7 @@ def run(args, policy, vision_cfg, motors, home_cfg, limits, emit):
         deadline = math.inf
         if client:
             movement.set_motion_limits(client, limits, workspace, motors)
-            initial = arm_motion(client, policy, workspace, motors)
+            initial = arm_motion(client, policy, execution, workspace, motors)
             emit('parked', state=initial)
             controller = Controller(client, execution, initial, motors['watchdog_ms']/1000,
                                     workspace=workspace, stream_hz=motors['stream_hz'])
@@ -610,6 +636,8 @@ def run(args, policy, vision_cfg, motors, home_cfg, limits, emit):
                             homing.verify_config(config, home_cfg)
                             if current_workspace != workspace:
                                 raise RuntimeError('Pico workspace changed after reconnect')
+                            if args.min_motion_y_mm is not None and config.get('move_y_floor') is not True:
+                                raise RuntimeError('Pico firmware no longer supports min_motion_y_mm')
                             rehome_after_reset(client, workspace, home_cfg, deadline, emit)
                             prepare_recovery(client, workspace, motors)
                             movement.set_motion_limits(client, limits, workspace, motors)
@@ -627,7 +655,7 @@ def run(args, policy, vision_cfg, motors, home_cfg, limits, emit):
                         break
                     if client:
                         try:
-                            initial = arm_motion(client, policy, workspace, motors)
+                            initial = arm_motion(client, policy, execution, workspace, motors)
                         except Exception:
                             client.stop()
                             raise

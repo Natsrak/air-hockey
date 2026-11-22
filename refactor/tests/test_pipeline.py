@@ -114,6 +114,47 @@ class SyntheticCamera:
 
 
 class PipelineTests(unittest.TestCase):
+    def test_motion_y_floor_clamps_targets_and_is_sent_to_pico(self):
+        model = ROOT.parent / 'decision_making/hardware/models/good/xy_i05_seed202.npz'
+        meta = intercept.Policy(model).meta
+        limits = intercept.runtime_limits(meta, WORKSPACE, clamp=True)
+        with self.assertRaisesRegex(RuntimeError, 'must support move_y_floor'):
+            intercept.apply_motion_y_floor(limits, WORKSPACE, {}, 66)
+        execution = intercept.apply_motion_y_floor(limits, WORKSPACE, {'move_y_floor': True}, 66)
+        self.assertLess(limits['y_min'], .066)
+        target = intercept.constrain_target([.33, .063], execution)
+        self.assertEqual(target, [.33, .066])
+        peer = SerialPeer()
+        worker = Controller(client_with(peer), execution, STATE, workspace=WORKSPACE)
+        self.assertTrue(worker.target(target))
+        worker._service(worker.clock())
+        self.assertEqual(peer.sent[-1]['min_y_mm'], 66)
+        self.assertAlmostEqual(peer.sent[-1]['y_mm'], 66)
+
+    def test_match_v4_maps_two_actions_to_xy_motion(self):
+        legacy_model = ROOT.parent / 'decision_making/hardware/models/good/xy_i05_seed202.npz'
+        meta = dict(intercept.Policy(legacy_model).meta, interface='match_2d_v4',
+                    action_size=2, observation_size=12, observation_schema='goal_v1', hidden_sizes=[])
+        meta['defense_y'] = .066
+        with tempfile.TemporaryDirectory() as temp:
+            model = Path(temp) / 'match.npz'
+            np.savez(model, metadata=json.dumps(meta), w0=np.zeros((2, 12)), b0=np.zeros(2))
+            with patch.object(sys, 'argv', ['intercept.py', str(model), '--execute']):
+                args = intercept.parse_args()
+            policy, _, _, _ = intercept.configure(args)
+        execution = intercept.runtime_limits(policy.meta, WORKSPACE)
+        self.assertEqual(execution['defense_y'], .066)
+        peer = SerialPeer()
+        worker = Controller(client_with(peer), execution, STATE, workspace=WORKSPACE)
+        observation = policy.observation((.3, .5, 0., -.5), (.3, .2, 0., 0.), None, 0.)
+        np.testing.assert_array_equal(observation[-4:], np.zeros(4))
+        xy = policy.target(policy.predict(observation))
+        self.assertTrue(worker.target(xy))
+        worker._service(worker.clock())
+        self.assertAlmostEqual(peer.sent[-1]['x_mm'], 331.47)
+        self.assertAlmostEqual(peer.sent[-1]['y_mm'], 347.345)
+        self.assertEqual(peer.sent[-1]['v_mm_ms'], 0)
+
     def test_live_runner_rejects_model_that_requires_opponent_inputs(self):
         legacy_model = ROOT.parent / 'decision_making/hardware/models/good/xy_i05_seed202.npz'
         meta = dict(intercept.Policy(legacy_model).meta, interface='match_2d_velocity_v5',

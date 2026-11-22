@@ -54,13 +54,14 @@ static float maxAbsAcc(const float m[4], float L) {
   return fmaxf(fabsf(2 * m[2]), fabsf(2 * m[2] + 6 * m[3] * L));
 }
 
-static bool inside(float v, float lo, float hi) {
-  return v >= lo - BOUND_TOL && v <= hi + BOUND_TOL;
+static bool inside(float v, float lo, float hi, float lowerTol) {
+  return v >= lo - lowerTol && v <= hi + BOUND_TOL;
 }
 
 // Checks the ends and every interior turning point (roots of p'(s) = 0)
-static bool inRange(const float m[4], float L, float lo, float hi) {
-  if (!inside(cubicAt(m, 0), lo, hi) || !inside(cubicAt(m, L), lo, hi)) return false;
+static bool inRange(const float m[4], float L, float lo, float hi, float lowerTol=BOUND_TOL) {
+  if (!inside(cubicAt(m, 0), lo, hi, lowerTol) ||
+      !inside(cubicAt(m, L), lo, hi, lowerTol)) return false;
   float qa = 3 * m[3], qb = 2 * m[2], qc = m[1];
   float roots[2];
   int nr = 0;
@@ -77,7 +78,7 @@ static bool inRange(const float m[4], float L, float lo, float hi) {
   }
   for (int i = 0; i < nr; i++) {
     float s = roots[i];
-    if (s > 0 && s < L && !inside(cubicAt(m, s), lo, hi)) return false;
+    if (s > 0 && s < L && !inside(cubicAt(m, s), lo, hi, lowerTol)) return false;
   }
   return true;
 }
@@ -97,7 +98,8 @@ static PlanResult checkPiece(const Piece &pc, const Limits &lim) {
     return PLAN_TOO_HARD;
   if (maxAbsAcc(mx, L) > lim.axMax * LIMIT_TOL || maxAbsAcc(my, L) > lim.ayMax * LIMIT_TOL)
     return PLAN_TOO_HARD;
-  if (!inRange(mx, L, lim.xMin, lim.xMax) || !inRange(my, L, lim.yMin, lim.yMax))
+  if (!inRange(mx, L, lim.xMin, lim.xMax) ||
+      !inRange(my, L, lim.yMin, lim.yMax, lim.strictYMin ? 0.001f : BOUND_TOL))
     return PLAN_OUT_OF_BOUNDS;
   return PLAN_OK;
 }

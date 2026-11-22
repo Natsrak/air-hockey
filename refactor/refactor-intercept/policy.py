@@ -6,11 +6,22 @@ from observations import encode_observation
 
 
 class Policy:
+    POSITION_2D_INTERFACES = ('interception_2d_v3', 'match_2d_v4')
+
     def __init__(self, path):
         with np.load(str(path), allow_pickle=False) as data:
             self.meta = json.loads(str(data['metadata'].item()))
-            if self.meta.get('format_version') != 1 or self.meta.get('interface') not in ('interception_1d_v3', 'interception_2d_v3', 'interception_2d_velocity_v5', 'return_2d_velocity_v5', 'match_2d_velocity_v5', 'interception_2d_velocity_time_v6', 'return_2d_velocity_time_v6', 'match_2d_velocity_time_v6'):
-                raise ValueError('Unsupported policy artifact')
+            supported = self.POSITION_2D_INTERFACES + (
+                'interception_1d_v3', 'interception_2d_velocity_v5', 'return_2d_velocity_v5',
+                'match_2d_velocity_v5', 'interception_2d_velocity_time_v6',
+                'return_2d_velocity_time_v6', 'match_2d_velocity_time_v6',
+            )
+            if self.meta.get('format_version') != 1 or self.meta.get('interface') not in supported:
+                raise ValueError(
+                    f'Unsupported policy artifact {path} '
+                    f'(format_version={self.meta.get("format_version")!r}, '
+                    f'interface={self.meta.get("interface")!r})'
+                )
             self.layers = [(data['w'+str(i)].copy(), data['b'+str(i)].copy())
                            for i in range(len(self.meta['hidden_sizes'])+1)]
         self.timed_mode = self.meta['interface'].endswith('_velocity_time_v6')
@@ -18,8 +29,12 @@ class Policy:
             from actions import validate_arrival_time_range
             validate_arrival_time_range(self.meta['arrival_time_range_s'])
         self.velocity_mode = self.timed_mode or self.meta['interface'].endswith('_velocity_v5')
-        self.is_2d = self.velocity_mode or self.meta['interface'] == 'interception_2d_v3'
+        self.is_2d = self.velocity_mode or self.meta['interface'] in self.POSITION_2D_INTERFACES
+        if self.meta['interface'] == 'match_2d_v4':
+            self.meta.setdefault('action_size', 2)
         self.observation_size = self.meta.get('observation_size', 8)
+        if self.meta['interface'] == 'match_2d_v4' and self.observation_size not in (12, 16):
+            raise ValueError('match_2d_v4 requires 12 or 16 observations')
         schema = self.meta.get('observation_schema', 'goal_v1' if self.observation_size == 12 else 'sensor_v1')
         if {'sensor_v1': 8, 'goal_v1': 12, 'opponent_position_v1': 16}.get(schema) != self.observation_size:
             raise ValueError('Invalid observation schema')

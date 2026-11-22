@@ -59,7 +59,7 @@ def validate_state(state, meta, workspace=None):
                 and workspace['ymin']-.1 <= values[1] <= workspace['ymax']+.1):
             raise RuntimeError('Gantry outside firmware workspace')
         return (x, y, values[2], values[3])
-    if not meta['x_min']-.0001 <= x <= meta['x_max']+.0001 or (not meta['y_min']-.0001 <= y <= meta['y_max']+.0001 if (meta.get('interface') == 'interception_2d_v3' or meta.get('action_size') in (4, 5)) else abs(y-meta['defense_y']) > .002):
+    if not meta['x_min']-.0001 <= x <= meta['x_max']+.0001 or (not meta['y_min']-.0001 <= y <= meta['y_max']+.0001 if (meta.get('interface') == 'interception_2d_v3' or meta.get('action_size') in (2, 4, 5)) else abs(y-meta['defense_y']) > .002):
         raise RuntimeError('Gantry outside trained defensive segment')
     return (x, y, values[2], values[3])  # mm/ms is numerically m/s
 
@@ -76,7 +76,7 @@ class Controller:
         self.workspace = dict(workspace) if workspace is not None else None
         validate_state(initial_state, meta, self.workspace)
         self.reference = Reference(initial_state['x_mm']/1000)
-        self.is_2d = (meta.get('interface') == 'interception_2d_v3' or meta.get('action_size') in (4, 5))
+        self.is_2d = (meta.get('interface') == 'interception_2d_v3' or meta.get('action_size') in (2, 4, 5))
         self.y_reference = Reference(initial_state['y_mm']/1000)
         self.state = initial_state
         self.state_at = self.heartbeat_at = clock()
@@ -283,6 +283,8 @@ class Controller:
             packet = dict(id=ident, cmd='MOVE', x_mm=x*1000,
                             y_mm=y*1000, v_mm_ms=math.hypot(*velocity),
                             angle_rad=math.atan2(velocity[1], velocity[0]) if any(velocity) else 0., t_ms=duration*1000)
+            if 'min_motion_y_mm' in self.meta:
+                packet['min_y_mm'] = self.meta['min_motion_y_mm']
             if not self.velocity_mode and not any(velocity):
                 packet.pop('angle_rad')
             self._send(packet)

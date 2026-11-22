@@ -21,6 +21,7 @@ struct Limits {
   float vMax, aMax;                // per motor
   float xMin, xMax, yMin, yMax;    // mallet center
   float axMax = 1e30f, ayMax = 1e30f; // optional Cartesian acceleration limits
+  bool strictYMin = false;         // optional per-MOVE lower path bound
 };
 
 // p(s) = c[0] + c[1] s + c[2] s^2 + c[3] s^3, s = t - t0, for t0 <= t < t1
