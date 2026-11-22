@@ -63,6 +63,9 @@ def aggregate(records):
         for key in ('path_length_m', 'stationary_seconds', 'contact_count', 'goal_reward_total', 'rejection_penalty_total'):
             if all(key in r for r in records):
                 result['mean_'+key] = mean(key)
+    elif 'outcome' in records[0]:
+        result['opponent_back_wall_rate'] = float(np.mean([
+            row['outcome'] == 'opponent_back_wall' for row in records]))
     if 'scenario' in records[0]:
         result.update(mean_contact_count=mean('contact_count'),
                       command_rejection_rate=sum(r['rejected_commands'] for r in records)/max(1, sum(r['command_count'] for r in records)))

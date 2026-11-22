@@ -36,6 +36,9 @@ def resolve_campaign(path):
     if c.get('workflow', {}).get('type') == 'fixed-comparison':
         from .feasible_comparison import resolve
         return resolve(c)
+    if c.get('workflow', {}).get('type') == 'return-back-wall':
+        from .return_campaign import resolve
+        return resolve(c)
     scratch_match = c.get('workflow', {}).get('type') == 'match-scratch'
     for key in (() if scratch_match else ('interception', 'return')):
         stage = c[key]
@@ -121,6 +124,9 @@ def stage_result(root, stage):
 
 
 def build_tasks(c, root, stage):
+    if c.get('workflow', {}).get('type') == 'return-back-wall':
+        from .return_campaign import build_tasks as build_return_tasks
+        return build_return_tasks(c, root, stage)
     if c.get('workflow', {}).get('type') == 'match-scratch' and stage not in MATCH_STAGES:
         raise ValueError('Scratch match workflows support match stages only')
     if c.get('workflow', {}).get('type') == 'fixed-comparison':
@@ -322,7 +328,7 @@ def run_task(root, stage, index, *, retry=False):
                 result = run_experiment(task['config'], task['initialization'], attempt / 'training', c['device'],
                                         **({'evaluation_config': task['evaluation_config']} if 'evaluation_config' in task else {}))
                 result.update(id=f'{stage}:{index}', selected_from=task.get('selected_from'))
-                for key in ('condition', 'seed', 'role', 'recipe_id', 'parent_recipe_id',
+                for key in ('condition', 'seed', 'role', 'recipe_id', 'parent_recipe_id', 'pair_id',
                             'pipeline_id', 'comparison_views', 'seed_role', 'trial_index', 'search_branch'):
                     if key in task:
                         result[key] = task[key]
@@ -410,6 +416,9 @@ def collect(root, stage):
         if c.get('workflow', {}).get('type') == 'fixed-comparison':
             from .feasible_comparison import collect as collect_comparison
             result = collect_comparison(c, root, stage, outputs)
+        elif c.get('workflow', {}).get('type') == 'return-back-wall':
+            from .return_campaign import collect as collect_return
+            result = collect_return(c, stage, outputs)
         elif c.get('workflow', {}).get('type') == 'scoring-comparison':
             from .scoring_campaigns import collect as collect_scoring
             result = collect_scoring(c, root, stage, outputs)

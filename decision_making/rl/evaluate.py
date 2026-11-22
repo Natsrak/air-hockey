@@ -190,6 +190,8 @@ def evaluate(agent, env, seeds: Sequence[int], *, reset_options=None,
                                 'goal_reward_total', 'rejection_penalty_total', 'elapsed_seconds'):
                         if key in info:
                             episode_records[-1][key] = info[key]
+                if getattr(env, 'back_wall_drill', False):
+                    episode_records[-1]['outcome'] = info['outcome']
                 for key in ('path_length_m', 'stationary_seconds', 'contact_count',
                             'task_reward_total', 'rejection_penalty_total', 'command_count',
                             'rejected_commands', 'rejection_reasons', *INCOMING_REWARD_TOTALS):

@@ -11,6 +11,7 @@ from .collect import INCOMING_METRIC
 
 METRICS = ('success_rate', 'mean_return', 'successful_return_rate', 'win_rate',
            'goal_scored_rate', 'goal_conceded_rate', 'command_rejection_rate',
+           'contact_rate', 'opponent_back_wall_rate',
            'mean_score_difference', 'draw_rate', 'loss_rate', 'scoreless_draw_rate', 'timeout_rate', 'raw_std_min', 'raw_std_max',
            'training_mean_task_reward_total', 'training_mean_rejection_penalty_total',
            'mean_path_length_m', 'mean_stationary_seconds', 'mean_contact_count') + tuple(
@@ -265,10 +266,13 @@ def normalize(bundle):
                 if per_actor and parts == ['match-test', 'collected.json']:
                     candidates = []
                 for candidate in candidates:
+                    held_out_return = (config.get('workflow', {}).get('type') == 'return-back-wall'
+                                       and parts == ['test', 'collected.json'])
                     for split, key in [('development', 'metrics'),
-                                       ('test' if parts[-1] == 'test_report.json' else 'validation', 'validation')]:
+                                       ('test' if held_out_return or parts[-1] == 'test_report.json'
+                                        else 'validation', 'validation')]:
                         if split == 'development' and (parts[-1] == 'test_report.json'
-                                or per_actor and parts[0] == 'match-pool'):
+                                or held_out_return or per_actor and parts[0] == 'match-pool'):
                             continue
                         metrics = {k: v for k, v in candidate.get(key, {}).items() if is_metric(k)}
                         if metrics:
@@ -340,6 +344,9 @@ def normalize(bundle):
         for model in models:
             model['test'] = [s for s in scores if s['policy'] == model['policy'] and s['split'] == 'test']
         architectures = {'×'.join(map(str, r['architecture'])) for r in runs if r['architecture']}
+        is_back_wall = config.get('workflow', {}).get('type') == 'return-back-wall'
+        if is_back_wall:
+            architectures.update('×'.join(map(str, p['hidden_sizes'])) for p in config['parents'])
         for kind in ('interception', 'return', 'match'):
             section = config.get(kind, {})
             if isinstance(section, dict) and isinstance(section.get('config'), dict):
@@ -361,6 +368,24 @@ def normalize(bundle):
         elapsed = max(0, datetime.fromisoformat(bundle['collected_at']).timestamp() - started) if isinstance(started, (int, float)) else None
         order=config.get('workflow',{}).get('stages',STAGES)
         stages.sort(key=lambda s: order.index(s['name']) if s['name'] in order else len(order))
+        comparisons = read(prefix+'comparison.json').get('comparison_views')
+        if is_back_wall:
+            validation = read(prefix+'validation/collected.json')
+            held_out = read(prefix+'test/collected.json')
+            comparisons = dict(
+                validation_recipes=validation.get('recipes', []),
+                selected_recipes=validation.get('winners', []),
+                held_out_recipes=held_out.get('recipes', []),
+                paired_transfer_minus_scratch=validation.get('paired_transfer_minus_scratch', []))
+            validation_by_id = {item['id']: item['validation'] for item in validation.get('candidates', [])}
+            for candidate in held_out.get('candidates', []):
+                if candidate.get('checkpoint'):
+                    policy = candidate['id']
+                    models.append(dict(policy=policy, stage='test',
+                        checkpoint=candidate['checkpoint'], sha256=candidate['checkpoint_sha256'],
+                        validation={k: v for k, v in validation_by_id.get(policy, {}).items() if is_metric(k)},
+                        test=[score for score in scores if score['policy'] == policy and score['split'] == 'test'],
+                        qualification='held-out simulation finalist'))
         campaigns.append(dict(id=cid, name=registration.get('name', Path(root).name),
             status=status, stage=state.get('stage') or next((j['stage'] for j in related_jobs if j['stage']), None),
             reason=state.get('reason') or ('Qualification unmet; thresholds unchanged' if status=='blocked' and any(s['target_met'] is False for s in stages) else None) or ('Waiting for upstream ' + ', '.join(state['dependency'].get('stages', [])) if status == 'waiting' else None),
@@ -368,10 +393,10 @@ def normalize(bundle):
             updated=state.get('updated'), stages=stages, runs=runs, studies=studies,
             scores=scores, jobs=related_jobs, scheduler_known=not any('Scheduler unavailable' in w for w in warnings),
             revision='corrected' if 'corrected' in root or 'recovery_20261117' in root else 'original / unspecified',
-            family='fixed comparison' if config.get('workflow',{}).get('type')=='fixed-comparison' else 'scoring' if 'scoring' in root else 'timed' if 'time_' in root else 'hardware' if 'hardware' in root else 'velocity',
+            family='return' if is_back_wall else 'fixed comparison' if config.get('workflow',{}).get('type')=='fixed-comparison' else 'scoring' if 'scoring' in root else 'timed' if 'time_' in root else 'hardware' if 'hardware' in root else 'velocity',
             architectures=sorted(architectures),
             config=config, models=models,source_format='campaign',comparison_contract=config.get('comparison_contract'),
-            comparison_results=read(prefix+'comparison.json').get('comparison_views'),
+            comparison_results=comparisons,
             search_rankings={stage:read(prefix+stage+'/collected.json').get('ranking') for stage in ('interception-evaluation','selection','match-search','match-confirm','match-pool','match-test')
                              if read(prefix+stage+'/collected.json').get('ranking')},
             physical_limits=config.get('stage_configs',{}).get('interception',{}).get('xy',{}).get('environment_kwargs',{}).get('limits')))

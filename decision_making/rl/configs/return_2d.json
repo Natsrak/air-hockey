@@ -5,6 +5,10 @@
   "environment_kwargs": {
     "frame_skip": 10,
     "episode_seconds": 6.0,
+    "return_profile": "back_wall_v1",
+    "defense_y": 0.100,
+    "action_mode": "xy",
+    "rejection_penalty_per_second": 0.5,
     "shot_mixture": {
       "direct": 0.4,
       "left_bank": 0.3,

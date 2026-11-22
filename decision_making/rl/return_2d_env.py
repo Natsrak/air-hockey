@@ -8,19 +8,17 @@ from .rejection import account_step
 
 
 class Return2DEnv(Interception2DEnv):
-    """Reward a contacted puck crossing center toward the opponent once (+.25).
-
-    Goals scored earn +1 and concessions -1. Contact alone earns nothing. The
-    puck is never respawned and recovery is always controlled by the policy.
-    There is no opponent yet; this is a bridge from interception to match play.
-    """
+    """Play one puck using the legacy clearance drill or the back-wall drill."""
 
     supports_recovery = True
 
-    def __init__(self, *, return_bonus=.25, **kwargs):
+    def __init__(self, *, return_bonus=.25, return_profile='legacy', **kwargs):
+        if return_profile not in ('legacy', 'back_wall_v1'):
+            raise ValueError('Invalid return_profile')
         if type(return_bonus) not in (int, float) or not np.isfinite(return_bonus) or return_bonus < 0:
             raise ValueError("return_bonus must be finite and nonnegative")
         self.return_bonus = float(return_bonus)
+        self.back_wall_drill = return_profile == 'back_wall_v1'
         if kwargs.get('continuous', False):
             raise ValueError('return_2d does not support automatic continuous-shot recovery')
         self.contacted = self.returned = False
@@ -29,7 +27,24 @@ class Return2DEnv(Interception2DEnv):
         kwargs.setdefault('episode_seconds', 6.)
         super().__init__(**kwargs)
         self.return_y = float(self.physics.model.geom('table').pos[1])
+        if self.back_wall_drill:
+            model = self.physics.model
+            self.back_wall_geoms = {
+                model.geom(name).id for name in (
+                    'rail_end_pos_left', 'rail_end_pos_right',
+                    'corner_ul_end_straight', 'corner_ur_end_straight',
+                    'nub_ul_end', 'nub_ur_end')
+            }
         self.observation_space = spaces.Box(-np.inf, np.inf, (12,), dtype=np.float32)
+
+    def _back_wall_contact(self):
+        for contact in self.physics.data.contact:
+            if contact.dist <= 0 and (
+                (contact.geom1 == self.puck_geom and contact.geom2 in self.back_wall_geoms)
+                or (contact.geom2 == self.puck_geom and contact.geom1 in self.back_wall_geoms)
+            ):
+                return True
+        return False
 
     def _observation(self):
         return np.concatenate((super()._observation(), encode_goal_features(
@@ -62,22 +77,30 @@ class Return2DEnv(Interception2DEnv):
         for _ in range(self.frame_skip):
             before_y = self.physics.get_state()['puck_y']
             state = self._advance()
-            self.contacted = self.contacted or self._contact()
+            if not self.contacted and self._contact():
+                self.contacted = True
+                if self.back_wall_drill:
+                    reward += .25
             if (self.contacted and not self.returned
                     and before_y < self.return_y <= state['puck_y']
                     and state['puck_vy'] > 0):
                 self.returned = True
                 if self.scenario_stats is not None:
                     self.scenario_stats['clearance_time'] = float(state['time'])
-                reward += self.return_bonus
+                if not self.back_wall_drill:
+                    reward += self.return_bonus
             goal = self.physics.check_goal()
             if goal is not None:
                 self.goal_scored = goal == 'opponent'
                 self.goal_conceded = goal == 'robot'
                 self.goals_scored += int(self.goal_scored)
                 self.goals_conceded += int(self.goal_conceded)
-                reward += int(self.goal_scored) - int(self.goal_conceded)
+                reward += (10 if self.back_wall_drill else 1) * (
+                    int(self.goal_scored) - int(self.goal_conceded))
                 self.outcome = 'goal_scored' if self.goal_scored else 'goal_conceded'
+                terminated = True
+            elif self.back_wall_drill and self._back_wall_contact():
+                self.outcome = 'opponent_back_wall'
                 terminated = True
             elif state['time'] >= self.episode_seconds - 1e-10:
                 self.outcome = 'timeout'

@@ -112,3 +112,87 @@ def test_config_and_evaluation_metrics():
         make_env(config)
     with pytest.raises(ValueError, match='continuous-shot'):
         Return2DEnv(continuous=True)
+
+
+@pytest.fixture
+def back_wall_env():
+    config = load_config(DEFAULT_CONFIG.with_name('return_2d.json'))
+    instance = make_env(config)
+    instance.reset(seed=12)
+    yield instance
+    instance.close()
+
+
+@pytest.mark.parametrize('x,y,vx,vy,outcome,reward', [
+    (.3282, 1.383, 0., 2., 'goal_scored', 10.),
+    (.3282, -.025, 0., -2., 'goal_conceded', -10.),
+    (.16, 1.329, 0., 2., 'opponent_back_wall', 0.),
+    (.08, 1.329, 0., 2., 'opponent_back_wall', 0.),
+    (.16, .029, 0., -2., None, 0.),
+    (.029, .8, -2., 0., None, 0.),
+])
+def test_back_wall_profile_events(back_wall_env, x, y, vx, vy, outcome, reward):
+    env = back_wall_env
+    env._spawn_puck((x, y), (vx, vy))
+    hold = 2 * (env._center() - env.bounds[:, 0]) / np.diff(env.bounds)[:, 0] - 1
+    observation, actual, terminated, truncated, info = env.step(hold)
+    assert actual == reward
+    assert (terminated, truncated) == (outcome is not None, False)
+    assert observation.shape == (12,)
+    np.testing.assert_array_equal(observation[-4:], [reward > 0, reward < 0] * 2)
+    if outcome:
+        assert info['outcome'] == outcome
+    elif vx:
+        assert info['state']['puck_vx'] > 0
+    else:
+        assert info['state']['puck_vy'] > 0
+
+
+def test_back_wall_first_contact_and_defensive_line(back_wall_env):
+    env = back_wall_env
+    x = .3282
+    observation, _ = env.reset(options=dict(puck_position=(x, .25),
+                                           puck_velocity=(0., -.5), mallet_x=x))
+    assert env.action_space.shape == (2,)
+    assert observation[5] == pytest.approx(.100)
+    hold = 2 * (np.array([x, .1]) - env.bounds[:, 0]) / np.diff(env.bounds)[:, 0] - 1
+    for _ in range(100):
+        _, reward, done, truncated, info = env.step(hold)
+        assert not done and not truncated
+        if info['contacted']:
+            assert reward == .25
+            break
+        assert reward == 0.
+    else:
+        pytest.fail('Expected a paddle contact')
+    env._spawn_puck((x, .25), (0., -.5))
+    assert sum(env.step(hold)[1] for _ in range(30)) == 0.
+    env._spawn_puck((.15, env.return_y - .001), (0., 1.))
+    _, reward, _, _, info = env.step(hold)
+    assert info['successful_return'] and reward == 0.
+
+
+def test_back_wall_timeout_prorates_rejection(back_wall_env, monkeypatch):
+    env = back_wall_env
+    env._spawn_puck((.15, .6), (0., 0.))
+    env.physics.data.time = 6.0 - env.dt
+
+    def reject(_):
+        env._policy_request = (False, 'infeasible')
+        return False
+
+    monkeypatch.setattr(env, '_command', reject)
+    _, reward, done, truncated, info = env.step([0., 0.])
+    assert not done and truncated
+    assert info['state']['time'] == pytest.approx(6.0)
+    assert reward == pytest.approx(-.5 * env.dt)
+    assert info['task_reward'] == 0.
+    assert info['rejection_penalty'] == reward
+
+
+def test_back_wall_priority_over_timeout(back_wall_env):
+    env = back_wall_env
+    env._spawn_puck((.16, 1.329), (0., 2.))
+    env.physics.data.time = 6.0 - env.dt
+    _, _, terminated, truncated, info = env.step([0., 0.])
+    assert (terminated, truncated, info['outcome']) == (True, False, 'opponent_back_wall')

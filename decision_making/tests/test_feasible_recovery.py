@@ -491,7 +491,8 @@ def test_resweep_end_to_end_native_transfers_views_and_dashboard(action_resweep,
     from tools.campaign_dashboard.model import normalize
     with patch('tools.campaign_dashboard.collect.subprocess.run') as scheduler:
         scheduler.return_value.returncode=0;scheduler.return_value.stdout='{"jobs":[]}'
-        snapshot=normalize(collect(dict(search_directories=[str(root)])))
+        artifacts=collect(dict(search_directories=[str(root)]))
+    snapshot=normalize(artifacts)
     view=snapshot['campaigns'][0]
     assert view['comparison_results']==report['comparison_views']
     assert len(view['search_rankings'])==2 and view['physical_limits']['max_acceleration_y']==7.

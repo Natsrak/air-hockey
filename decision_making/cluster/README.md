@@ -186,6 +186,29 @@ export. Start with `campaign prepare --stage pilot`; preparation only prints the
 submission command. Optional dashboard dependencies are in
 `requirements-dashboard.txt`.
 
+## Back-wall return sweep
+
+The `return-back-wall` workflow uses indexed Slurm tasks and the existing
+campaign controller. Its stages are `return-search`, `return-confirm`,
+`validation`, and `test`. The validation collection contains three-seed
+recipe averages, paired transfer-minus-scratch results, and the selected
+recipes. The test collection contains the separate held-out results.
+
+With the ranked XY interception bundle available, generate the campaign input
+with `python -m decision_making.cluster.return_campaign --output PATH`. Use
+`--smoke` for a separate two-task pilot. Prepare the production `return-search`
+stage with `campaign prepare`, then register it once with the controller.
+To retry a failed index, submit the same stage and index with `--retry` after
+checking its Slurm state and logs, then resume the controller if it has stopped.
+
+The Duke production registration is `return_back_wall_20261122_02` in
+`campaign_automation_corrected_20261117`, with checkout
+`/usr/project/xtmp/kdb98/ECE459/return_back_wall_20261122_02`. Smoke array
+`13898948` passed and production search array `13898958` was submitted.
+The campaign dashboard discovers the registration on refresh. The installed
+controller includes staged metadata in its fingerprint, so exported metadata
+was archived under `verification/staged-metadata` after preparing the manifests.
+
 ## Matched position / arrival-velocity comparison
 
 The `action-interface` kind extends the existing fixed-comparison workflow. It

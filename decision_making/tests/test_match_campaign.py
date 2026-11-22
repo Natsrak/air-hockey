@@ -29,7 +29,7 @@ def test_workspace_transfer_and_serves(tmp_path):
     source = tiny('return_2d')
     target = tiny('match_2d')
     workspace = dict(bounds_m=[[.08, .6], [.18, .4]], margin_m=.01)
-    source['environment_kwargs']['workspace'] = workspace
+    source['environment_kwargs'].update(workspace=workspace, defense_y=.207645)
     target['environment_kwargs'].update(workspace=workspace, vary_serves=True)
     a, b = make_env(source), make_env(target)
     try:

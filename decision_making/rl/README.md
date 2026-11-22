@@ -93,17 +93,17 @@ opponent collision, score, or automatic serve. Reset starts another incoming sho
 
 ## 3. Return training after interception
 
-`return_2d` keeps each incoming puck in play after contact. There is no opponent
-yet. The policy controls the mallet throughout, including recovery; there is no
-automatic recentering or puck respawn. Goals terminate the episode, and the
-six-second default horizon truncates it. Passing behind the mallet does not end
-the episode, so the policy can still recover a puck.
+The default training config uses the `back_wall_v1` profile. An episode ends
+when either side scores or the puck hits the opponent's back wall. The six-second
+horizon truncates play. Side-wall banks and robot-end rebounds stay in play. The
+policy controls recovery, and each reset starts a new incoming puck.
 
-Rewards are **0 for contact**, **+0.25 once per episode** when a contacted puck
-crosses the table center toward the opponent with positive Y velocity, **+1 for
-scoring**, and **-1 for conceding**. A return does not end play. Repeated center
-crossings cannot farm rewards, and a wall rebound without mallet contact does
-not qualify. A return followed by a concession totals -0.75.
+The drill pays **+10 for scoring**, **−10 for conceding**, and **+0.25 once per
+episode** on first paddle contact. Rejected policy commands cost **0.5 per
+simulated second**. Center crossings remain a return diagnostic. The paddle
+starts at a defensive line of **Y = 100 mm** and can move throughout its XY
+workspace. Historical configs without a profile use the legacy clearance reward,
++1/−1 goals, and goal-or-timeout endings.
 
 The observation contains the eight XY sensor values plus
 `[goal_scored, goal_conceded, goals_scored_total, goals_conceded_total]` (12 total).

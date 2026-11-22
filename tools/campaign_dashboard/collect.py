@@ -48,6 +48,7 @@ def collect(config):
                     fields=[k for k in rows[0] if k in ('environment_steps','elapsed_seconds','steps_per_second',
                         'success_rate','mean_return','successful_return_rate','win_rate','goal_scored_rate',
                         'goal_conceded_rate','command_rejection_rate','mean_score_difference','timeout_rate',
+                        'contact_rate','opponent_back_wall_rate',
                         'raw_std_min','raw_std_max','training_mean_task_reward_total','training_mean_rejection_penalty_total',
                         'mean_path_length_m','mean_stationary_seconds','mean_contact_count')
                         or INCOMING_METRIC.match(k)]

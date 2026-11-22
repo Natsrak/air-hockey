@@ -10,6 +10,29 @@ from .model import normalize, load_journal, job_root
 
 
 class DashboardTests(unittest.TestCase):
+    def test_back_wall_campaign_exposes_held_out_and_paired_results(self):
+        bundle = self.bundle()
+        root = bundle['roots'][0]
+        bundle['files'][root + '/campaign.json'] = json.dumps(dict(
+            workflow=dict(type='return-back-wall', stages=['validation', 'test']),
+            parents=[dict(hidden_sizes=[32, 32])]))
+        candidate = dict(id='return-confirm:1', condition='transfer', seed=20261123,
+                         checkpoint=root + '/latest.pt', checkpoint_sha256='test-hash',
+                         metrics={'mean_return': 3.}, validation={'opponent_back_wall_rate': .2})
+        pair = dict(pair_id='xy_i05_seed202', mean_difference={'mean_return': .1})
+        bundle['files'][root + '/validation/collected.json'] = json.dumps(dict(
+            candidates=[candidate], paired_transfer_minus_scratch=[pair]))
+        bundle['files'][root + '/test/collected.json'] = json.dumps(dict(candidates=[candidate]))
+        bundle['files'].pop(root + '/test/test_report.json', None)
+        campaign = normalize(bundle)['campaigns'][0]
+        self.assertEqual(campaign['family'], 'return')
+        self.assertIn('32×32', campaign['architectures'])
+        self.assertEqual(campaign['comparison_results']['paired_transfer_minus_scratch'], [pair])
+        held_out = [row for row in campaign['scores'] if row['stage'] == 'test']
+        self.assertEqual([row['split'] for row in held_out], ['test'])
+        self.assertEqual(held_out[0]['metrics'], {'opponent_back_wall_rate': .2})
+        self.assertIn('test-hash', [model['sha256'] for model in campaign['models']])
+
     def test_scratch_match_rankings_and_qualification_are_visible(self):
         bundle = self.bundle()
         root = bundle['roots'][0]

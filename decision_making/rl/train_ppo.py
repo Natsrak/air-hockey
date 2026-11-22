@@ -314,6 +314,10 @@ def _resolve_config(config: dict[str, Any], *, checkpoint=False) -> dict[str, An
                     initial_recovery_seconds=[0., 0.])
     if config['environment'] == 'return_2d':
         defaults['episode_seconds'] = 6.
+        if 'return_profile' in config.get('environment_kwargs', {}):
+            if config['environment_kwargs']['return_profile'] not in ('legacy', 'back_wall_v1'):
+                raise ValueError('Invalid return_profile')
+            defaults['return_profile'] = 'legacy'
         if 'return_bonus' in config.get('environment_kwargs', {}):
             number(config['environment_kwargs']['return_bonus'], 'return_bonus')
             defaults['return_bonus'] = .25

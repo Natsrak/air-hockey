@@ -42,16 +42,16 @@ def test_cost_and_zero_legacy_physics(task,action):
     finally:a.close();b.close()
 
 
-@pytest.mark.parametrize('task',['interception_2d','return_2d'])
-def test_shortened_contact_goal_cost(task):
+@pytest.mark.parametrize('task,task_reward', [('interception_2d', 1.), ('return_2d', 10.25)])
+def test_shortened_contact_goal_cost(task, task_reward):
     e=make_env(config(task,.1))
     try:
         e.reset(seed=3)
         with patch.object(e,'_contact',return_value=True), patch.object(e.physics,'check_goal',return_value='opponent'):
             _,r,_,_,info=e.step(np.ones(4))
-        assert info['task_reward']==1
+        assert info['task_reward']==task_reward
         assert info['rejection_penalty']==pytest.approx(-.1*e.dt)
-        assert r==pytest.approx(1-.1*e.dt)
+        assert r==pytest.approx(task_reward-.1*e.dt)
     finally:e.close()
 
 

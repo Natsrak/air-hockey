@@ -13,7 +13,7 @@ def diagnostic_config(source):
     if source['interface_version'] != 5 or source['environment'] not in ('return_2d','match_2d'):
         raise ValueError('Use a frozen four-action return or match policy')
     # Evaluate serving in the same single-paddle drill for both policy types.
-    base = load_config(Path(__file__).resolve().parents[1]/'rl/configs/return_2d.json')
+    base = load_config(Path(__file__).resolve().parents[1]/'rl/configs/return_2d_legacy.json')
     base['interface_version'] = 5
     for key in ('limits','workspace','frame_skip','action_mode'):
         if key in source['environment_kwargs']:
