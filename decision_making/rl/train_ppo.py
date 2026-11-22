@@ -34,6 +34,8 @@ import torch
 
 from .rollout_buffer import Transition
 from .ppo_agent import PPOAgent
+from .match_2d_env import (INCOMING_REWARD_TOTALS, INCOMING_SHOT_TYPES,
+                           INCOMING_SHOT_GROUPS, INCOMING_SHOT_METRICS)
 
 
 DEFAULT_CONFIG = Path(__file__).with_name('configs') / 'interception_1d.json'
@@ -54,13 +56,32 @@ DIAGNOSTIC_FIELDS = ('raw_std_min', 'raw_std_max',
                      'training_mean_task_reward_total', 'training_mean_rejection_penalty_total')
 EPISODE_DIAGNOSTIC_FIELDS = ('task_reward_total', 'rejection_penalty_total',
     'command_count', 'rejected_commands', 'rejection_reasons', 'path_length_m',
-    'stationary_seconds', 'contact_count')
+    'stationary_seconds', 'contact_count', 'goal_reward_total') + INCOMING_REWARD_TOTALS
+INCOMING_METRIC_FIELDS = tuple('mean_' + key for key in INCOMING_REWARD_TOTALS) + tuple(
+    f'incoming_{group}_{metric}' for group in INCOMING_SHOT_GROUPS for metric in INCOMING_SHOT_METRICS)
 TIMING_METRIC_FIELDS = tuple(label+'_duration_'+metric for label in ('requested', 'accepted')
                              for metric in ('count', 'min_s', 'p50_s', 'p95_s', 'max_s'))
 SCENARIO_METRIC_FIELDS = tuple(f'{kind}_{metric}' for kind in ('possession', 'recovery')
                                for metric in ('success_rate', 'shots')) + tuple(
     f'{kind}_scenario_{metric}' for kind in ('ordinary', 'fast', 'possession', 'recovery')
     for metric in ('success_rate', 'mean_return', 'command_rejection_rate'))
+
+
+def metric_fields(config):
+    fields = METRIC_FIELDS
+    settings = config['environment_kwargs']
+    diagnostics = config['training'].get('diagnostics', False)
+    if config['interface_version'] == 6:
+        fields += TIMING_METRIC_FIELDS
+    if settings.get('scenario_mixture'):
+        fields += SCENARIO_METRIC_FIELDS
+    if diagnostics:
+        fields += DIAGNOSTIC_FIELDS
+    if settings.get('reward_profile') or settings.get('incoming_shots'):
+        fields += INCOMING_METRIC_FIELDS
+    if diagnostics and settings.get('reward_profile'):
+        fields += tuple('training_mean_' + key for key in INCOMING_REWARD_TOTALS)
+    return fields
 
 
 def load_config(path: Path) -> dict[str, Any]:
@@ -183,7 +204,12 @@ def _resolve_config(config: dict[str, Any], *, checkpoint=False) -> dict[str, An
         defaults = dict(episode_seconds=30., frame_skip=10, limits=asdict(MotionLimits()),
                         opponent_speed=1.5, opponent_acceleration=7., render_mode=None)
         kwargs = config.get('environment_kwargs', {})
-        if not isinstance(kwargs, dict) or set(kwargs) - (set(defaults) | {'workspace', 'vary_serves', 'action_mode', 'arrival_time_range_s', 'opponent_sensor', 'rejection_penalty_per_second', 'shaping', 'command_interval_ms', 'serve_curriculum', 'late_practice_probability', 'drill_schedule', 'practice_placement'}):
+        allowed_match = {'workspace', 'vary_serves', 'action_mode', 'arrival_time_range_s',
+                         'opponent_sensor', 'rejection_penalty_per_second', 'shaping',
+                         'command_interval_ms', 'serve_curriculum', 'late_practice_probability',
+                         'drill_schedule', 'practice_placement', 'defense_y', 'opponent_mode',
+                         'opponent_position', 'incoming_shots', 'reward_profile'}
+        if not isinstance(kwargs, dict) or set(kwargs) - (set(defaults) | allowed_match):
             raise ValueError('Invalid match environment_kwargs')
         for key in ('workspace', 'vary_serves', 'action_mode', 'arrival_time_range_s'):
             if key in kwargs:
@@ -244,6 +270,38 @@ def _resolve_config(config: dict[str, Any], *, checkpoint=False) -> dict[str, An
         if 'opponent_sensor' in defaults:
             from .opponent_observations import sensor_config
             defaults['opponent_sensor'] = sensor_config(defaults['opponent_sensor'])
+        opponent_mode = defaults.get('opponent_mode', 'scripted')
+        if opponent_mode not in ('scripted', 'stationary', 'none'):
+            raise ValueError('Unknown opponent_mode')
+        if opponent_mode != 'scripted' and ('curriculum' in config or defaults.get('serve_curriculum')
+                or config.get('observation_schema') == 'opponent_position_v1'):
+            raise ValueError('Opponent curricula and sensors require a scripted opponent')
+        if 'opponent_position' in defaults:
+            position = defaults['opponent_position']
+            if opponent_mode != 'stationary' or not isinstance(position, (list, tuple)) or len(position) != 2:
+                raise ValueError('Expected stationary opponent XY')
+            for coordinate in position:
+                number(coordinate, 'opponent_position')
+            defaults['opponent_position'] = list(position)
+        if 'defense_y' in defaults:
+            number(defaults['defense_y'], 'defense_y', strict=True)
+        if 'reward_profile' in defaults and (defaults['reward_profile'] != 'incoming_v1' or defaults.get('shaping')):
+            raise ValueError('Invalid match reward profile or conflicting shaping')
+        if 'incoming_shots' in defaults:
+            from .shot_sampler import interval
+            spec = defaults['incoming_shots']
+            if (not isinstance(spec, dict) or set(spec) != {'mixture', 'speed_range', 'launch_y_range', 'trace_seconds'}
+                    or not isinstance(spec['mixture'], dict) or not spec['mixture']
+                    or set(spec['mixture']) - set(INCOMING_SHOT_TYPES)
+                    or defaults.get('serve_curriculum') or defaults.get('shaping')):
+                raise ValueError('Invalid incoming-shot configuration')
+            for weight in spec['mixture'].values():
+                number(weight, 'shot weight')
+            if not sum(spec['mixture'].values()):
+                raise ValueError('At least one shot needs positive weight')
+            for key in ('speed_range', 'launch_y_range'):
+                spec[key] = list(interval(spec[key], key, positive=True))
+            number(spec['trace_seconds'], 'trace_seconds', strict=True)
         config['environment_kwargs'] = defaults
         return config
 
@@ -400,7 +458,7 @@ def create_run_directory(config: dict[str, Any], *,
     }
     (run / 'metadata.json').write_text(json.dumps(metadata, indent=2) + '\n')
     with (run / 'metrics.csv').open('w', newline='') as stream:
-        fields = METRIC_FIELDS + (TIMING_METRIC_FIELDS if config['interface_version'] == 6 else ()) + (SCENARIO_METRIC_FIELDS if config['environment_kwargs'].get('scenario_mixture') else ()) + (DIAGNOSTIC_FIELDS if config['training'].get('diagnostics',False) else ())
+        fields = metric_fields(config)
         csv.writer(stream).writerow(fields)
     return run
 
@@ -706,7 +764,7 @@ def train(config: dict[str, Any], resume: Path | None = None, *,
                         estimated_remaining_seconds=(remaining / rate if rate > 0 else None))
 
         with (run / 'metrics.csv').open('a', newline='') as stream:
-            fields = METRIC_FIELDS + (TIMING_METRIC_FIELDS if config['interface_version'] == 6 else ()) + (SCENARIO_METRIC_FIELDS if config['environment_kwargs'].get('scenario_mixture') else ()) + (DIAGNOSTIC_FIELDS if config['training'].get('diagnostics',False) else ())
+            fields = metric_fields(config)
             writer = csv.DictWriter(stream, fieldnames=fields)
             if initial_evaluation is not None:
                 writer.writerow(dict(environment_steps=0, update_count=0, **initial_evaluation))
@@ -757,7 +815,7 @@ def train(config: dict[str, Any], resume: Path | None = None, *,
                 if settings.get('diagnostics',False):
                     std = agent.network.log_std.detach().exp()
                     row.update(raw_std_min=float(std.min()),raw_std_max=float(std.max()))
-                    for key in ('task_reward_total', 'rejection_penalty_total'):
+                    for key in ('task_reward_total', 'rejection_penalty_total', *INCOMING_REWARD_TOTALS):
                         values = [e[key] for e in completed if key in e]
                         if values:
                             row['training_mean_'+key] = float(np.mean(values))

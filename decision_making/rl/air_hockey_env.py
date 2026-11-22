@@ -18,7 +18,7 @@ class AirHockeyEnv(gym.Env):
 
     def __init__(self, max_episode_steps=2000, *, serve_offset=.207645,
                  serve_x=None, mallet_clearance=.01, frame_skip=10,
-                 limits=MotionLimits(), workspace=None):
+                 limits=MotionLimits(), workspace=None, opponent_mode='scripted'):
         super().__init__()
         if not isinstance(max_episode_steps, int) or max_episode_steps < 1:
             raise ValueError('max_episode_steps must be a positive integer')
@@ -30,7 +30,7 @@ class AirHockeyEnv(gym.Env):
         if fixed_bounds is not None:
             limits = replace(limits, x_min=float(fixed_bounds[0, 0]), x_max=float(fixed_bounds[0, 1]))
         self.limits = limits
-        self.physics = AirHockeyPhysics(two_mallets=True)
+        self.physics = AirHockeyPhysics(two_mallets=True, opponent_mode=opponent_mode)
         model = self.physics.model
         table = model.geom('table')
         self.width, self.length = map(float, 2*table.size[:2])
@@ -50,8 +50,7 @@ class AirHockeyEnv(gym.Env):
         self.motion = CubicGantry2D(self.bounds, limits.max_speed, limits.max_acceleration,
                                     limits.max_acceleration_x, limits.max_acceleration_y)
         self.dt = float(model.opt.timestep)
-        self.opponent_bounds = np.array([model.actuator(f'opponent_{a}_target').ctrlrange
-                                         for a in ('x', 'y')])
+        self.opponent_bounds = self.physics.opponent_bounds
         puck_radius = float(model.geom('puck_geom').size[0])
         separation = puck_radius + float(model.geom('mallet_geom').size[0]) + mallet_clearance
         if fixed_bounds is not None:

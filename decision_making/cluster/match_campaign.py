@@ -178,6 +178,10 @@ def resolve_scratch(c):
             raise ValueError(f'Invalid match.{key}')
     if 'evaluation_interval_steps' in m and (type(m['evaluation_interval_steps']) is not int or m['evaluation_interval_steps'] < 1):
         raise ValueError('Invalid evaluation interval')
+    if m.get('ranking_metric', 'success_rate') not in ('success_rate', 'mean_score_difference'):
+        raise ValueError('Unknown scratch-match ranking metric')
+    if 'evaluate_per_actor' in m and type(m['evaluate_per_actor']) is not bool:
+        raise ValueError('evaluate_per_actor must be a boolean')
     recipes = m['recipes']
     if not recipes or len({r['id'] for r in recipes}) != len(recipes) or m['top_k'] > len(recipes):
         raise ValueError('Invalid recipe IDs or finalist count')
@@ -187,7 +191,7 @@ def resolve_scratch(c):
         _resolve_config(dict(m['config'], ppo=recipe['ppo'], network=recipe['network']))
 
 
-def rank_recipes(candidates, seeds, metric_key='metrics'):
+def rank_recipes(candidates, seeds, metric_key='metrics', primary='success_rate'):
     """Rank complete seed groups; never select the luckiest individual seed."""
     import math
     groups = {}
@@ -207,8 +211,9 @@ def rank_recipes(candidates, seeds, metric_key='metrics'):
             raise ValueError('Missing finite match ranking metrics')
         ranking.append(dict(recipe_id=recipe_id, seeds=sorted(seeds), mean_metrics=means,
                             candidate_ids=sorted(r['id'] for r in rows)))
-    return sorted(ranking, key=lambda r: (-r['mean_metrics']['success_rate'],
-                  -r['mean_metrics']['mean_score_difference'], r['recipe_id']))
+    secondary = 'success_rate' if primary == 'mean_score_difference' else 'mean_score_difference'
+    return sorted(ranking, key=lambda r: (-r['mean_metrics'][primary],
+                  -r['mean_metrics'][secondary], r['recipe_id']))
 
 
 def scratch_tasks(c, root, stage):
@@ -232,8 +237,11 @@ def scratch_tasks(c, root, stage):
         chosen = {r['recipe_id'] for r in previous['ranking'][:m['top_k']]}
         return [train(r, seed, m['confirm_steps'], 'confirmation')
                 for r in m['recipes'] if r['id'] in chosen for seed in c['confirmation_seeds']]
-    return [dict(kind='evaluate', candidates=previous['candidates'], config=m['config'],
-                 suite=c['evaluation']['test' if stage == 'match-test' else 'validation'], probes=False)]
+    candidates = previous['candidates']
+    groups = [[candidate] for candidate in candidates] if m.get('evaluate_per_actor') else [candidates]
+    return [dict(kind='evaluate', candidates=group, config=m['config'],
+                 suite=c['evaluation']['test' if stage == 'match-test' else 'validation'], probes=False)
+            for group in groups]
 
 
 def collect_scratch(c, root, stage, outputs):
@@ -241,6 +249,7 @@ def collect_scratch(c, root, stage, outputs):
     from .experiments import checksum
     import shutil
     directory = root / stage
+    primary = c['match'].get('ranking_metric', 'success_rate')
     if stage in ('match-pilot', 'match-search', 'match-confirm'):
         candidates = [p for out in outputs for p in out['candidates']]
         result = training_collection(stage, candidates)
@@ -250,14 +259,26 @@ def collect_scratch(c, root, stage, outputs):
             if {p['recipe_id'] for p in candidates} != expected:
                 raise ValueError('Missing or unexpected recipe groups')
             result['ranking'] = rank_recipes(candidates, c['match']['search_seeds']
-                                            if stage == 'match-search' else c['confirmation_seeds'])
+                                            if stage == 'match-search' else c['confirmation_seeds'],
+                                            primary=primary)
         write(directory / 'comparison.json', dict(comparison(candidates), ranking=result.get('ranking')))
         return result
     evaluation = outputs[0]['evaluation']
+    if c['match'].get('evaluate_per_actor'):
+        reports = [item['evaluation'] for item in outputs]
+        if any(r['suite'] != evaluation['suite'] or r['config'] != evaluation['config'] or
+               len(r['candidates']) != 1 for r in reports):
+            raise ValueError('Inconsistent per-actor evaluation suite or candidate count')
+        candidates = sorted((r['candidates'][0] for r in reports), key=lambda p: p['id'])
+        evaluation = dict(evaluation, candidates=candidates,
+                          distances=[[0.] * len(candidates) for _ in candidates])
     previous = stage_result(root, 'match-confirm' if stage == 'match-pool' else 'match-pool')
     if sorted(p['id'] for p in evaluation['candidates']) != sorted(p['id'] for p in previous['candidates']):
         raise ValueError('Evaluation candidate coverage changed')
-    ranking = rank_recipes(evaluation['candidates'], c['confirmation_seeds'], 'validation')
+    expected_hashes = {p['id']: p['checkpoint_sha256'] for p in previous['candidates']}
+    if any(p['checkpoint_sha256'] != expected_hashes[p['id']] for p in evaluation['candidates']):
+        raise ValueError('Evaluation checkpoint identity changed')
+    ranking = rank_recipes(evaluation['candidates'], c['confirmation_seeds'], 'validation', primary)
     result = dict(format_version=1, stage=stage, execution_complete=True, ranking=ranking,
                   qualification_status='not assessed', research_only=True)
     if stage == 'match-pool':
@@ -356,14 +377,83 @@ def generate_scratch(output, *, seed_start=100000000, full_comparison=False):
     return output
 
 
+def generate_incoming_reward(output, *, seed_start=120000000, smoke=False):
+    """Freeze the XY incoming-shot experiment as a scratch-match campaign."""
+    import math
+    import optuna
+    from .experiments import digest
+    from .feasible_comparison import RESWEEP_SPACE
+    from .sweep import sample_config
+
+    output = Path(output)
+    if output.exists():
+        raise FileExistsError(output)
+    base = read(REPO / 'decision_making/rl/configs/match_2d.json')
+    base.pop('curriculum', None)
+    base['environment_kwargs'].update(
+        action_mode='xy', defense_y=.066, opponent_mode='none', reward_profile='incoming_v1',
+        rejection_penalty_per_second=.5,
+        incoming_shots=dict(mixture=dict(direct=.5, left_bank=.25, right_bank=.25),
+                            speed_range=[.1, 6.], launch_y_range=[.70, .85], trace_seconds=25.))
+    base['network']['initial_std'] = math.exp(-.5)
+    base['training']['diagnostics'] = True
+    base['execution'] = dict(rollout_workers=2 if smoke else 7, evaluation_workers=2 if smoke else 8)
+    space = copy.deepcopy(RESWEEP_SPACE)
+    space.update({
+        'ppo.gamma': dict(type='categorical', choices=[.97, .99, .995, .999]),
+        'ppo.value_loss_coefficient': dict(type='categorical', choices=[.25, .5, 1.]),
+        'ppo.max_grad_norm': dict(type='categorical', choices=[.25, .5, 1.]),
+    })
+    study = optuna.create_study(sampler=optuna.samplers.RandomSampler(seed=20261121))
+    recipes, seen = [], set()
+    for architecture in ([32]*2, [64]*2, [128]*2, [32]*6):
+        for index in range(12):
+            while True:
+                config = copy.deepcopy(base) if index < 3 else sample_config(study.ask(), base, space)
+                config['network']['hidden_sizes'] = architecture
+                if index < 3:
+                    config['ppo']['gamma'] = [.99, .995, .999][index]
+                recipe = dict(ppo=config['ppo'], network=config['network'])
+                key = digest(recipe)
+                if key not in seen:
+                    seen.add(key)
+                    break
+            recipes.append(dict(id=f'r{len(recipes):02d}', **recipe))
+    if smoke:
+        base['environment_kwargs']['episode_seconds'] = .16
+        recipes = [recipes[0], recipes[-1]]
+        for recipe in recipes:
+            recipe['ppo'].update(rollout_steps=16, batch_size=8, update_epochs=1)
+    campaign = dict(
+        device='cpu', search_seed=201, pilot_steps=16 if smoke else 20480,
+        confirmation_seeds=[401, 411] if smoke else [401, 411, 421],
+        workflow=dict(type='match-scratch', stages=list(STAGES), search=True,
+                      experiment='xy-incoming-reward', smoke=smoke),
+        match=dict(config=base, recipes=recipes, ranking_metric='mean_score_difference',
+                   evaluate_per_actor=True, search_seeds=[201, 211] if smoke else [201, 211, 221],
+                   search_steps=16 if smoke else 1000000, confirm_steps=32 if smoke else 2000000,
+                   top_k=2, evaluation_interval_steps=16 if smoke else 100000),
+        evaluation=dict(development=dict(seed_start=seed_start, episodes=4 if smoke else 100),
+                        validation=dict(seed_start=seed_start+10000, episodes=4 if smoke else 300),
+                        test=dict(seed_start=seed_start+20000, episodes=4 if smoke else 600),
+                        probe_limit=1024, bootstrap_samples=1000),
+        slurm=dict(partition='compsci', cpus=8, mem_gb=12, time='1-00:00:00',
+                   concurrency=0, account=None, gres=None))
+    resolve_scratch(campaign)
+    write(output, campaign)
+    return output
+
+
 def main():
     import argparse
     from .campaign import resolve_campaign
     parser = argparse.ArgumentParser(description='Create a new match-enabled campaign config from a return campaign preset.')
     parser.add_argument('--config', type=Path)
     parser.add_argument('--scratch', action='store_true', help='Generate all three standalone scratch match campaigns')
+    parser.add_argument('--incoming-reward', action='store_true', help='Generate the XY incoming-shot reward campaign')
+    parser.add_argument('--smoke', action='store_true', help='Generate a reduced local incoming-reward fixture')
     parser.add_argument('--full-comparison', action='store_true', help='48 recipes, four architectures, three search seeds; requires --scratch')
-    parser.add_argument('--seed-start', type=int, default=100000000)
+    parser.add_argument('--seed-start', type=int)
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--fixed-opponent', action='store_true', help='Omit the default opponent curriculum')
     args = parser.parse_args()
@@ -371,8 +461,17 @@ def main():
         raise FileExistsError(args.output)
     if args.full_comparison and not args.scratch:
         parser.error('--full-comparison requires --scratch')
+    if args.smoke and not args.incoming_reward:
+        parser.error('--smoke requires --incoming-reward')
+    if args.incoming_reward:
+        if args.scratch or args.config or args.fixed_opponent:
+            parser.error('--incoming-reward generates a standalone preset')
+        generate_incoming_reward(args.output, seed_start=120000000 if args.seed_start is None
+                                 else args.seed_start, smoke=args.smoke)
+        return
     if args.scratch:
-        generate_scratch(args.output, seed_start=args.seed_start, full_comparison=args.full_comparison)
+        generate_scratch(args.output, seed_start=100000000 if args.seed_start is None
+                         else args.seed_start, full_comparison=args.full_comparison)
         return
     if args.config is None:
         parser.error('--config is required unless --scratch is used')

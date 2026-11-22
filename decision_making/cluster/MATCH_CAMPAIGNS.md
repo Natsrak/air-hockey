@@ -92,6 +92,49 @@ stages; `best.pt` remains available independently inside each training run.
 
 ## Scratch-only three-interface research sweep
 
+### XY incoming-shot reward experiment
+
+Generate a single scratch-match preset from the checkout that will run it:
+
+```sh
+.venv/bin/python -m decision_making.cluster.match_campaign --incoming-reward \
+  --output decision_making/runs/xy_incoming_reward_preset.json
+.venv/bin/python -m decision_making.cluster.campaign prepare \
+  --config decision_making/runs/xy_incoming_reward_preset.json \
+  --root decision_making/runs/xy_incoming_reward --stage match-pilot
+```
+
+Preparation prints the pilot's submission command. Check registered evaluation
+seed ranges before submitting. Run the pilot first and verify elapsed time,
+peak job memory, and collection of its final checkpoint before starting the
+existing campaign controller on the same prepared root. The controller then
+advances through search, confirmation, validation and held-out testing.
+
+The preset uses interface v4 with goal-aware observations, a 66 mm robot
+starting line, and 30-second matches. Incoming shots launch at reset and after
+goals, with 50% direct and 25% from each bank side. Speed is uniform between
+0.1 and 6 m/s. Stalled pucks stay in play. The experimental reward settings are
+independent of opponent placement. The preset hides and disables collisions on
+the opponent. To use a stationary paddle, set `opponent_mode` to `stationary`
+and `opponent_position` to a legal XY pair in metres. The paddle stays at that
+position across contacts and re-serves. For direct environment use, a stationary
+position can also be passed as a reset option.
+
+Search uses 48 frozen PPO recipes across four architectures and three training
+seeds. The top two complete recipe groups by mean goal difference, then win
+rate, are retrained on three fresh seeds each. Validation uses one job per
+actor, and test evaluates the three actors from the selected recipe. Each job
+requests eight CPUs. Arrays are unthrottled. The default development, validation
+and test seed blocks start at 120000000, 120010000 and 120020000.
+
+Dashboard snapshots show goal difference, shaped return, the reward components,
+bank-side and launch-speed results. Per-match launched-shot records are also
+available in the evaluation artifacts. Use `--incoming-reward --smoke` for a
+short local fixture with two recipes and two training seeds. Smoke results are
+for pipeline checks.
+
+### Matched position, arrival-velocity and timed policies
+
 Generate the matched packages in a fresh run directory (no jobs are submitted):
 
 ```sh

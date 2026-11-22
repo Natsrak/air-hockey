@@ -17,6 +17,18 @@ def schedule(suite, config=None):
     if type(count) is not int or count < 1 or type(start) is not int or start < 0:
         raise ValueError('Invalid evaluation seed range')
     if (config or {}).get('environment') == 'match_2d':
+        incoming = config.get('environment_kwargs', {}).get('incoming_shots')
+        if incoming:
+            mixture = incoming['mixture']
+            kinds = sorted(mixture)
+            weights = np.array([mixture[kind] for kind in kinds], dtype=float)
+            expected = count * weights / weights.sum()
+            counts = np.floor(expected).astype(int)
+            order = np.argsort(-(expected - counts), kind='stable')
+            counts[order[:count - sum(counts)]] += 1
+            shots = np.repeat(kinds, counts)
+            np.random.default_rng(start).shuffle(shots)
+            return [dict(seed=start+i, shot_type=str(shot)) for i, shot in enumerate(shots)]
         return [dict(seed=start+i, server='robot' if i % 2 == 0 else 'opponent') for i in range(count)]
     kw = (config or {}).get('environment_kwargs', {})
     if kw.get('scenario_mixture') is not None:
@@ -35,6 +47,7 @@ def schedule(suite, config=None):
 
 
 def aggregate(records):
+    from decision_making.rl.match_2d_env import INCOMING_REWARD_TOTALS, incoming_shot_metrics
     def mean(key):
         return float(np.mean([r[key] for r in records]))
     result = dict(mean_return=mean('episode_return'), success_rate=mean('success'),
@@ -57,7 +70,8 @@ def aggregate(records):
             values = [r[key] for r in records if r.get(key) is not None]
             result['mean_'+key] = float(np.mean(values)) if values else None
         result['incoming_region_reached_rate'] = float(np.mean([r.get('incoming_speed') is not None for r in records]))
-    for key in ('path_length_m', 'stationary_seconds', 'contact_count', 'task_reward_total', 'rejection_penalty_total'):
+    for key in ('path_length_m', 'stationary_seconds', 'contact_count', 'task_reward_total',
+                'rejection_penalty_total', *INCOMING_REWARD_TOTALS):
         if all(key in r for r in records):
             result['mean_'+key] = mean(key)
     if all('command_count' in r for r in records):
@@ -68,6 +82,7 @@ def aggregate(records):
             for reason, count in record.get('rejection_reasons', {}).items():
                 reasons[reason] = reasons.get(reason, 0) + count
         result['rejection_reasons'] = reasons
+    result.update(incoming_shot_metrics(shot for row in records for shot in row.get('incoming_shots', ())))
     return result
 
 

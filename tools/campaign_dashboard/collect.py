@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import subprocess
 from datetime import datetime, timezone
+import re
 
 NAMES = {'campaign.json', 'config.json', 'metadata.json', 'summary.json',
          'tasks.json', 'status.json', 'result.json', 'collected.json',
@@ -14,6 +15,9 @@ NAMES = {'campaign.json', 'config.json', 'metadata.json', 'summary.json',
          'qualification.json', 'supervised.json', 'dataset.json', 'collection.json',
          'evaluation_context.json', 'evaluation_config.json', 'comparison_contract.json', 'jobs.txt'}
 SKIP = {'source', 'checkpoints', '.git', '.venv', '__pycache__', 'evaluation'}
+INCOMING_METRIC = re.compile(
+    r'^(?:incoming_|(?:training_)?mean_(?:goal_reward|approach_reward|slow_approach_penalty|'
+    r'behind_penalty|collision_reward|puck_still_penalty|rejection_penalty)_total$)')
 
 
 def collect(config):
@@ -45,7 +49,8 @@ def collect(config):
                         'success_rate','mean_return','successful_return_rate','win_rate','goal_scored_rate',
                         'goal_conceded_rate','command_rejection_rate','mean_score_difference','timeout_rate',
                         'raw_std_min','raw_std_max','training_mean_task_reward_total','training_mean_rejection_penalty_total',
-                        'mean_path_length_m','mean_stationary_seconds','mean_contact_count')]
+                        'mean_path_length_m','mean_stationary_seconds','mean_contact_count')
+                        or INCOMING_METRIC.match(k)]
                     stream=io.StringIO();writer=csv.DictWriter(stream,fieldnames=fields,extrasaction='ignore')
                     writer.writeheader();writer.writerows(rows[i] for i in sorted(keep));data=stream.getvalue()
                     curve_sampling[key]=dict(source_rows=len(rows),retained_rows=len(keep),
@@ -100,7 +105,7 @@ def collect(config):
         except (OSError,ValueError):
             large_search = False
         if large_search:
-            total_limit = 256_000_000
+            total_limit = 512_000_000
         for directory, dirs, names in os.walk(root):
             dirs[:] = [d for d in dirs if d not in SKIP and not Path(directory, d).is_symlink()]
             for name in names:

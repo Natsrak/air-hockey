@@ -20,10 +20,12 @@ DEFAULT_MODEL_PATH = Path(__file__).with_name("air_hockey.xml")
 class AirHockeyPhysics:
     """Load, reset, step, and inspect the MuJoCo air-hockey simulation."""
 
-    def __init__(self, model_path: str | Path = DEFAULT_MODEL_PATH, *, two_mallets=False):
+    def __init__(self, model_path: str | Path = DEFAULT_MODEL_PATH, *, two_mallets=False,
+                 opponent_mode='scripted'):
         self.model_path = Path(model_path).expanduser().resolve()
         self.two_mallets = two_mallets
-        if two_mallets:
+        self.stationary_opponent = two_mallets and opponent_mode == 'stationary'
+        if two_mallets and not self.stationary_opponent:
             self.model = mujoco.MjModel.from_xml_path(str(self.model_path))
         else:
             # Derive single-mallet models from the canonical XML, not the archive.
@@ -32,17 +34,33 @@ class AirHockeyPhysics:
             world = root.find('worldbody')
             opponent = world.find("body[@name='opponent']")
             if opponent is not None:
-                world.remove(opponent)
                 actuators = root.find('actuator')
-                for actuator in list(actuators):
-                    if actuator.get('joint', '').startswith('opponent_'):
-                        actuators.remove(actuator)
+                opponent_actuators = [a for a in actuators if a.get('joint', '').startswith('opponent_')]
+                if self.stationary_opponent:
+                    by_name = {a.get('name'): a for a in opponent_actuators}
+                    self.opponent_bounds = np.array([
+                        [float(v) for v in by_name[f'opponent_{axis}_target'].get('ctrlrange').split()]
+                        for axis in ('x', 'y')])
+                    opponent.set('mocap', 'true')
+                    for joint in opponent.findall('joint'):
+                        opponent.remove(joint)
+                else:
+                    world.remove(opponent)
+                for actuator in opponent_actuators:
+                    actuators.remove(actuator)
                 # Runtime reset establishes state; keyframes contain two-player vectors.
                 keyframes = root.find('keyframe')
                 if keyframes is not None:
                     root.remove(keyframes)
             self.model = mujoco.MjModel.from_xml_string(ET.tostring(root, encoding='unicode'))
         self.data = mujoco.MjData(self.model)
+        if two_mallets and not self.stationary_opponent:
+            self.opponent_bounds = np.array([
+                self.model.actuator(f'opponent_{axis}_target').ctrlrange for axis in ('x', 'y')])
+            if opponent_mode == 'none':
+                geom = self.model.geom('opponent_geom').id
+                self.model.geom_contype[geom] = self.model.geom_conaffinity[geom] = 0
+                self.model.geom_rgba[geom, 3] = 0
         self._bodies = ('puck', 'mallet', 'opponent') if two_mallets else ('puck', 'mallet')
         self._qpos, self._dof, self._actuator = {}, {}, {}
         self._body_ids = {}
@@ -51,6 +69,9 @@ class AirHockeyPhysics:
             if body_id < 0:
                 raise ValueError(f'Missing body: {body}')
             self._body_ids[body] = body_id
+            if body == 'opponent' and self.stationary_opponent:
+                self._opponent_mocap = int(self.model.body_mocapid[body_id])
+                continue
             for axis in ('x', 'y'):
                 name = f'{body}_{axis}'
                 joint = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_JOINT, name)
@@ -92,7 +113,9 @@ class AirHockeyPhysics:
         self._set_velocity("mallet_y", mallet_velocity[1])
         self.data.ctrl[self._actuator["mallet_x_target"]] = self.data.qpos[self._qpos["mallet_x"]]
         self.data.ctrl[self._actuator["mallet_y_target"]] = self.data.qpos[self._qpos["mallet_y"]]
-        if self.two_mallets:
+        if self.stationary_opponent:
+            self.data.mocap_pos[self._opponent_mocap, :2] = opponent_position
+        elif self.two_mallets:
             for axis, position, velocity in zip(('x', 'y'), opponent_position, opponent_velocity):
                 name = f'opponent_{axis}'
                 self._set_joint(name, position)
@@ -114,8 +137,8 @@ class AirHockeyPhysics:
         """
         if n_steps < 1:
             raise ValueError("n_steps must be at least 1")
-        if opponent_target is not None and not self.two_mallets:
-            raise ValueError('Opponent target requires two_mallets=True')
+        if opponent_target is not None and (not self.two_mallets or self.stationary_opponent):
+            raise ValueError('Opponent target requires a movable opponent')
         for body, target in (('mallet', mallet_target), ('opponent', opponent_target)):
             if target is None:
                 continue

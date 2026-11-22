@@ -5,6 +5,54 @@ from gymnasium import spaces
 from .air_hockey_env import AirHockeyEnv
 from decision_making.physics.gantry_motion import CubicGantry2D, MotionLimits
 
+INCOMING_REWARD_COMPONENTS = ('approach_reward', 'slow_approach_penalty',
+                              'behind_penalty', 'collision_reward', 'puck_still_penalty')
+INCOMING_SHOT_TYPES = ('direct', 'left_bank', 'right_bank', 'multi_bank', 'corner')
+INCOMING_SHOT_GROUPS = (*INCOMING_SHOT_TYPES, 'under_1_mps', '1_to_3_mps', '3_mps_and_up')
+INCOMING_SHOT_METRICS = ('shots', 'contact_rate', 'scored_rate', 'conceded_rate', 'mean_launch_speed')
+INCOMING_REWARD_TOTALS = tuple(f'{key}_total' for key in INCOMING_REWARD_COMPONENTS)
+
+
+def incoming_shot_metrics(shots):
+    groups = {}
+    for shot in shots:
+        speed = shot['launch_speed']
+        band = 'under_1_mps' if speed < 1 else '1_to_3_mps' if speed < 3 else '3_mps_and_up'
+        for group in (shot['shot_type'], band):
+            groups.setdefault(group, []).append(shot)
+    metrics = {}
+    for group, rows in groups.items():
+        count = len(rows)
+        metrics.update({
+            f'incoming_{group}_shots': count,
+            f'incoming_{group}_contact_rate': sum(r['contacted'] for r in rows) / count,
+            f'incoming_{group}_scored_rate': sum(r['outcome'] == 'goal_scored' for r in rows) / count,
+            f'incoming_{group}_conceded_rate': sum(r['outcome'] == 'goal_conceded' for r in rows) / count,
+            f'incoming_{group}_mean_launch_speed': sum(r['launch_speed'] for r in rows) / count,
+        })
+    return metrics
+
+
+def incoming_reward(before, after, contacts, midfield, diagonal, max_speed):
+    def separation(state):
+        return np.array([state['puck_x'] - state['mallet_x'],
+                         state['puck_y'] - state['mallet_y']])
+
+    relative = separation(after)
+    distance = np.linalg.norm(relative)
+    approach = after['puck_y'] < midfield and distance < np.linalg.norm(separation(before))
+    proximity = slow = 0.
+    if approach:
+        proximity = .05 * (1 - np.clip(distance / diagonal, 0, 1))
+        velocity = np.array([after['mallet_vx'], after['mallet_vy']])
+        toward = np.dot(velocity, relative) / distance if distance else 0.
+        slow = -.1 * (1 - np.clip(toward / max_speed, 0, 1))
+    puck_speed = math.hypot(after['puck_vx'], after['puck_vy'])
+    return dict(approach_reward=float(proximity), slow_approach_penalty=float(slow),
+                behind_penalty=-.1 if relative[1] < 0 else 0.,
+                collision_reward=.1 * contacts,
+                puck_still_penalty=-.025 if puck_speed < .005 else 0.)
+
 
 class Match2DEnv(AirHockeyEnv):
     def __init__(self, *, episode_seconds=30., frame_skip=10,
@@ -12,7 +60,9 @@ class Match2DEnv(AirHockeyEnv):
                  opponent_acceleration=7., render_mode=None, workspace=None, vary_serves=False, action_mode="xy", arrival_time_range_s=None,
                  observation_schema="goal_v1", opponent_sensor=None,
                  rejection_penalty_per_second=0., shaping=None, command_interval_ms=0, serve_curriculum=False, late_practice_probability=0.,
-                 drill_schedule=None, practice_placement=None):
+                 drill_schedule=None, practice_placement=None, defense_y=None,
+                 opponent_mode='scripted', opponent_position=None, incoming_shots=None,
+                 reward_profile=None):
         from .rejection import validate_rate
         self.rejection_penalty_per_second = validate_rate(rejection_penalty_per_second)
         if not all(np.isfinite(v) and v > 0 for v in
@@ -38,10 +88,38 @@ class Match2DEnv(AirHockeyEnv):
         self.vary_serves = vary_serves
         self.initial_server = None
         self.initial_serve_position = None
-        super().__init__(frame_skip=frame_skip, limits=limits, workspace=workspace)
+        if opponent_mode not in ('scripted', 'stationary', 'none'):
+            raise ValueError('Unknown opponent mode')
+        if opponent_mode != 'stationary' and opponent_position is not None:
+            raise ValueError('Opponent placement requires stationary mode')
+        if reward_profile not in (None, 'incoming_v1'):
+            raise ValueError('Unknown match reward profile')
+        self.opponent_mode = opponent_mode
+        self.reward_profile = reward_profile
+        self.fixed_opponent_position = opponent_position
+        self.shot_sampler = None
+        super().__init__(frame_skip=frame_skip, limits=limits, workspace=workspace,
+                         opponent_mode=opponent_mode)
+        if defense_y is not None:
+            if not self.bounds[1, 0] <= defense_y <= self.bounds[1, 1]:
+                raise ValueError('Defense line must fit the robot workspace')
+            self.park = (self.park[0], float(defense_y))
+        self.defense_y = self.park[1]
+        self.table_diagonal = math.hypot(self.width, self.length)
         if observation_schema == "opponent_position_v1":
             self.observation_space = spaces.Box(-np.inf, np.inf, (16,), dtype=np.float32)
         radius = float(self.physics.model.geom('puck_geom').size[0])
+        self.opponent_clearance = radius + float(self.physics.model.geom('opponent_geom').size[0])
+        if opponent_position is not None:
+            self.fixed_opponent_position = self._stationary_position(opponent_position)
+        if incoming_shots is not None:
+            from .shot_sampler import ShotSampler
+            self.shot_sampler = ShotSampler(mixture=incoming_shots['mixture'],
+                speed_range=incoming_shots['speed_range'], launch_y_range=incoming_shots['launch_y_range'])
+            self.shot_horizon = incoming_shots['trace_seconds']
+            lo, hi = self.shot_sampler.launch_y_range
+            if not self.defense_y + .07 < lo <= hi < self.length - radius:
+                raise ValueError('Incoming launch range must fit ahead of the defensive line')
         self.serve_x_bounds = (max(self.bounds[0, 0], self.opponent_bounds[0, 0], radius),
                                min(self.bounds[0, 1], self.opponent_bounds[0, 1], self.width-radius))
         if self.serve_x_bounds[0] >= self.serve_x_bounds[1]:
@@ -95,6 +173,36 @@ class Match2DEnv(AirHockeyEnv):
         self.controller_mode = 'defend'
         self.command_count = self.rejected_commands = 0
 
+    def _stationary_position(self, position):
+        xy = np.asarray(position, dtype=float)
+        if (xy.shape != (2,) or not np.isfinite(xy).all()
+                or np.any(xy < self.opponent_bounds[:, 0])
+                or np.any(xy > self.opponent_bounds[:, 1])):
+            raise ValueError('Stationary opponent position must fit the opponent workspace')
+        return tuple(map(float, xy))
+
+    def _incoming_shot(self, shot_type=None):
+        sampler = self.shot_sampler
+        speed = self.np_random.uniform(*sampler.speed_range)
+        accept_position = None
+        if self.opponent_mode == 'stationary':
+            accept_position = lambda xy: math.dist(xy, self.opponent_park) > self.opponent_clearance
+        position, velocity, shot = sampler.sample(
+            self.np_random, defense_y=self.defense_y, x_limits=self.bounds[0],
+            seconds=self.shot_horizon, shot_type=shot_type, speed=speed,
+            accept_position=accept_position)
+        self.current_shot = dict(shot, launch_speed=float(speed), contacted=False)
+        return dict(puck_position=position, puck_velocity=velocity)
+
+    def _finish_shot(self, outcome):
+        self.shot_results.append(dict(self.current_shot, outcome=outcome,
+                                      is_success=self.current_shot['contacted']))
+
+    def close(self):
+        if self.shot_sampler is not None:
+            self.shot_sampler.close()
+        super().close()
+
     def set_opponent_difficulty(self, phase, speed_multiplier, acceleration_multiplier):
         self.pending_difficulty = (phase, speed_multiplier, acceleration_multiplier)
 
@@ -108,7 +216,8 @@ class Match2DEnv(AirHockeyEnv):
 
     def _set_serve_x(self, x):
         self.park = (float(x), self.park[1])
-        self.opponent_park = (float(x), self.opponent_park[1])
+        if self.opponent_mode != 'stationary':
+            self.opponent_park = (float(x), self.opponent_park[1])
         self.serve_positions = {player: (float(x), position[1])
                                for player, position in self.serve_positions.items()}
 
@@ -116,7 +225,15 @@ class Match2DEnv(AirHockeyEnv):
         self.release_time = 0.
         if self.vary_serves:
             self._set_serve_x(self.np_random.uniform(*self.serve_x_bounds))
-        super()._serve(player)
+        if self.shot_sampler is None:
+            super()._serve(player)
+        else:
+            from decision_making.hardware.observations import PositionHistory
+            self.server = 'opponent'
+            self.puck_history = PositionHistory()
+            self.motion.reset(self.park)
+            self.physics.reset(**self._incoming_shot(), mallet_position=self.park,
+                               opponent_position=self.opponent_park)
         if self.events is not None:
             self.events.serve(player)
         if self.opponent_sensor is not None:
@@ -140,7 +257,10 @@ class Match2DEnv(AirHockeyEnv):
             root = np.random.SeedSequence(seed, spawn_key=(9322,))
             self.practice_rngs = tuple(np.random.default_rng(child) for child in root.spawn(3))
         options = dict(options or {})
-        options.setdefault('server', self.np_random.choice(['robot', 'opponent']))
+        if self.shot_sampler is None:
+            options.setdefault('server', self.np_random.choice(['robot', 'opponent']))
+        else:
+            options['server'] = 'opponent'
         if self.vary_serves:
             self._set_serve_x(self.np_random.uniform(*self.serve_x_bounds))
         else:
@@ -210,6 +330,15 @@ class Match2DEnv(AirHockeyEnv):
                                   else float(defender_x), self.opponent_park[1])
             if self.practice_geometry is not None:
                 self.practice_geometry['defender_x'] = self.opponent_park[0]
+        placement = options.pop('opponent_position', self.fixed_opponent_position)
+        if self.opponent_mode == 'stationary':
+            self.opponent_park = self._stationary_position(placement)
+        elif placement is not None:
+            raise ValueError('Opponent placement requires stationary mode')
+        self.shot_results = []
+        if self.shot_sampler is not None:
+            options.update(self._incoming_shot(options.pop('shot_type', None)))
+            self.initial_shot = dict(self.current_shot)
         self.initial_server = options['server']
         if self.events is not None:
             self.events.reset(self.initial_server)
@@ -220,9 +349,12 @@ class Match2DEnv(AirHockeyEnv):
         self.contact_count = 0
         self._robot_contact = False
         self.goal_reward_total = self.rejection_penalty_total = 0.
+        self.reward_totals = dict.fromkeys(INCOMING_REWARD_COMPONENTS, 0.)
         self.elapsed = 0.
         self.controller_mode = 'defend'
-        obs, _ = super().reset(seed=seed, options=options)
+        # Incoming shots consume the match RNG before physics reset. Continue
+        # that sequence after goals instead of re-seeding at the base reset.
+        obs, _ = super().reset(seed=seed if self.shot_sampler is None else None, options=options)
         self.opponent_motion.reset(self.opponent_park)
         return obs, self._info()
 
@@ -264,7 +396,8 @@ class Match2DEnv(AirHockeyEnv):
                     goals_conceded=self.score['opponent'], is_success=difference > 0,
                     outcome=('win' if difference > 0 else 'loss' if difference < 0 else 'draw')
                     if self._finished else None)
-        if self.action_mode in ('xy_velocity', 'xy_velocity_time'):
+        info['opponent_present'] = self.opponent_mode != 'none'
+        if self.action_mode in ('xy_velocity', 'xy_velocity_time') or self.reward_profile:
             info.update(command_count=self.command_count, rejected_commands=self.rejected_commands)
         if self.practice_geometry is not None:
             info['practice_geometry'] = self.practice_geometry
@@ -272,6 +405,12 @@ class Match2DEnv(AirHockeyEnv):
                     stationary_seconds=self.stationary_seconds, contact_count=self.contact_count,
                     contacted=self.contact_count > 0, goal_reward_total=self.goal_reward_total,
                     rejection_penalty_total=self.rejection_penalty_total)
+        if self.reward_profile:
+            info.update({f'{key}_total': value for key, value in self.reward_totals.items()})
+        if self.shot_sampler is not None:
+            info['shot'] = self.initial_shot
+            if self._finished:
+                info['shot_results'] = list(self.shot_results)
         return info
 
     def step(self, action):
@@ -307,16 +446,19 @@ class Match2DEnv(AirHockeyEnv):
         started = self.elapsed
         self.command_count += int(not held)
         self.rejected_commands += int(not held and not accepted)
-        if not self.practice or self.drill_speed > 0:
+        if self.opponent_mode == 'scripted' and (not self.practice or self.drill_speed > 0):
             self.opponent_motion.command(self._opponent_target(self.physics.get_state()))
         self.goal_scored = self.goal_conceded = False
         goal = scorer = goal_state = None
         reward = 0.
+        first_state = self.physics.get_state() if self.reward_profile else None
+        contacts_before = self.contact_count
         for _ in range(self.frame_skip):
             before = self.physics.get_state()
             robot, _ = self.motion.advance(self.dt)
-            opponent, _ = self.opponent_motion.advance(self.dt)
-            state = self.physics.step(mallet_target=tuple(robot), opponent_target=tuple(opponent))
+            opponent = (tuple(self.opponent_motion.advance(self.dt)[0])
+                        if self.opponent_mode == 'scripted' else None)
+            state = self.physics.step(mallet_target=tuple(robot), opponent_target=opponent)
             distance = float(np.hypot(state['mallet_x']-before['mallet_x'], state['mallet_y']-before['mallet_y']))
             self.path_length_m += distance
             self.stationary_seconds += self.dt * int(distance / self.dt < .005)
@@ -324,6 +466,8 @@ class Match2DEnv(AirHockeyEnv):
             contact = any({c.geom1, c.geom2} == pair and c.dist <= 0 for c in self.physics.data.contact)
             self.contact_count += int(contact and not self._robot_contact)
             new_touch = contact and not self._robot_contact
+            if new_touch and self.shot_sampler is not None:
+                self.current_shot['contacted'] = True
             self._robot_contact = contact
             self.elapsed += self.dt
             goal = self.physics.check_goal()
@@ -339,7 +483,12 @@ class Match2DEnv(AirHockeyEnv):
                 self.goal_scored = scorer == 'robot'
                 self.goal_conceded = not self.goal_scored
                 reward = 1. if self.goal_scored else -1.
-                if not self.practice:
+                if self.reward_profile:
+                    reward *= 10.
+                if self.shot_sampler is not None:
+                    self._finish_shot('goal_scored' if self.goal_scored else 'goal_conceded')
+                # At the horizon there is no next incoming shot to play.
+                if not self.practice and (self.shot_sampler is None or self.elapsed < self.episode_seconds - 1e-10):
                     self._serve(goal)
                 self._robot_contact = False
                 break
@@ -347,15 +496,24 @@ class Match2DEnv(AirHockeyEnv):
                 break
         self.steps += 1
         goal_reward = reward
+        components = {}
+        if self.reward_profile:
+            components = incoming_reward(first_state, state, self.contact_count - contacts_before,
+                                         self.length / 2, self.table_diagonal, self.limits.max_speed)
+            for key, value in components.items():
+                self.reward_totals[key] += value
         from .rejection import rejection_cost
         penalty = rejection_cost(self.rejection_penalty_per_second, accepted, self.elapsed-started, policy_requested=not held)
         if self.shaping_step is not None:
             self.shaping_step += 1
-        reward += penalty + bonus
+        task_reward = goal_reward + sum(components.values())
+        reward = task_reward + penalty + bonus
         self.goal_reward_total += goal_reward
         self.rejection_penalty_total += penalty
         terminal = self.practice and goal is not None
         self._finished = terminal or self.elapsed >= self.episode_seconds - 1e-10
+        if self._finished and self.shot_sampler is not None and goal is None:
+            self._finish_shot('horizon')
         if self.training_step is not None:
             counts = self.mode_counts['practice' if self.practice else 'live']
             counts['attempts'] += int(self.steps == 1)
@@ -365,6 +523,7 @@ class Match2DEnv(AirHockeyEnv):
         if self.shaping:
             info['shaping_bonus'] = bonus
         info.update(command_accepted=accepted, held_commands=self.held_commands, serve_practice=self.practice)
-        info.update(command_reason=reason, goal_reward=goal_reward, task_reward=goal_reward,
-                    task_reward_total=self.goal_reward_total, rejection_penalty=penalty)
+        info.update(command_reason=reason, goal_reward=goal_reward, task_reward=task_reward,
+                    task_reward_total=self.goal_reward_total + sum(self.reward_totals.values()),
+                    rejection_penalty=penalty, **components)
         return self._observation(), reward, terminal, self._finished and not terminal, info

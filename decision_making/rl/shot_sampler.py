@@ -73,16 +73,21 @@ class ShotSampler:
                         'crossing_x': s['puck_x'], 'arrival_seconds': s['time']}
         return None
 
-    def sample(self, rng, *, defense_y, x_limits, seconds, shot_type=None):
+    def sample(self, rng, *, defense_y, x_limits, seconds, shot_type=None, speed=None,
+               accept_position=None):
         category = shot_type or rng.choice(list(self.mixture), p=self.weights)
         if category not in SHOT_TYPES:
             raise ValueError(f'Unknown shot_type: {category}')
+        if speed is not None and not self.speed_range[0] <= speed <= self.speed_range[1]:
+            raise ValueError('Shot speed is outside the configured range')
         lo_y, hi_y = self.launch_y_range
         if not defense_y+.07 < lo_y <= hi_y < self.length-self.radius:
             raise ValueError('launch_y_range must be inside table and ahead of defense line')
         for _ in range(self.max_attempts):
             x = rng.uniform(self.radius+.01, self.width-self.radius-.01)
             y = rng.uniform(lo_y, hi_y)
+            if accept_position is not None and not accept_position((x, y)):
+                continue
             target = rng.uniform(*x_limits)
             left, right = self.radius, self.width-self.radius
             if category == 'left_bank':
@@ -98,7 +103,7 @@ class ShotSampler:
             if category == 'corner':
                 direction[1] = rng.uniform(.07, .13)-y
             direction /= np.linalg.norm(direction)
-            velocity = direction*rng.uniform(*self.speed_range)
+            velocity = direction*(rng.uniform(*self.speed_range) if speed is None else speed)
             result = self.trace((x, y), velocity, defense_y=defense_y, seconds=seconds)
             if (result and result['shot_type'] == category
                     and x_limits[0] <= result['crossing_x'] <= x_limits[1]):

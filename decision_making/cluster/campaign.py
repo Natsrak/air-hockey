@@ -326,7 +326,11 @@ def run_task(root, stage, index, *, retry=False):
                             'pipeline_id', 'comparison_views', 'seed_role', 'trial_index', 'search_branch'):
                     if key in task:
                         result[key] = task[key]
-                result['score'] = result['metrics']['success_rate' if (task['config']['environment'].startswith('interception') or task['config']['environment'] == 'match_2d') else 'mean_return']
+                environment = task['config']['environment']
+                metric = 'success_rate' if environment.startswith('interception') else 'mean_return'
+                if environment == 'match_2d':
+                    metric = c.get('match', {}).get('ranking_metric', 'success_rate')
+                result['score'] = result['metrics'][metric]
                 output = dict(candidates=[result])
             elif task['kind'] in ('teacher-qualification', 'demonstrations', 'supervised-initialization'):
                 from .feasible_learning import qualify, collect as collect_demonstrations

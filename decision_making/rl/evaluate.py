@@ -99,6 +99,7 @@ def duration_metrics(requested, accepted):
 def evaluate(agent, env, seeds: Sequence[int], *, reset_options=None,
              episode_records=None, observation_callback=None, options_schedule=None) -> dict[str, float]:
     """Measure deterministic actions on fixed seeds, without buffer writes."""
+    from .match_2d_env import INCOMING_REWARD_TOTALS, incoming_shot_metrics
     if len(seeds) == 0:
         raise ValueError('At least one evaluation seed is required')
     returns, lengths, successes, timeouts = [], [], [], []
@@ -111,12 +112,20 @@ def evaluate(agent, env, seeds: Sequence[int], *, reset_options=None,
     requested_times, accepted_times = [], []
     was_training = agent.network.training
     agent.network.eval()
+    incoming_match = hasattr(env, 'opponent_motion') and getattr(env, 'shot_sampler', None) is not None
     if getattr(env, 'scenario_mixture', None) is not None and reset_options is None and options_schedule is None:
         from .hardware_scenarios import scenario_schedule
         options_schedule = scenario_schedule(env.scenario_mixture, len(seeds),
                                              env.shot_sampler.mixture if env.shot_sampler else None)
     if hasattr(env, 'opponent_motion') and reset_options is None and options_schedule is None:
-        options_schedule = [dict(server='robot' if i % 2 == 0 else 'opponent') for i in range(len(seeds))]
+        if incoming_match:
+            from decision_making.cluster.pool import schedule
+            config = dict(environment='match_2d',
+                          environment_kwargs=dict(incoming_shots=dict(mixture=env.shot_sampler.mixture)))
+            options_schedule = [dict(shot_type=row['shot_type']) for row in
+                                schedule(dict(seed_start=int(seeds[0]), episodes=len(seeds)), config)]
+        else:
+            options_schedule = [dict(server='robot' if i % 2 == 0 else 'opponent') for i in range(len(seeds))]
     results = None
     workers = getattr(env, 'training_config', {}).get('execution', {}).get('evaluation_workers', 1)
     if workers > 1:
@@ -163,7 +172,7 @@ def evaluate(agent, env, seeds: Sequence[int], *, reset_options=None,
                     timeout=bool(truncated and not terminated and 'elapsed_seconds' not in info)))
             if episode_records is not None:
                 episode_records.append(dict(
-                    seed=int(seed), shot_type=(reset_options or {}).get('shot_type',
+                    seed=int(seed), shot_type=(options or {}).get('shot_type',
                         info.get('shot', {}).get('shot_type', 'unknown')),
                     episode_return=total, length=length,
                     success=bool(info.get('is_success', False)),
@@ -183,9 +192,12 @@ def evaluate(agent, env, seeds: Sequence[int], *, reset_options=None,
                             episode_records[-1][key] = info[key]
                 for key in ('path_length_m', 'stationary_seconds', 'contact_count',
                             'task_reward_total', 'rejection_penalty_total', 'command_count',
-                            'rejected_commands', 'rejection_reasons'):
+                            'rejected_commands', 'rejection_reasons', *INCOMING_REWARD_TOTALS):
                     if key in info:
                         episode_records[-1][key] = info[key]
+                if incoming_match:
+                    episode_records[-1].update(launch_speed=info['shot']['launch_speed'],
+                                               incoming_shots=info['shot_results'])
                 if 'requested_durations_s' in info:
                     episode_records[-1].update(duration_metrics(info['requested_durations_s'], info['accepted_durations_s']))
                 if 'scenario' in info.get('shot', {}):
@@ -230,7 +242,8 @@ def evaluate(agent, env, seeds: Sequence[int], *, reset_options=None,
                        mean_score_difference=sum(r['goals_scored'] - r['goals_conceded']
                                                  for r in match_results) / count,
                        timeout_rate=0.)
-        for key in ('path_length_m', 'stationary_seconds', 'contact_count', 'goal_reward_total', 'rejection_penalty_total'):
+        for key in ('path_length_m', 'stationary_seconds', 'contact_count', 'goal_reward_total',
+                    'rejection_penalty_total', *INCOMING_REWARD_TOTALS):
             if all(key in r for r in match_results):
                 metrics['mean_'+key] = float(np.mean([r[key] for r in match_results]))
     for key in ('path_length_m', 'stationary_seconds', 'contact_count', 'task_reward_total', 'rejection_penalty_total'):
@@ -241,6 +254,8 @@ def evaluate(agent, env, seeds: Sequence[int], *, reset_options=None,
         metrics[f'{category}_success_rate'] = sum(
             s.get('is_success', s['outcome'] == 'contact') for s in group)/len(group)
         metrics[f'{category}_shots'] = len(group)
+    if incoming_match:
+        metrics.update(incoming_shot_metrics(shots))
     for label in sorted({r['shot']['scenario'] for r in scenario_results}):
         group = [r for r in scenario_results if r['shot']['scenario'] == label]
         metrics[f'{label}_scenario_success_rate'] = float(np.mean([r['is_success'] for r in group]))

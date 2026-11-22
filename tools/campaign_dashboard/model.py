@@ -7,6 +7,7 @@ import posixpath
 import shlex
 from pathlib import PurePosixPath as Path
 import tempfile
+from .collect import INCOMING_METRIC
 
 METRICS = ('success_rate', 'mean_return', 'successful_return_rate', 'win_rate',
            'goal_scored_rate', 'goal_conceded_rate', 'command_rejection_rate',
@@ -20,6 +21,9 @@ STAGES = ['pilot', 'interception-search', 'interception-confirm', 'parents',
           'match-search', 'match-confirm', 'match-pool', 'match-test',
           'bridge-train', 'bridge-evaluation', 'experiment-match',
           'experiment-validation', 'experiment-test']
+
+def is_metric(key):
+    return key in METRICS or INCOMING_METRIC.match(key) is not None
 
 
 def job_root(job):
@@ -112,11 +116,11 @@ def legacy_campaign(root, bundle):
                 identity=suite_identity(common,revision=experiment.get('code_fingerprint'))
                 scores.append(dict(stage=stage,policy=name,condition=task['condition'],seed=task['seed'],
                     split='validation',phase='PPO final validation',suite_id=identity,
-                    metrics={k:v for k,v in result.get('metrics',{}).items() if k in METRICS}))
+                    metrics={k:v for k,v in result.get('metrics',{}).items() if is_metric(k)}))
                 if result.get('checkpoint') and result.get('checkpoint_sha256'):
                     models.append(dict(policy=name,stage=stage,checkpoint=result['checkpoint'],sha256=result['checkpoint_sha256'],
                         qualification='qualified' if result.get('qualified') else 'unqualified · simulation review',
-                        validation={k:v for k,v in result.get('metrics',{}).items() if k in METRICS},test=[]))
+                        validation={k:v for k,v in result.get('metrics',{}).items() if is_metric(k)},test=[]))
             supervision=read(directory+'supervised/supervised.json')
             if supervision:
                 metrics=supervision.get('clone',{}).get('metrics',{})
@@ -125,7 +129,7 @@ def legacy_campaign(root, bundle):
                 identity=hashlib.sha256(json.dumps(supervision.get('clone',{}).get('episodes',[]),sort_keys=True).encode()).hexdigest()
                 scores.append(dict(stage=stage,policy=name,condition=task['condition'],seed=task['seed'],
                     split='qualification',phase='clone qualification · different suite',suite_id='clone:'+identity,
-                    metrics={k:v for k,v in metrics.items() if k in METRICS}))
+                    metrics={k:v for k,v in metrics.items() if is_metric(k)}))
             rows.append(result)
         stages.append(dict(name=stage,tasks=len(members),complete=complete,failed=failed,skipped=skipped,
             collected=complete+failed+skipped==len(members),
@@ -142,7 +146,7 @@ def legacy_campaign(root, bundle):
                 if 'environment_steps' not in values:continue
                 # Old step-zero rows may contain clone-qualification scores.
                 if context is None and values['environment_steps']==0:continue
-                parsed.append({k:v for k,v in values.items() if k in METRICS or k=='environment_steps'})
+                parsed.append({k:v for k,v in values.items() if is_metric(k) or k=='environment_steps'})
             except (TypeError,ValueError):continue
         rel=path[len(prefix):].split('/')
         runs.append(dict(id=directory,stage=rel[0],name=Path(directory).name,seed=config.get('seed'),
@@ -217,7 +221,7 @@ def normalize(bundle):
                     if checkpoint:
                         models.append(dict(policy=candidate.get('id', '?'), stage=parts[0],
                             checkpoint=checkpoint, sha256=candidate.get('checkpoint_sha256'),
-                            validation={k:v for k,v in candidate.get('validation', {}).items() if k in METRICS},
+                            validation={k:v for k,v in candidate.get('validation', {}).items() if is_metric(k)},
                             qualification=('qualified' if candidate['qualified'] else 'unqualified · simulation review') if 'qualified' in candidate else 'qualified' if read(prefix + parts[0] + '/collected.json').get('target_met') is True else 'all-seed scoring export' if parts[0] in ('bridge-train', 'experiment-match') else 'inspect qualification'))
             if len(parts) == 2 and parts[-1] == 'tasks.json':
                 stage = parts[0]
@@ -255,12 +259,18 @@ def normalize(bundle):
                 # Test reports embed original candidates too; only the dedicated test suite is test evidence.
                 candidates = (report.get('test_evaluation', {}).get('candidates', [])
                               if parts[-1] == 'test_report.json' else report.get('candidates', []))
+                per_actor = config.get('match', {}).get('evaluate_per_actor')
+                if per_actor and parts == ['match-pool', 'collected.json']:
+                    candidates = report.get('evaluation', {}).get('candidates', candidates)
+                if per_actor and parts == ['match-test', 'collected.json']:
+                    candidates = []
                 for candidate in candidates:
                     for split, key in [('development', 'metrics'),
                                        ('test' if parts[-1] == 'test_report.json' else 'validation', 'validation')]:
-                        if parts[-1] == 'test_report.json' and split == 'development':
+                        if split == 'development' and (parts[-1] == 'test_report.json'
+                                or per_actor and parts[0] == 'match-pool'):
                             continue
-                        metrics = {k: v for k, v in candidate.get(key, {}).items() if k in METRICS}
+                        metrics = {k: v for k, v in candidate.get(key, {}).items() if is_metric(k)}
                         if metrics:
                             scores.append(dict(stage=parts[0], policy=candidate.get('id', '?'),
                                                split='development' if parts[0]=='baseline-evaluation' else split, metrics=metrics,
@@ -273,7 +283,7 @@ def normalize(bundle):
                             scores.append(dict(stage=parts[0], policy=candidate.get('id', '?'),
                                 variant=variant, seed=candidate.get('seed'),
                                 split='test' if parts[0] == 'experiment-test' else 'validation',
-                                metrics={k:v for k,v in candidate.get('validation', {}).items() if k in METRICS}))
+                                metrics={k:v for k,v in candidate.get('validation', {}).items() if is_metric(k)}))
             if p.endswith('/metrics.csv'):
                 if config.get('workflow',{}).get('type')=='fixed-comparison' and parts[0] not in config['workflow']['stages']:
                     continue
@@ -286,7 +296,7 @@ def normalize(bundle):
                     try:
                         # Reject truncated rows, even when a trailing field we don't plot is malformed.
                         numeric = {k: float(v) for k, v in row.items() if k and v not in ('', None)}
-                        values = {k:v for k,v in numeric.items() if k in METRICS or k in ('environment_steps', 'elapsed_seconds', 'steps_per_second')}
+                        values = {k:v for k,v in numeric.items() if is_metric(k) or k in ('environment_steps', 'elapsed_seconds', 'steps_per_second')}
                         if 'environment_steps' in values:
                             rows.append(values)
                     except (TypeError, ValueError):
@@ -335,6 +345,9 @@ def normalize(bundle):
             if isinstance(section, dict) and isinstance(section.get('config'), dict):
                 layers = section['config'].get('network', {}).get('hidden_sizes', [])
                 if layers: architectures.add('×'.join(map(str, layers)))
+        if config.get('workflow', {}).get('experiment') == 'xy-incoming-reward':
+            architectures.update('×'.join(map(str, recipe['network']['hidden_sizes']))
+                                 for recipe in config['match']['recipes'])
         shared_layers=config.get('shared_config',{}).get('network',{}).get('hidden_sizes',[])
         if shared_layers:architectures.add('×'.join(map(str,shared_layers)))
         if config.get('workflow',{}).get('type')=='fixed-comparison' and not related_jobs and not state:
