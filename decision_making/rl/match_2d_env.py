@@ -289,7 +289,10 @@ class Match2DEnv(AirHockeyEnv):
                 target = decode_action(action, self.bounds, self.limits.max_speed)
         else:
             target = self.bounds[:, 0] + (np.clip(action, -1, 1) + 1) * .5 * np.diff(self.bounds)[:, 0]
-        held = self.elapsed + 1e-9 < self.release_time
+        return self._step_target(target)
+
+    def _step_target(self, target):
+        held = target is None or self.elapsed + 1e-9 < self.release_time
         accepted = None if held else self.motion.command(target)
         if accepted and self.action_mode == 'xy_velocity_time':
             self.release_time = self.elapsed + min(target[4], self.command_interval_ms / 1000.)
@@ -299,7 +302,7 @@ class Match2DEnv(AirHockeyEnv):
         if not held and not accepted:
             self.rejection_reasons[reason] = self.rejection_reasons.get(reason, 0) + 1
         bonus = 0.
-        if self.events is not None:
+        if self.events is not None and target is not None:
             self.events.command(target, accepted)
         started = self.elapsed
         self.command_count += int(not held)
