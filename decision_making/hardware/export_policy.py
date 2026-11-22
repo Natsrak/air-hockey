@@ -11,24 +11,32 @@ def export(checkpoint_path, output_path):
     import torch
     from decision_making.rl.networks import ActorCritic
     from decision_making.rl.train_ppo import make_env, _resolve_config
-    from decision_making.hardware.policy import Policy
+    from decision_making.hardware.policy import Policy, XY_MATCH_INTERFACE
     source = Path(checkpoint_path).read_bytes()
     checkpoint = torch.load(io.BytesIO(source), map_location='cpu', weights_only=False)
     from decision_making.rl.train_ppo import require_approved_initialization
     require_approved_initialization(checkpoint)
     config = _resolve_config(checkpoint['config'], checkpoint=True)
     kw = config['environment_kwargs']
-    if (checkpoint.get('format_version') != 1 or config.get('interface_version') not in (3, 5, 6)
-            or config['environment'] not in ('interception_1d', 'interception_2d', 'return_2d', 'match_2d') or kw.get('continuous', False)
+    version = config['interface_version']
+    environment = config['environment']
+    xy_match = (version == 4 and environment == 'match_2d' and kw.get('action_mode', 'xy') == 'xy'
+                and config.get('observation_schema', 'goal_v1') == 'goal_v1')
+    supported = xy_match or (version in (3, 5, 6)
+                            and environment in ('interception_1d', 'interception_2d', 'return_2d', 'match_2d'))
+    if (checkpoint.get('format_version') != 1 or not supported or kw.get('continuous', False)
             or any(kw.get('initial_recovery_seconds', [0, 0]))):
-        raise ValueError('Only single-shot interception_1d/interception_2d checkpoints are supported')
+        raise ValueError('Unsupported checkpoint for single-shot policy export or XY match export with goal_v1')
     env = make_env(config)
     try:
         action_size = env.action_space.shape[0]
         observation_size = env.observation_space.shape[0]
-        if observation_size not in (8, 12, 16) or env.action_space.shape != (action_size,):
+        if (observation_size not in (8, 12, 16) or env.action_space.shape != (action_size,)
+                or (xy_match and (observation_size, action_size) != (12, 2))):
             raise ValueError('Unexpected environment interface')
-        meta = dict(format_version=1, interface=config['environment']+('_velocity_time_v6' if config['interface_version'] == 6 else '_velocity_v5' if config['interface_version'] == 5 else '_v3'),
+        suffix = {3: '_v3', 5: '_velocity_v5', 6: '_velocity_time_v6'}
+        interface = XY_MATCH_INTERFACE if xy_match else environment + suffix[version]
+        meta = dict(format_version=1, interface=interface,
                     observation_size=observation_size, action_size=action_size,
                     observation_schema=config.get('observation_schema', 'goal_v1' if observation_size == 12 else 'sensor_v1'),
                     source_sha256=hashlib.sha256(source).hexdigest(),
