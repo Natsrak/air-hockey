@@ -31,6 +31,7 @@ tests -> Codex generated test cases for testing the code written. Not necessary 
 
 
 ### Training a Model
+In a new Codex chat (or existing). Plan mode is useful here. Please ask any questions you may have. Provide as much context for the plan as possible. 
 
 ### Creating a Simulation 
 
