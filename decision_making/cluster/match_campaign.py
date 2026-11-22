@@ -250,6 +250,7 @@ def collect_scratch(c, root, stage, outputs):
     import shutil
     directory = root / stage
     primary = c['match'].get('ranking_metric', 'success_rate')
+    from .incoming_ablation import write_comparison
     if stage in ('match-pilot', 'match-search', 'match-confirm'):
         candidates = [p for out in outputs for p in out['candidates']]
         result = training_collection(stage, candidates)
@@ -262,6 +263,8 @@ def collect_scratch(c, root, stage, outputs):
                                             if stage == 'match-search' else c['confirmation_seeds'],
                                             primary=primary)
         write(directory / 'comparison.json', dict(comparison(candidates), ranking=result.get('ranking')))
+        if stage == 'match-search' and 'reward_ablation' in c:
+            write_comparison(c, directory, stage, result)
         return result
     evaluation = outputs[0]['evaluation']
     if c['match'].get('evaluate_per_actor'):
@@ -299,6 +302,8 @@ def collect_scratch(c, root, stage, outputs):
         frozen = stage_result(root, 'match-pool')
         result.update(candidates=frozen['candidates'], test_evaluation=evaluation,
                       selected_pool_sha256=checksum(Path(frozen['pool'])))
+        if 'reward_ablation' in c:
+            write_comparison(c, directory, stage, result)
         write(directory / 'test_report.json', result)
     write(directory / 'comparison.json', dict(comparison(evaluation['candidates']), ranking=ranking))
     return result
@@ -451,6 +456,8 @@ def main():
     parser.add_argument('--config', type=Path)
     parser.add_argument('--scratch', action='store_true', help='Generate all three standalone scratch match campaigns')
     parser.add_argument('--incoming-reward', action='store_true', help='Generate the XY incoming-shot reward campaign')
+    parser.add_argument('--ablate-approach-from', type=Path, metavar='CAMPAIGN',
+                        help='Repeat a completed XY incoming-shot campaign with the approach bonus disabled')
     parser.add_argument('--smoke', action='store_true', help='Generate a reduced local incoming-reward fixture')
     parser.add_argument('--full-comparison', action='store_true', help='48 recipes, four architectures, three search seeds; requires --scratch')
     parser.add_argument('--seed-start', type=int)
@@ -459,6 +466,13 @@ def main():
     args = parser.parse_args()
     if args.output.exists():
         raise FileExistsError(args.output)
+    if args.ablate_approach_from:
+        if (args.config or args.scratch or args.full_comparison or args.incoming_reward
+                or args.smoke or args.seed_start is not None or args.fixed_opponent):
+            parser.error('--ablate-approach-from uses the completed campaign settings verbatim')
+        from .incoming_ablation import generate
+        generate(args.ablate_approach_from, args.output)
+        return
     if args.full_comparison and not args.scratch:
         parser.error('--full-comparison requires --scratch')
     if args.smoke and not args.incoming_reward:

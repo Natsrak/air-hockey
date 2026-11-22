@@ -133,6 +133,29 @@ available in the evaluation artifacts. Use `--incoming-reward --smoke` for a
 short local fixture with two recipes and two training seeds. Smoke results are
 for pipeline checks.
 
+### Repeat with the distance reward removed
+
+In a fresh checkout, derive the ablation preset from a completed XY
+incoming-shot campaign:
+
+```sh
+.venv/bin/python -m decision_making.cluster.match_campaign \
+  --ablate-approach-from /absolute/path/to/original/campaign.json \
+  --output decision_making/runs/xy_incoming_no_approach_preset.json
+```
+
+Use the existing pilot and controller workflow. The new preset copies the
+original recipes, budgets, training seeds, evaluation schedules, and Slurm
+settings. The distance bonus stays at zero while the slow-approach penalty
+still uses the original approach condition. The shared evaluation seeds
+are intentional for this matched comparison.
+
+Collection writes `reward_ablation.json` in `match-search` with all recipe
+and seed pairs and in `match-test` with each campaign's selected recipe,
+per-seed outcomes, and shot summaries. The reports show native return and
+return with the distance bonus subtracted. Keep the original campaign manifest
+and collected reports accessible at their recorded paths.
+
 ### Matched position, arrival-velocity and timed policies
 
 Generate the matched packages in a fresh run directory (no jobs are submitted):

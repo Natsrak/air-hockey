@@ -139,3 +139,57 @@ def test_experiment_preset_and_ranking(tmp_path):
     assert rank_recipes(rows, seeds, primary='mean_score_difference')[0]['recipe_id'] == 'b'
     with pytest.raises(ValueError, match='Incomplete'):
         rank_recipes(rows[:-1], seeds, primary='mean_score_difference')
+
+
+def test_removing_approach_bonus_preserves_other_rewards_and_shots():
+    from decision_making.cluster.incoming_ablation import ABLATION, ORIGINAL
+
+    envs = [Match2DEnv(defense_y=.066, opponent_mode='none', incoming_shots=SHOTS,
+                       reward_profile=profile, rejection_penalty_per_second=.5)
+            for profile in (ORIGINAL, ABLATION)]
+    try:
+        for kind in SHOTS['mixture']:
+            first, second = [env.reset(seed=27, options={'shot_type': kind}) for env in envs]
+            np.testing.assert_array_equal(first[0], second[0])
+            assert first[1]['shot'] == second[1]['shot']
+            assert first[1]['state'] == second[1]['state']
+        for env in envs:
+            env.physics.reset(puck_position=(env.center_x, .5), puck_velocity=(0., -.2),
+                              mallet_position=env.park)
+        original, ablated = [env.step([0, 0]) for env in envs]
+        np.testing.assert_array_equal(original[0], ablated[0])
+        full, reduced = original[4], ablated[4]
+        assert full['approach_reward'] > 0
+        assert reduced['approach_reward'] == reduced['approach_reward_total'] == 0
+        assert full['slow_approach_penalty'] < 0
+        assert original[1] - ablated[1] == pytest.approx(full['approach_reward'])
+        for component in ('goal_reward', 'slow_approach_penalty', 'behind_penalty',
+                          'collision_reward', 'puck_still_penalty', 'rejection_penalty'):
+            assert full[component] == reduced[component]
+    finally:
+        for env in envs:
+            env.close()
+
+
+def test_ablation_manifest_only_changes_reward_and_provenance(tmp_path):
+    from copy import deepcopy
+    from decision_making.cluster.experiments import read, write
+    from decision_making.cluster.incoming_ablation import ABLATION, generate
+
+    baseline = generate_incoming_reward(tmp_path / 'baseline' / 'campaign.json')
+    original = read(baseline)
+    original['code_fingerprint'] = 'baseline-fingerprint'
+    write(baseline, original)
+    for stage in ('match-search', 'match-test'):
+        write(baseline.parent / stage / 'collected.json', {'stage': stage})
+
+    ablated = read(generate(baseline, tmp_path / 'ablated.json'))
+    reference = ablated.pop('reward_ablation')
+    assert reference['baseline_manifest'] == str(baseline)
+    assert reference['code_fingerprint'] == 'baseline-fingerprint'
+    assert set(reference['stage_sha256']) == {'match-search', 'match-test'}
+    expected = deepcopy(original)
+    expected.pop('code_fingerprint')
+    expected['workflow']['experiment'] = 'xy-incoming-no-approach-reward'
+    expected['match']['config']['environment_kwargs']['reward_profile'] = ABLATION
+    assert ablated == expected

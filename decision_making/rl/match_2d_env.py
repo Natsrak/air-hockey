@@ -11,6 +11,7 @@ INCOMING_SHOT_TYPES = ('direct', 'left_bank', 'right_bank', 'multi_bank', 'corne
 INCOMING_SHOT_GROUPS = (*INCOMING_SHOT_TYPES, 'under_1_mps', '1_to_3_mps', '3_mps_and_up')
 INCOMING_SHOT_METRICS = ('shots', 'contact_rate', 'scored_rate', 'conceded_rate', 'mean_launch_speed')
 INCOMING_REWARD_TOTALS = tuple(f'{key}_total' for key in INCOMING_REWARD_COMPONENTS)
+INCOMING_REWARD_PROFILES = ('incoming_v1', 'incoming_no_approach_v1')
 
 
 def incoming_shot_metrics(shots):
@@ -33,7 +34,7 @@ def incoming_shot_metrics(shots):
     return metrics
 
 
-def incoming_reward(before, after, contacts, midfield, diagonal, max_speed):
+def incoming_reward(before, after, contacts, midfield, diagonal, max_speed, *, approach_bonus=True):
     def separation(state):
         return np.array([state['puck_x'] - state['mallet_x'],
                          state['puck_y'] - state['mallet_y']])
@@ -43,7 +44,8 @@ def incoming_reward(before, after, contacts, midfield, diagonal, max_speed):
     approach = after['puck_y'] < midfield and distance < np.linalg.norm(separation(before))
     proximity = slow = 0.
     if approach:
-        proximity = .05 * (1 - np.clip(distance / diagonal, 0, 1))
+        if approach_bonus:
+            proximity = .05 * (1 - np.clip(distance / diagonal, 0, 1))
         velocity = np.array([after['mallet_vx'], after['mallet_vy']])
         toward = np.dot(velocity, relative) / distance if distance else 0.
         slow = -.1 * (1 - np.clip(toward / max_speed, 0, 1))
@@ -92,7 +94,7 @@ class Match2DEnv(AirHockeyEnv):
             raise ValueError('Unknown opponent mode')
         if opponent_mode != 'stationary' and opponent_position is not None:
             raise ValueError('Opponent placement requires stationary mode')
-        if reward_profile not in (None, 'incoming_v1'):
+        if reward_profile is not None and reward_profile not in INCOMING_REWARD_PROFILES:
             raise ValueError('Unknown match reward profile')
         self.opponent_mode = opponent_mode
         self.reward_profile = reward_profile
@@ -499,7 +501,8 @@ class Match2DEnv(AirHockeyEnv):
         components = {}
         if self.reward_profile:
             components = incoming_reward(first_state, state, self.contact_count - contacts_before,
-                                         self.length / 2, self.table_diagonal, self.limits.max_speed)
+                                         self.length / 2, self.table_diagonal, self.limits.max_speed,
+                                         approach_bonus=self.reward_profile == 'incoming_v1')
             for key, value in components.items():
                 self.reward_totals[key] += value
         from .rejection import rejection_cost

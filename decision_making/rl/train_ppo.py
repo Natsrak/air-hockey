@@ -34,7 +34,7 @@ import torch
 
 from .rollout_buffer import Transition
 from .ppo_agent import PPOAgent
-from .match_2d_env import (INCOMING_REWARD_TOTALS, INCOMING_SHOT_TYPES,
+from .match_2d_env import (INCOMING_REWARD_PROFILES, INCOMING_REWARD_TOTALS, INCOMING_SHOT_TYPES,
                            INCOMING_SHOT_GROUPS, INCOMING_SHOT_METRICS)
 
 
@@ -285,7 +285,8 @@ def _resolve_config(config: dict[str, Any], *, checkpoint=False) -> dict[str, An
             defaults['opponent_position'] = list(position)
         if 'defense_y' in defaults:
             number(defaults['defense_y'], 'defense_y', strict=True)
-        if 'reward_profile' in defaults and (defaults['reward_profile'] != 'incoming_v1' or defaults.get('shaping')):
+        if 'reward_profile' in defaults and (defaults['reward_profile'] not in INCOMING_REWARD_PROFILES
+                or defaults.get('shaping')):
             raise ValueError('Invalid match reward profile or conflicting shaping')
         if 'incoming_shots' in defaults:
             from .shot_sampler import interval

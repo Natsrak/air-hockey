@@ -10,7 +10,7 @@ import re
 
 NAMES = {'campaign.json', 'config.json', 'metadata.json', 'summary.json',
          'tasks.json', 'status.json', 'result.json', 'collected.json',
-         'pool.json', 'test_report.json', 'report.json', 'comparison.json', 'state.json',
+         'pool.json', 'test_report.json', 'report.json', 'comparison.json', 'reward_ablation.json', 'state.json',
          'events.jsonl', 'metrics.csv', 'journal.log', 'experiment.json',
          'qualification.json', 'supervised.json', 'dataset.json', 'collection.json',
          'evaluation_context.json', 'evaluation_config.json', 'comparison_contract.json', 'jobs.txt'}
