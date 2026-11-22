@@ -156,6 +156,17 @@ per-seed outcomes, and shot summaries. The reports show native return and
 return with the distance bonus subtracted. Keep the original campaign manifest
 and collected reports accessible at their recorded paths.
 
+### Repeat with a parking penalty
+
+Use `--add-parking-penalty-from /absolute/path/to/no-approach/campaign.json`
+with the same generator and a new output preset. The penalty uses the measured
+robot position at each control step and a fixed point at table center X and the
+configured defensive line. It scales from zero at park to −0.1 at the farthest
+legal workspace corner. The puck-distance bonus stays disabled.
+
+The resulting `reward_ablation.json` reports compare against the no-distance-bonus
+campaign. They include native return and return with the parking penalty removed.
+
 ### Matched position, arrival-velocity and timed policies
 
 Generate the matched packages in a fresh run directory (no jobs are submitted):

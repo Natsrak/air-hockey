@@ -10,8 +10,9 @@ INCOMING_REWARD_COMPONENTS = ('approach_reward', 'slow_approach_penalty',
 INCOMING_SHOT_TYPES = ('direct', 'left_bank', 'right_bank', 'multi_bank', 'corner')
 INCOMING_SHOT_GROUPS = (*INCOMING_SHOT_TYPES, 'under_1_mps', '1_to_3_mps', '3_mps_and_up')
 INCOMING_SHOT_METRICS = ('shots', 'contact_rate', 'scored_rate', 'conceded_rate', 'mean_launch_speed')
-INCOMING_REWARD_TOTALS = tuple(f'{key}_total' for key in INCOMING_REWARD_COMPONENTS)
-INCOMING_REWARD_PROFILES = ('incoming_v1', 'incoming_no_approach_v1')
+INCOMING_REWARD_TOTALS = tuple(f'{key}_total' for key in INCOMING_REWARD_COMPONENTS) + ('parking_penalty_total',)
+PARKING_REWARD_PROFILE = 'incoming_parking_v1'
+INCOMING_REWARD_PROFILES = ('incoming_v1', 'incoming_no_approach_v1', PARKING_REWARD_PROFILE)
 
 
 def incoming_shot_metrics(shots):
@@ -107,6 +108,10 @@ class Match2DEnv(AirHockeyEnv):
                 raise ValueError('Defense line must fit the robot workspace')
             self.park = (self.park[0], float(defense_y))
         self.defense_y = self.park[1]
+        if self.reward_profile == PARKING_REWARD_PROFILE:
+            self.parking_point = (self.center_x, self.defense_y)
+            self.parking_max_distance = math.hypot(
+                *np.max(np.abs(self.bounds - np.asarray(self.parking_point)[:, None]), axis=1))
         self.table_diagonal = math.hypot(self.width, self.length)
         if observation_schema == "opponent_position_v1":
             self.observation_space = spaces.Box(-np.inf, np.inf, (16,), dtype=np.float32)
@@ -352,6 +357,8 @@ class Match2DEnv(AirHockeyEnv):
         self._robot_contact = False
         self.goal_reward_total = self.rejection_penalty_total = 0.
         self.reward_totals = dict.fromkeys(INCOMING_REWARD_COMPONENTS, 0.)
+        if self.reward_profile == PARKING_REWARD_PROFILE:
+            self.reward_totals['parking_penalty'] = 0.
         self.elapsed = 0.
         self.controller_mode = 'defend'
         # Incoming shots consume the match RNG before physics reset. Continue
@@ -503,6 +510,9 @@ class Match2DEnv(AirHockeyEnv):
             components = incoming_reward(first_state, state, self.contact_count - contacts_before,
                                          self.length / 2, self.table_diagonal, self.limits.max_speed,
                                          approach_bonus=self.reward_profile == 'incoming_v1')
+            if self.reward_profile == PARKING_REWARD_PROFILE:
+                distance = math.dist(self.parking_point, (state['mallet_x'], state['mallet_y']))
+                components['parking_penalty'] = -.1 * min(distance / self.parking_max_distance, 1.)
             for key, value in components.items():
                 self.reward_totals[key] += value
         from .rejection import rejection_cost

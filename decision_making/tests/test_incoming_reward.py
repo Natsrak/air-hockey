@@ -193,3 +193,49 @@ def test_ablation_manifest_only_changes_reward_and_provenance(tmp_path):
     expected['workflow']['experiment'] = 'xy-incoming-no-approach-reward'
     expected['match']['config']['environment_kwargs']['reward_profile'] = ABLATION
     assert ablated == expected
+
+
+@pytest.mark.parametrize('fraction', [0., .5, 1.])
+def test_parking_penalty_uses_measured_distance(fraction):
+    from decision_making.rl.match_2d_env import PARKING_REWARD_PROFILE
+
+    env = Match2DEnv(frame_skip=1, defense_y=.066, opponent_mode='none',
+                     reward_profile=PARKING_REWARD_PROFILE)
+    try:
+        env.reset(seed=2)
+        park = np.array(env.park)
+        assert park == pytest.approx([.3282, .066])
+        corner = env.bounds[:, 1]
+        assert env.parking_max_distance == pytest.approx(.6384970676)
+        position = corner if fraction == 1. else park + fraction * (corner - park)
+        env.motion.reset(position)
+        env.physics.reset(puck_position=(.3, .55), puck_velocity=(0., -.2),
+                          mallet_position=position)
+        action = 2 * (position - env.bounds[:, 0]) / np.ptp(env.bounds, axis=1) - 1
+        info = env.step(action)[4]
+        if fraction < 1:
+            assert info['slow_approach_penalty'] < 0
+        assert info['approach_reward'] == 0.
+        assert info['parking_penalty'] == pytest.approx(-.1 * fraction, abs=1e-9)
+        assert info['parking_penalty_total'] == info['parking_penalty']
+    finally:
+        env.close()
+
+
+def test_parking_penalty_uses_position_before_reserve(monkeypatch):
+    from decision_making.rl.match_2d_env import PARKING_REWARD_PROFILE
+
+    env = Match2DEnv(defense_y=.066, opponent_mode='none', incoming_shots=SHOTS,
+                     reward_profile=PARKING_REWARD_PROFILE)
+    try:
+        env.reset(seed=17)
+        position = env.bounds[:, 1]
+        env.motion.reset(position)
+        env.physics.reset(puck_position=(.3, .55), mallet_position=position)
+        monkeypatch.setattr(env.physics, 'check_goal', lambda: 'opponent')
+        info = env.step([1, 1])[4]
+        assert info['goal_reward'] == 10.
+        assert info['state']['mallet_y'] == pytest.approx(.066)
+        assert info['parking_penalty'] == pytest.approx(-.1)
+    finally:
+        env.close()

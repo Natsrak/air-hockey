@@ -456,8 +456,11 @@ def main():
     parser.add_argument('--config', type=Path)
     parser.add_argument('--scratch', action='store_true', help='Generate all three standalone scratch match campaigns')
     parser.add_argument('--incoming-reward', action='store_true', help='Generate the XY incoming-shot reward campaign')
-    parser.add_argument('--ablate-approach-from', type=Path, metavar='CAMPAIGN',
-                        help='Repeat a completed XY incoming-shot campaign with the approach bonus disabled')
+    comparison = parser.add_mutually_exclusive_group()
+    comparison.add_argument('--ablate-approach-from', type=Path, metavar='CAMPAIGN',
+                            help='Repeat a completed XY incoming-shot campaign with the approach bonus disabled')
+    comparison.add_argument('--add-parking-penalty-from', type=Path, metavar='CAMPAIGN',
+                            help='Repeat a completed no-distance-bonus campaign with a parking penalty')
     parser.add_argument('--smoke', action='store_true', help='Generate a reduced local incoming-reward fixture')
     parser.add_argument('--full-comparison', action='store_true', help='48 recipes, four architectures, three search seeds; requires --scratch')
     parser.add_argument('--seed-start', type=int)
@@ -466,12 +469,13 @@ def main():
     args = parser.parse_args()
     if args.output.exists():
         raise FileExistsError(args.output)
-    if args.ablate_approach_from:
+    if args.ablate_approach_from or args.add_parking_penalty_from:
         if (args.config or args.scratch or args.full_comparison or args.incoming_reward
                 or args.smoke or args.seed_start is not None or args.fixed_opponent):
-            parser.error('--ablate-approach-from uses the completed campaign settings verbatim')
+            parser.error('Matched comparisons use the completed campaign settings verbatim')
         from .incoming_ablation import generate
-        generate(args.ablate_approach_from, args.output)
+        generate(args.ablate_approach_from or args.add_parking_penalty_from, args.output,
+                 parking=args.add_parking_penalty_from is not None)
         return
     if args.full_comparison and not args.scratch:
         parser.error('--full-comparison requires --scratch')

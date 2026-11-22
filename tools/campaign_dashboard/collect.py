@@ -17,7 +17,7 @@ NAMES = {'campaign.json', 'config.json', 'metadata.json', 'summary.json',
 SKIP = {'source', 'checkpoints', '.git', '.venv', '__pycache__', 'evaluation'}
 INCOMING_METRIC = re.compile(
     r'^(?:incoming_|(?:training_)?mean_(?:goal_reward|approach_reward|slow_approach_penalty|'
-    r'behind_penalty|collision_reward|puck_still_penalty|rejection_penalty)_total$)')
+    r'behind_penalty|collision_reward|puck_still_penalty|rejection_penalty|parking_penalty)_total$)')
 
 
 def collect(config):

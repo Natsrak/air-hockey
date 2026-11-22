@@ -345,7 +345,8 @@ def normalize(bundle):
             if isinstance(section, dict) and isinstance(section.get('config'), dict):
                 layers = section['config'].get('network', {}).get('hidden_sizes', [])
                 if layers: architectures.add('×'.join(map(str, layers)))
-        if config.get('workflow', {}).get('experiment') in ('xy-incoming-reward', 'xy-incoming-no-approach-reward'):
+        if config.get('workflow', {}).get('experiment') in (
+                'xy-incoming-reward', 'xy-incoming-no-approach-reward', 'xy-incoming-parking-penalty'):
             architectures.update('×'.join(map(str, recipe['network']['hidden_sizes']))
                                  for recipe in config['match']['recipes'])
         shared_layers=config.get('shared_config',{}).get('network',{}).get('hidden_sizes',[])
