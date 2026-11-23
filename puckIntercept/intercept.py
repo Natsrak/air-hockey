@@ -9,7 +9,7 @@ import time
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT/'puckTracking'), str(ROOT)]
 from puckIntercept.predictor import Predictor, minimum_duration
-from puckIntercept.camera import LatestCamera
+from puckIntercept.camera import CameraCaptureStalled, LatestCamera
 from puckIntercept.controller import disable_stream, idle_state, set_motion_limits, validate_motion_limits
 from puckIntercept.processing import tracking_matrix, detector_settings, trigger_y
 
@@ -41,6 +41,29 @@ def auto_calibrate(camera, measurements, timeout):
         if stable >= 5:
             return profile
     raise TimeoutError('No stable five-dot calibration; keep all five blue dots visible')
+
+
+def calibrate_for_startup(camera, measurements, calibration_path):
+    import numpy as np
+
+    try:
+        profile = auto_calibrate(camera, measurements, 60)
+    except CameraCaptureStalled as stall:
+        try:
+            profile = json.loads(calibration_path.read_text())
+            matrix = np.asarray(profile['matrix'], dtype=float)
+            if (profile['image_size'] != [camera.width, camera.height]
+                    or matrix.shape != (3, 3) or not np.isfinite(matrix).all()
+                    or np.linalg.matrix_rank(matrix) != 3):
+                raise ValueError('Saved calibration has an invalid matrix or image size')
+        except (OSError, ValueError, TypeError, KeyError, OverflowError, np.linalg.LinAlgError) as error:
+            raise CameraCaptureStalled(f'{stall}. Cannot use saved calibration: {error}') from error
+        # The saved transform can replace calibration, but tracking still needs live frames.
+        camera.read()
+        print(f'CALIBRATION: {stall}; using last successful calibration', flush=True)
+        return profile
+    calibration_path.write_text(json.dumps(profile, indent=2)+'\n')
+    return profile
 
 
 def main():
@@ -98,10 +121,9 @@ def main():
             print('HOMING: waiting for home corner before calibration', flush=True)
             home_job.result()
         print('CALIBRATING: keep all five blue dots visible and puck stationary', flush=True)
-        profile = auto_calibrate(camera, measurements, 60)
-        matrix = np.asarray(profile['matrix'])
+        profile = calibrate_for_startup(camera, measurements, Path(__file__).parent/'last_calibration.json')
+        matrix = np.asarray(profile['matrix'], dtype=float)
         full_matrix = matrix.copy()
-        (Path(__file__).parent/'last_calibration.json').write_text(json.dumps(profile, indent=2)+'\n')
         if home_job:
             initial, settings, config = homed_session(client, {})
             workspace = settings['workspace_mm']

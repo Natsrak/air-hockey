@@ -1,0 +1,340 @@
+"""Single-owner serial loop for repeated targets; no simulation dependencies."""
+import json
+import math
+import threading
+import time
+from movement import send
+
+
+class Reference:
+    """Host approximation of the accepted cubic, anchored to send time.
+
+    ACCEPTED duration includes firmware handoff delay. This is intentionally an
+    approximation; firmware does not transmit the exact polynomial/start time.
+    """
+    def __init__(self, x):
+        self.target, self.started, self.duration = float(x), 0., 0.
+        self.c = (float(x), 0., 0., 0.)
+        self.arrival_velocity = self.brake_seconds = 0.
+
+    def state(self, now):
+        t = max(0., now-self.started)
+        remaining = max(0., self.duration-t)
+        if remaining == 0:
+            b = min(max(0., t-self.duration), self.brake_seconds)
+            if self.brake_seconds > 0:
+                return (self.target+self.arrival_velocity*(b-b*b/(2*self.brake_seconds)),
+                        self.arrival_velocity*(1-b/self.brake_seconds), self.target, 0.)
+            return self.target, 0., self.target, 0.
+        a, b, c, d = self.c
+        return a+t*(b+t*(c+t*d)), b+t*(2*c+3*t*d), self.target, remaining
+
+    def accept(self, target, sent_at, duration, velocity=0., brake_seconds=0.):
+        if not all(math.isfinite(value) for value in (target, sent_at, duration)) or duration <= 0:
+            raise ValueError('Invalid accepted move duration')
+        x, v = self.state(sent_at)[:2]
+        delta = target-x
+        self.c = (x, v, (3*delta-(2*v+velocity)*duration)/duration**2,
+                  (-2*delta+(v+velocity)*duration)/duration**3)
+        self.target, self.started, self.duration = target, sent_at, duration
+        self.arrival_velocity, self.brake_seconds = velocity, brake_seconds
+
+
+class MotionFault(RuntimeError):
+    pass
+
+
+def validate_state(state, meta, workspace=None):
+    if (state.get('homed') is not True or state.get('position_source') != 'switch_homing'
+            or state.get('homing', False) or state.get('faults', 0) or state.get('limits', 0)
+            or state.get('recovery_failed', False)
+            or state.get('limit_recovery_phase') in ('settling', 'homing')):
+        raise RuntimeError('Unsafe controller state: '+str(state))
+    values = [state[k] for k in ('x_mm', 'y_mm', 'vx_mm_ms', 'vy_mm_ms')]
+    if not all(type(v) in (int, float) and math.isfinite(v) for v in values):
+        raise RuntimeError('Invalid controller position/velocity')
+    x, y = values[0]/1000, values[1]/1000
+    if workspace is not None:
+        if not (workspace['xmin']-.1 <= values[0] <= workspace['xmax']+.1
+                and workspace['ymin']-.1 <= values[1] <= workspace['ymax']+.1):
+            raise RuntimeError('Gantry outside firmware workspace')
+        return (x, y, values[2], values[3])
+    if not meta['x_min']-.0001 <= x <= meta['x_max']+.0001 or (not meta['y_min']-.0001 <= y <= meta['y_max']+.0001 if (meta.get('interface') == 'interception_2d_v3' or meta.get('action_size') in (2, 4, 5)) else abs(y-meta['defense_y']) > .002):
+        raise RuntimeError('Gantry outside trained defensive segment')
+    return (x, y, values[2], values[3])  # mm/ms is numerically m/s
+
+
+class Controller:
+    """All runtime serial reads/writes belong to this worker after startup.
+
+    At most one outstanding MOVE. Watchdog runs even if the camera/main thread
+    blocks. USB/OS failures can still prevent STOP; this is not a hardware watchdog.
+    """
+    def __init__(self, client, meta, initial_state, timeout=.12, clock=time.monotonic,
+                 workspace=None, stream_hz=20):
+        self.client, self.meta, self.clock, self.timeout = client, meta, clock, timeout
+        self.workspace = dict(workspace) if workspace is not None else None
+        validate_state(initial_state, meta, self.workspace)
+        self.reference = Reference(initial_state['x_mm']/1000)
+        self.is_2d = (meta.get('interface') == 'interception_2d_v3' or meta.get('action_size') in (2, 4, 5))
+        self.y_reference = Reference(initial_state['y_mm']/1000)
+        self.state = initial_state
+        self.state_at = self.heartbeat_at = clock()
+        self.accepted_at = self.state_at
+        self.arrival_velocity = (0., 0.)
+        self.lock = threading.RLock()
+        self.pending = self.queued = self.error = None
+        self.closed = threading.Event()
+        self.thread = None
+        self.force_stop = False
+        self.events = []
+        self.timed_mode = meta.get("action_size") == 5
+        self.velocity_mode = meta.get("action_size") in (4, 5)
+        self.last_request = None
+        self.receive_buffer = b''
+        self.stream_hz = stream_hz
+
+    def _send(self, packet):
+        send(self.client.ser, packet)
+
+    def start(self):
+        self.client.ser.timeout = .005
+        self.thread = threading.Thread(target=self._run, daemon=True)
+        self.thread.start()
+
+    def heartbeat(self):
+        with self.lock:
+            self.check()
+            self.heartbeat_at = self.clock()
+
+    def check(self):
+        if self.error:
+            raise MotionFault(self.error)
+
+    def snapshot(self, now):
+        with self.lock:
+            self.check()
+            if now-self.state_at > self.timeout:
+                raise MotionFault('Stale controller telemetry')
+            return validate_state(self.state, self.meta, self.workspace), self.reference.state(now)
+
+    def target(self, x, goal=None, arrival_speed=0., arrival_deadline=None):
+        duration = 0.
+        if self.timed_mode and len(x) != 2:
+            if len(x) != 5:
+                raise ValueError("Expected five timed target values")
+            duration = x[4]
+            lo, hi = self.meta["arrival_time_range_s"]
+            if not math.isfinite(duration) or not lo <= duration <= hi:
+                raise ValueError("Invalid arrival duration")
+            x = x[:4]
+        velocity = (0., 0.)
+        if self.velocity_mode:
+            if len(x) == 2:
+                x = tuple(x) + (0., 0.)
+            x, y, vx, vy = x
+            velocity = (vx, vy)
+            if not all(math.isfinite(v) for v in velocity) or max(abs(vx+vy), abs(vx-vy)) > self.meta['max_speed']+1e-9:
+                raise ValueError('Invalid arrival velocity')
+            x = (x, y)
+        y = self.meta['defense_y']
+        if self.is_2d:
+            x, y = x
+            if not math.isfinite(y) or not self.meta['y_min'] <= y <= self.meta['y_max']:
+                raise ValueError('Target outside trained workspace')
+        if goal is not None:
+            dx, dy = goal[0]-x, goal[1]-y
+            peak = max(abs(dx+dy), abs(dx-dy))
+            if peak:
+                scale = min(arrival_speed/math.hypot(dx, dy), self.meta['max_speed']/peak)
+                velocity = (dx*scale, dy*scale)
+            else:
+                velocity = (0., 0.)
+        request = (x, y, velocity, duration, arrival_deadline)
+        with self.lock:
+            self.check()
+            if not math.isfinite(x) or not self.meta['x_min'] <= x <= self.meta['x_max']:
+                raise ValueError('Target outside trained workspace')
+            if self.pending is not None or self.queued is not None:
+                return False
+            # Do not repeatedly restart an unchanged target (wire resolution 0.01 mm).
+            if (arrival_deadline is None and not self.velocity_mode and goal is None
+                    and abs(x-self.reference.target) < .00001
+                    and abs(y-self.y_reference.target) < .00001 and not any(self.arrival_velocity)):
+                return False
+            if (arrival_deadline is None and duration == 0 and self.last_request is not None
+                    and max(abs(a-b) for a, b in zip(
+                        request[:2] + velocity, self.last_request[:2] + self.last_request[2]
+                    )) < 1e-10 and self.last_request[3] == 0):
+                return False
+            self.queued = request
+            return True
+
+    def settled_at(self, x, now):
+        """Require telemetry newer than the last acceptance, never a queued MOVE."""
+        y = self.meta['defense_y']
+        if self.is_2d:
+            x, y = x
+        with self.lock:
+            mallet, _ = self.snapshot(now)
+            return (self.pending is None and self.queued is None
+                    and abs(self.reference.target-x) < .00001
+                    and self.state_at > self.accepted_at
+                    and self.state.get('moving') is False
+                    and abs(mallet[0]-x) <= .0005
+                    and abs(mallet[1]-y) <= .0005
+                    and abs(self.y_reference.target-y) < .00001
+                    and abs(mallet[2]) <= .00001 and abs(mallet[3]) <= .00001)
+
+    def search_forward(self, distance_m, duration):
+        """Queue one slow, rest-to-rest move toward +Y from fresh idle telemetry."""
+        with self.lock:
+            (x, y, vx, vy), _ = self.snapshot(self.clock())
+            if (self.pending is not None or self.queued is not None
+                    or self.state.get('moving') is not False or 'move_id' in self.state
+                    or self.state_at <= self.accepted_at or abs(vx) > 1e-5 or abs(vy) > 1e-5):
+                return None
+            lo, hi = self.meta['y_min'], self.meta['y_max']
+            if self.workspace:
+                lo = max(lo, self.workspace['ymin']/1000)
+                hi = min(hi, self.workspace['ymax']/1000)
+            if not self.meta['x_min'] <= x <= self.meta['x_max'] or not lo <= y <= hi:
+                return None
+            target_y = min(y+distance_m, hi)
+            if target_y-y < .001:
+                return None
+            self.queued = (x, target_y, (0., 0.), duration, None)
+            return [x, target_y]
+
+    def drain_events(self):
+        with self.lock:
+            events, self.events = self.events, []
+            return events
+
+    def _receive(self, message, now):
+        self.client.observe_response(message)
+        if not isinstance(message, dict):
+            raise RuntimeError('Expected a serial JSON object')
+        if (self.client.safety_recovery_active
+                or message.get('event') in ('limit_recovery_complete', 'limit_recovery_failed')):
+            self.client.limit_recovery_seen = True
+            raise RuntimeError('Firmware owns limit recovery; trial stopped')
+        if (message.get('status') == 'ERROR' and message.get('reason') in
+                ('no_solution', 'out_of_bounds', 'too_fast', 'too_hard', 'bad_time', 'too_late')
+                and self.pending is not None and message.get('id') == self.pending['id']):
+            # cmdMove returns before commit on planning failure: prior motion survives.
+            p = self.pending
+            self.events.append(dict(event='move_rejected', id=p['id'], reason=message['reason'],
+                                    target_x_m=p['x'], target_y_m=p.get('y', self.meta['defense_y']),
+                                    requested_duration_s=p.get('duration', 0.),
+                                    previous_trajectory_preserved=True))
+            self.pending = None
+            return
+        if message.get('status') == 'ERROR' or message.get('event') == 'limit_recovery_failed':
+            raise RuntimeError('Firmware rejected command: '+str(message))
+        if message.get('type') == 'state':
+            validate_state(message, self.meta, self.workspace)
+            self.state, self.state_at = message, now
+        if self.pending is not None and message.get('id') == self.pending['id']:
+            if message.get('status') == 'ACCEPTED':
+                p = self.pending
+                if now-p['sent'] > self.timeout:
+                    raise RuntimeError('MOVE acknowledgement arrived after watchdog deadline')
+                duration = message['t_ms']/1000.
+                if duration > 5.1:
+                    raise RuntimeError('Unexpected accepted trajectory duration')
+                vx, vy = p.get('velocity', (0., 0.))
+                brake = max(abs(vx+vy)/self.meta['max_acceleration'], abs(vx-vy)/self.meta['max_acceleration'], abs(vx)/self.meta.get('max_acceleration_x', self.meta['max_acceleration']), abs(vy)/self.meta.get('max_acceleration_y', self.meta['max_acceleration']))
+                self.reference.accept(p['x'], p['sent'], duration, vx, brake)
+                self.last_request = (p['x'], p['y'], (vx, vy), p['duration'])
+                self.arrival_velocity = (vx, vy)
+                self.y_reference.accept(p.get('y', self.meta['defense_y']), p['sent'], duration, vy, brake)
+                self.accepted_at = now
+                self.events.append(dict(event='accepted', id=p['id'], target_x_m=p['x'],
+                                        target_y_m=p.get('y', self.meta['defense_y']),
+                                        arrival_speed_m_s=math.hypot(vx, vy),
+                                        arrival_angle_rad=math.atan2(vy, vx) if (vx or vy) else None,
+                                        duration_s=duration, requested_duration_s=p.get('duration', 0.), ack_latency_s=now-p['sent']))
+                self.pending = None
+            elif message.get('status') in ('DONE', 'PREEMPTED'):
+                raise RuntimeError('MOVE completed/preempted before acceptance')
+
+    def _service(self, now):
+        if now-self.heartbeat_at > self.timeout:
+            raise RuntimeError('Policy/camera watchdog expired')
+        if now-self.state_at > self.timeout:
+            raise RuntimeError('Controller telemetry watchdog expired')
+        if self.pending is not None and now-self.pending['sent'] > self.timeout:
+            raise RuntimeError('MOVE acknowledgement timed out; no retry')
+        if self.queued is not None and self.pending is None:
+            x, y, velocity, duration, deadline = self.queued
+            self.queued = None
+            if deadline is not None:
+                now = self.clock()
+                duration = deadline-now
+                if not .02 <= duration <= 5.:
+                    self.events.append(dict(event='camera_timing_skipped',
+                                            reason='deadline_outside_dispatch_window',
+                                            remaining_ms=duration*1000))
+                    return
+            ident = self.client.next_id
+            self.client.next_id += 1
+            self.pending = dict(id=ident, x=x, y=y, sent=now, velocity=velocity, duration=duration)
+            packet = dict(id=ident, cmd='MOVE', x_mm=x*1000,
+                            y_mm=y*1000, v_mm_ms=math.hypot(*velocity),
+                            angle_rad=math.atan2(velocity[1], velocity[0]) if any(velocity) else 0., t_ms=duration*1000)
+            if 'min_motion_y_mm' in self.meta:
+                packet['min_y_mm'] = self.meta['min_motion_y_mm']
+            if not self.velocity_mode and not any(velocity):
+                packet.pop('angle_rad')
+            self._send(packet)
+
+    def _run(self):
+        try:
+            # No synchronous query consumer remains; streaming cannot steal replies.
+            # Leave 115200-baud bandwidth for MOVE acknowledgements as well as
+            # verbose safety telemetry. Policy decisions still run at 50 Hz.
+            self._send(dict(cmd='STREAM', hz=self.stream_hz))
+            while not self.closed.is_set():
+                line = self.client.ser.readline()
+                now = self.clock()
+                with self.lock:
+                    if line:
+                        # A short serial timeout can split one JSON line across
+                        # reads. Never discard the partial prefix.
+                        self.receive_buffer += line
+                        if len(self.receive_buffer) > 16384:
+                            raise RuntimeError('Unbounded serial frame')
+                        while b'\n' in self.receive_buffer:
+                            packet, self.receive_buffer = self.receive_buffer.split(b'\n', 1)
+                            try:
+                                message = json.loads(packet.decode('utf-8'))
+                            except (ValueError, UnicodeDecodeError):
+                                raise RuntimeError('Malformed serial telemetry')
+                            self._receive(message, now)
+                    if not self.closed.is_set():
+                        self._service(now)
+        except Exception as error:
+            with self.lock:
+                self.error = str(error)
+                self.events.append(dict(
+                    event='motion_fault', reason=self.error,
+                    telemetry_age_ms=(self.clock()-self.state_at)*1000,
+                    pending_id=self.pending['id'] if self.pending else None,
+                ))
+                self.pending = self.queued = None
+        finally:
+            try:
+                self.client.stop(force=self.force_stop)
+            except Exception as error:
+                with self.lock:
+                    self.error = (self.error or '')+'; STOP failed: '+str(error)
+                    self.events.append(dict(event='stop_failed', reason=str(error)))
+
+    def close(self, force=False):
+        self.force_stop = force
+        self.closed.set()
+        if self.thread:
+            self.thread.join(timeout=2)
+            if self.thread.is_alive():
+                raise RuntimeError('Serial worker did not stop; USB write may be blocked')

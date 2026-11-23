@@ -1,0 +1,12 @@
+{
+  "port": "/dev/ttyACM0",
+  "baudrate": 115200,
+  "query_timeout_s": 2,
+  "watchdog_ms": 120,
+  "stream_hz": 20,
+  "park_timeout_s": 10,
+  "recovery_timeout_s": 60,
+  "usb_reconnect_timeout_s": 30,
+  "limit_debounce_us": 5000,
+  "board": "rp2040:rp2040:rpipicow"
+}

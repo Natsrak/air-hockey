@@ -4,6 +4,10 @@ import time
 import cv2
 
 
+class CameraCaptureStalled(TimeoutError):
+    pass
+
+
 def decode_packet(packet, divisor, width=1280, height=720):
     flags = {1: cv2.IMREAD_COLOR, 2: cv2.IMREAD_REDUCED_COLOR_2,
              4: cv2.IMREAD_REDUCED_COLOR_4, 8: cv2.IMREAD_REDUCED_COLOR_8}
@@ -77,7 +81,7 @@ class LatestCamera:
             while self.sequence == self.consumed and self.error is None:
                 remaining = deadline-time.monotonic()
                 if remaining <= 0:
-                    raise TimeoutError('Camera capture stalled')
+                    raise CameraCaptureStalled('Camera capture stalled')
                 self.condition.wait(remaining)
             if self.error:
                 raise self.error

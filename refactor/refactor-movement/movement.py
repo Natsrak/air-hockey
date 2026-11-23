@@ -1,0 +1,375 @@
+"""Gantry transport, bounded motion checks, and firmware build."""
+import argparse
+import errno
+import json
+import math
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import time
+
+from transport import SerialGantry, send
+
+HERE = Path(__file__).resolve().parent
+DEFAULT_SETTINGS = HERE / 'settings.json'
+SKETCH = HERE / 'gantry'
+
+
+def load_settings(path=DEFAULT_SETTINGS):
+    settings = json.loads(path.read_text())
+    settings.setdefault('usb_reconnect_timeout_s', 30)
+    for key in ('query_timeout_s', 'watchdog_ms', 'park_timeout_s', 'recovery_timeout_s',
+                'usb_reconnect_timeout_s'):
+        value = settings[key]
+        if type(value) not in (int, float) or not math.isfinite(value) or value <= 0:
+            raise ValueError(f'movement.{key} must be positive and finite')
+    for key, lo, hi in (
+        ('baudrate', 1, 1000000), ('stream_hz', 1, 20), ('limit_debounce_us', 1, 1000000),
+    ):
+        if type(settings[key]) is not int or not lo <= settings[key] <= hi:
+            raise ValueError(f'movement.{key} must be an integer from {lo} to {hi}')
+    if settings['stream_hz'] * settings['watchdog_ms'] <= 1000:
+        raise ValueError('Watchdog must exceed the telemetry stream interval')
+    for key in ('board', 'port'):
+        if not isinstance(settings[key], str) or not settings[key].strip():
+            raise ValueError(f'movement.{key} must be a nonempty string')
+    return settings
+
+
+def connect(settings):
+    client = SerialGantry(settings['port'], settings['baudrate'])
+    client.next_id = 100
+    client.query_timeout = settings['query_timeout_s']
+    return client
+
+
+def usb_serial_number(client):
+    port = getattr(client.ser, 'port', None)
+    if port:
+        from serial.tools import list_ports
+        for device in list_ports.comports():
+            if os.path.realpath(device.device) == os.path.realpath(port):
+                return device.serial_number
+    return None
+
+
+def pico_port(serial_number=None):
+    from serial.tools import list_ports
+
+    matches = sorted({device.device for device in list_ports.comports()
+                      if device.vid == 0x2e8a
+                      and (serial_number is None or device.serial_number == serial_number)})
+    if len(matches) > 1:
+        raise RuntimeError('Multiple Pico USB serial devices: ' + ', '.join(matches)
+                           + '. Set PORT to the gantry Pico’s /dev/serial/by-id/ path.')
+    return matches[0] if matches else None
+
+
+def usb_unavailable(error):
+    missing_device = (
+        errno.ENOENT, errno.EIO, errno.ENODEV, errno.ENXIO, errno.EPIPE,
+    )
+    while error is not None:
+        if getattr(error, 'errno', None) in missing_device:
+            return True
+        # pyserial wraps termios errors from changing settings on a dead tty.
+        if type(error).__module__ == 'termios' and error.args and error.args[0] in missing_device:
+            return True
+        error = error.__cause__ or error.__context__
+    return False
+
+
+def connect_when_available(settings, emit, serial_number=None):
+    deadline = time.monotonic() + settings['usb_reconnect_timeout_s']
+    reported = False
+    while True:
+        port = settings['port']
+        if serial_number or port == 'auto':
+            port = pico_port(serial_number)
+        try:
+            if port is None:
+                detail = 'Waiting for the same Pico USB serial number' if serial_number else 'No Pico USB serial device found'
+                raise OSError(errno.ENODEV, detail)
+            return connect(dict(settings, port=port))
+        except OSError as error:
+            if not usb_unavailable(error):
+                raise
+            if time.monotonic() >= deadline:
+                raise TimeoutError(f'Pico USB did not return within {settings["usb_reconnect_timeout_s"]:g} s '
+                                   f'(configured port {settings["port"]}): {error}') from error
+            if not reported:
+                emit('waiting_for_pico_usb', port=settings['port'], reason=str(error))
+                reported = True
+            time.sleep(.5)
+
+
+def query(client, cmd, kind, timeout=None):
+    token = client.query_sequence
+    client.query_sequence += 1
+    send(client.ser, dict(id=token, cmd=cmd))
+    deadline = time.monotonic() + (client.query_timeout if timeout is None else timeout)
+    partial = b''
+    malformed = unmatched = 0
+    while time.monotonic() < deadline:
+        chunk = client.ser.readline()
+        if not chunk:
+            continue
+        partial += chunk
+        if len(partial) > 16384:
+            raise RuntimeError(f'Oversized serial frame while waiting for {kind}')
+        if not partial.endswith(b'\n'):
+            continue
+        line, partial = partial, b''
+        try:
+            reply = json.loads(line.decode())
+        except (ValueError, UnicodeDecodeError):
+            malformed += 1
+            continue
+        client.observe_response(reply)
+        if not isinstance(reply, dict) or reply.get('id') != token:
+            unmatched += 1
+            continue
+        if reply.get('status') == 'ERROR':
+            raise RuntimeError(f'{cmd} rejected: {reply}')
+        if reply.get('status') == kind or reply.get('type') == kind:
+            return reply
+    raise TimeoutError(f'No matching {kind} reply ({malformed} malformed frames, '
+                       f'{unmatched} unrelated replies, {len(partial)} partial bytes)')
+
+
+def configuration(client, settings):
+    for attempt in range(3):
+        try:
+            config = query(client, 'CONFIG', 'CONFIG')
+            break
+        except TimeoutError as error:
+            if attempt == 2:
+                raise TimeoutError(f'CONFIG failed after 3 requests: {error}') from error
+            print(f'{error}. Retrying read-only CONFIG ({attempt+2}/3).', flush=True)
+    if (config.get('firmware') != 'gantry' or config.get('homing_enabled') is not True
+            or config.get('limit_interrupt') is not True or config.get('limit_recovery') != 'home_only'
+            or config.get('limit_safety_revision', 0) < 2):
+        raise ValueError('Configured gantry firmware with switch homing and limit safety revision 2 required')
+    expected = settings['limit_debounce_us']
+    if config.get('limit_debounce_us') != expected:
+        raise ValueError(f"Pico limit debounce is {config.get('limit_debounce_us')} us; JSON expects {expected} us")
+    workspace = {}
+    for axis in 'xy':
+        lo, hi = (config[axis + '_' + edge] for edge in ('min', 'max'))
+        if not all(type(v) in (int, float) and math.isfinite(v) for v in (lo, hi)) or lo >= hi:
+            raise ValueError(f'Invalid firmware {axis.upper()} workspace')
+        workspace.update({axis + 'min': lo, axis + 'max': hi})
+    client.safety_verified = True
+    return config, workspace
+
+
+def disable_stream(client):
+    for attempt in range(3):
+        ident = client.next_id
+        client.next_id += 1
+        send(client.ser, dict(id=ident, cmd='STREAM', hz=0))
+        try:
+            client.wait_for_status(ident, 'ACCEPTED', client.query_timeout)
+            return
+        except TimeoutError:
+            if attempt == 2:
+                raise TimeoutError('Pico did not acknowledge STREAM after 3 attempts')
+            print(f'Pico STREAM acknowledgement missing. Retrying ({attempt+2}/3).', flush=True)
+
+
+def idle_state(client, workspace):
+    state = query(client, 'STATE', 'state')
+    if (client.safety_recovery_active or state.get('moving') is not False
+            or state.get('homed') is not True or state.get('position_source') != 'switch_homing'
+            or state.get('limit_recovery_phase') in ('settling', 'homing')
+            or state.get('homing') or state.get('limits') or state.get('faults')
+            or state.get('recovery_failed') or 'move_id' in state):
+        raise RuntimeError(f'Expected idle, switch-homed gantry: {state}')
+    for axis in 'xy':
+        value = state.get(axis + '_mm')
+        if (type(value) not in (int, float) or not math.isfinite(value)
+                or not workspace[axis + 'min'] - .1 <= value <= workspace[axis + 'max'] + .1):
+            raise RuntimeError(f'Invalid current {axis.upper()} position: {state}')
+        velocity = state.get('v' + axis + '_mm_ms')
+        if type(velocity) not in (int, float) or not math.isfinite(velocity) or abs(velocity) > 1e-5:
+            raise RuntimeError(f'Invalid idle {axis.upper()} velocity: {state}')
+    return state
+
+
+def motion_limits(meta):
+    source = (SKETCH / 'config.h').read_text()
+    fields = (
+        ('v_mm_ms', 'max_speed', 1000, 'HARD_V_MAX'),
+        ('a_mm_ms2', 'max_acceleration', 1000000, 'HARD_A_MAX'),
+        ('ax_mm_ms2', 'max_acceleration_x', 1000000, 'HARD_AXIS_A_MAX'),
+        ('ay_mm_ms2', 'max_acceleration_y', 1000000, 'HARD_AXIS_A_MAX'),
+    )
+    result = {}
+    for wire, key, divisor, cap in fields:
+        maximum = float(re.search(r'\b' + cap + r'\s*=\s*([0-9.]+)f', source).group(1))
+        value = meta[key] * 1000
+        minimum = 1 if wire in ('v_mm_ms', 'a_mm_ms2') else 0
+        if not math.isfinite(value) or not 0 < value <= maximum or value < minimum:
+            raise ValueError(f'Model {key} exceeds firmware capability ({maximum / 1000:g} SI)')
+        result[wire] = value / divisor
+    return result
+
+
+def set_motion_limits(client, limits, workspace, settings):
+    idle_state(client, workspace)
+    ident = client.next_id
+    client.next_id += 1
+    send(client.ser, dict(id=ident, cmd='LIMITS', **limits))
+    client.wait_for_status(ident, 'ACCEPTED', client.query_timeout)
+    actual, _ = configuration(client, settings)
+    for key, expected in limits.items():
+        if not math.isclose(actual[key], expected, rel_tol=1e-4, abs_tol=1e-8):
+            raise RuntimeError(f'Pico did not adopt {key}: {actual[key]} vs {expected}')
+
+
+def move(client, xy, workspace, timeout):
+    if len(xy) != 2 or any(
+        not math.isfinite(value) or not workspace[axis + 'min'] <= value * 1000 <= workspace[axis + 'max']
+        for axis, value in zip('xy', xy)
+    ):
+        raise ValueError('Move target must be inside the firmware workspace')
+    idle_state(client, workspace)
+    client.move_and_wait(*xy, 0, timeout=timeout)
+    state = idle_state(client, workspace)
+    if any(abs(state[axis + '_mm'] - value * 1000) > .5 for axis, value in zip('xy', xy)):
+        raise RuntimeError(f'Final gantry position differs from target {xy}: {state}')
+    return state
+
+
+def verify_recovery(client, workspace, timeout):
+    """Require fresh firmware state before any new park; never repeat HOME or MOVE."""
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        state = query(client, 'STATE', 'state', min(client.query_timeout, deadline - time.monotonic()))
+        phase = state.get('limit_recovery_phase')
+        if state.get('recovery_failed') or phase in ('failed', 'blocked'):
+            raise RuntimeError(f'Firmware limit recovery failed: {state}')
+        if state.get('homing') or phase in ('settling', 'homing'):
+            client.limit_recovery_seen = True
+            time.sleep(.05)
+            continue
+        if client.limit_recovery_seen:
+            if state.get('homed') is not True or state.get('limits') or state.get('faults'):
+                raise RuntimeError(f'Firmware did not restore a safe home reference: {state}')
+            # A solicited, post-recovery STATE may follow a lost autonomous event.
+            # Revision 2 reports the completed phase in STATE as well.
+            if phase != 'complete':
+                raise RuntimeError(f'Firmware did not confirm completion of limit HOME: {state}')
+            client.safety_recovery_active = False
+        if state.get('moving') is False and 'move_id' not in state:
+            return idle_state(client, workspace)
+        time.sleep(.05)
+    raise TimeoutError('Gantry did not reach a verified idle, homed state')
+
+
+def generate_debounce(settings):
+    header = SKETCH / 'movement_config_generated.h'
+    header.write_text(
+        '// Generated from movement settings.json by movement.py.\n'
+        '#pragma once\n'
+        f"#define GANTRY_NORMAL_DEBOUNCE_US {settings['limit_debounce_us']}u\n"
+    )
+
+
+def build(settings):
+    generate_debounce(settings)
+    subprocess.run([sys.executable, str(SKETCH / 'generate_homing_config.py')], check=True)
+    output = HERE / 'build'
+    bundled = '/Applications/Arduino IDE.app/Contents/Resources/app/lib/backend/resources/arduino-cli'
+    cli = shutil.which('arduino-cli') or (bundled if Path(bundled).is_file() else 'arduino-cli')
+    # macOS framework Python otherwise points Arduino's bundled Python at itself.
+    env = dict(os.environ)
+    env.pop('__PYVENV_LAUNCHER__', None)
+    subprocess.run([cli, 'compile', '--fqbn', settings['board'], '--output-dir',
+                    str(output), str(SKETCH)], check=True, env=env)
+    return output / 'gantry.ino.uf2'
+
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('action', choices=('inspect', 'move', 'stop', 'generate', 'build', 'flash'), default='inspect', nargs='?')
+    parser.add_argument('--config', type=Path, default=DEFAULT_SETTINGS)
+    parser.add_argument('--port', help='Serial device path, or auto to select one Pico')
+    parser.add_argument('--xy-mm', type=float, nargs=2)
+    parser.add_argument('--uf2', type=Path, help='Use a prepared image for flash')
+    parser.add_argument('--motor-power-off', action='store_true',
+                        help='Confirm motor power is off for the USB firmware update')
+    args = parser.parse_args()
+    try:
+        settings = load_settings(args.config)
+        if args.port is not None:
+            settings['port'] = args.port
+        if args.action == 'generate':
+            generate_debounce(settings)
+            subprocess.run([sys.executable, str(SKETCH / 'generate_homing_config.py')], check=True)
+            return 0
+        if args.action in ('build', 'flash'):
+            if args.action == 'flash' and not args.motor_power_off:
+                parser.error('flash requires --motor-power-off')
+            binary = build(settings) if args.uf2 is None or args.action == 'build' else args.uf2
+            if args.action == 'flash':
+                from flash import flash
+
+                from gantry.generate_homing_config import render
+
+                header, errors = render(json.loads((SKETCH / 'homing_settings.json').read_text()))
+                if errors:
+                    raise ValueError('Invalid firmware homing settings: ' + '; '.join(errors))
+                digest = re.search(r'DIGEST="([0-9a-f]+)"', header).group(1)
+                if settings['port'] == 'auto':
+                    port = pico_port()
+                    if port is not None:
+                        settings['port'] = port
+                print(f'Using prepared image {binary}', flush=True)
+                print(json.dumps(flash(binary, settings, digest, connect, configuration), indent=2))
+            else:
+                print(binary)
+            return 0
+        if settings['port'] == 'auto':
+            port = pico_port()
+            if port is None:
+                raise RuntimeError('No Pico USB serial device found. Check the USB connection.')
+            settings['port'] = port
+        client = connect(settings)
+        try:
+            if args.action == 'stop':
+                client.stop(force=True, confirm=True)
+                deadline = time.monotonic() + settings['park_timeout_s']
+                while time.monotonic() < deadline:
+                    state = query(client, 'STATE', 'state')
+                    if state.get('moving') is False and state.get('homing') is False and 'move_id' not in state:
+                        print(json.dumps(state, indent=2))
+                        return 0
+                    time.sleep(.02)
+                raise TimeoutError('STOP acknowledged but idle not confirmed')
+            config, workspace = configuration(client, settings)
+            print(json.dumps(config, indent=2))
+            if args.action == 'move':
+                if args.xy_mm is None:
+                    parser.error('move requires --xy-mm X Y')
+                try:
+                    print(json.dumps(move(client, [v / 1000 for v in args.xy_mm], workspace,
+                                          settings['park_timeout_s']), indent=2))
+                except BaseException:
+                    client.stop()
+                    raise
+        finally:
+            client.close()
+    except KeyboardInterrupt:
+        return 130
+    except Exception as error:
+        parser.exit(1, f'Movement failed: {error}\n')
+    return 0
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())
