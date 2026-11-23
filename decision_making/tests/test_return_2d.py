@@ -172,8 +172,12 @@ def test_back_wall_first_contact_and_defensive_line(back_wall_env):
     assert info['successful_return'] and reward == 0.
 
 
-def test_back_wall_timeout_prorates_rejection(back_wall_env, monkeypatch):
+@pytest.mark.parametrize('rate', [.5, .7])
+def test_back_wall_timeout_prorates_rejection(back_wall_env, monkeypatch, rate):
     env = back_wall_env
+    env.rejection_penalty_per_second = rate
+    if rate == .7:
+        env.aim_bonus = 0.
     env._spawn_puck((.15, .6), (0., 0.))
     env.physics.data.time = 6.0 - env.dt
 
@@ -185,9 +189,41 @@ def test_back_wall_timeout_prorates_rejection(back_wall_env, monkeypatch):
     _, reward, done, truncated, info = env.step([0., 0.])
     assert not done and truncated
     assert info['state']['time'] == pytest.approx(6.0)
-    assert reward == pytest.approx(-.5 * env.dt)
+    assert reward == pytest.approx(-rate * env.dt)
     assert info['task_reward'] == 0.
     assert info['rejection_penalty'] == reward
+    if rate == .7:
+        assert info['rejected_seconds'] == pytest.approx(env.dt)
+
+
+@pytest.mark.parametrize('bonus,x,contacted,expected', [
+    (5., .3282, True, True),
+    (0., .3282, True, True),
+    (5., .15, True, False),
+    (5., .23, True, False),
+    (5., .3282, False, False),
+])
+def test_aim_payout_requires_contact_and_goal_mouth(bonus, x, contacted, expected):
+    config = load_config(DEFAULT_CONFIG.with_name('return_2d.json'))
+    config['environment_kwargs'].update(aim_bonus=bonus, frame_skip=1)
+    env = make_env(config)
+    try:
+        env.reset(seed=12)
+        env.contacted = contacted
+        hold = 2 * (env._center() - env.bounds[:, 0]) / np.diff(env.bounds)[:, 0] - 1
+        for crossing in range(2):
+            env._spawn_puck((x, env.return_y - .001), (0., 1.))
+            _, reward, _, _, info = env.step(hold)
+            assert info['aimed_shot'] == expected
+            assert reward == (bonus if expected and crossing == 0 else 0.)
+        env._spawn_puck((.3282, 1.383), (0., 2.))
+        _, reward, done, truncated, info = env.step(hold)
+        assert (reward, done, truncated) == (10., True, False)
+        assert info['aim_reward_total'] == (bonus if expected else 0.)
+        _, info = env.reset(seed=13)
+        assert not info['aimed_shot'] and info['aim_reward_total'] == 0.
+    finally:
+        env.close()
 
 
 def test_back_wall_priority_over_timeout(back_wall_env):

@@ -6,19 +6,40 @@ from decision_making.hardware.observations import encode_goal_features
 from .interception_2d_env import Interception2DEnv
 from .rejection import account_step
 
+AIM_EPISODE_FIELDS = ('aimed_shot', 'aim_reward_total', 'rejected_seconds')
+AIM_METRIC_FIELDS = ('goal_difference_per_100', 'aimed_shot_rate', 'aimed_shot_conversion',
+                     'mean_aim_reward_total', 'mean_rejected_seconds')
+
+
+def aim_metrics(episodes):
+    aimed = [ep for ep in episodes if ep['aimed_shot']]
+    return dict(
+        goal_difference_per_100=100 * sum(ep['goals_scored'] - ep['goals_conceded']
+                                          for ep in episodes) / len(episodes),
+        aimed_shot_rate=len(aimed) / len(episodes),
+        aimed_shot_conversion=sum(ep['goals_scored'] for ep in aimed) / max(1, len(aimed)),
+        mean_aim_reward_total=sum(ep['aim_reward_total'] for ep in episodes) / len(episodes),
+        mean_rejected_seconds=sum(ep['rejected_seconds'] for ep in episodes) / len(episodes))
+
 
 class Return2DEnv(Interception2DEnv):
     """Play one puck using the legacy clearance drill or the back-wall drill."""
 
     supports_recovery = True
 
-    def __init__(self, *, return_bonus=.25, return_profile='legacy', **kwargs):
+    def __init__(self, *, return_bonus=.25, return_profile='legacy', aim_bonus=None, **kwargs):
         if return_profile not in ('legacy', 'back_wall_v1'):
             raise ValueError('Invalid return_profile')
         if type(return_bonus) not in (int, float) or not np.isfinite(return_bonus) or return_bonus < 0:
             raise ValueError("return_bonus must be finite and nonnegative")
         self.return_bonus = float(return_bonus)
         self.back_wall_drill = return_profile == 'back_wall_v1'
+        if aim_bonus is not None and (not self.back_wall_drill or type(aim_bonus) not in (int, float)
+                                     or not np.isfinite(aim_bonus) or aim_bonus < 0):
+            raise ValueError('aim_bonus requires back_wall_v1 and a finite nonnegative value')
+        self.aim_bonus = aim_bonus
+        self.aimed_shot = False
+        self.rejected_seconds = 0.
         if kwargs.get('continuous', False):
             raise ValueError('return_2d does not support automatic continuous-shot recovery')
         self.contacted = self.returned = False
@@ -26,7 +47,11 @@ class Return2DEnv(Interception2DEnv):
         self.goal_scored = self.goal_conceded = False
         kwargs.setdefault('episode_seconds', 6.)
         super().__init__(**kwargs)
-        self.return_y = float(self.physics.model.geom('table').pos[1])
+        table = self.physics.model.geom('table')
+        self.return_y = float(table.pos[1])
+        if aim_bonus is not None:
+            self.opponent_goal_y = float(table.pos[1] + table.size[1])
+            self.opponent_mouth = self.physics.goal_puck_center_bounds('rail_end_pos')
         if self.back_wall_drill:
             model = self.physics.model
             self.back_wall_geoms = {
@@ -55,10 +80,16 @@ class Return2DEnv(Interception2DEnv):
         info.update(is_success=self.returned, contacted=self.contacted,
                     successful_return=self.returned, goals_scored=self.goals_scored,
                     goals_conceded=self.goals_conceded)
+        if self.aim_bonus is not None:
+            info.update(aimed_shot=self.aimed_shot,
+                        aim_reward_total=self.aim_bonus if self.aimed_shot else 0.,
+                        rejected_seconds=self.rejected_seconds)
         return info
 
     def reset(self, *, seed=None, options=None):
         self.contacted = self.returned = False
+        self.aimed_shot = False
+        self.rejected_seconds = 0.
         self.goals_scored = self.goals_conceded = 0
         self.goal_scored = self.goal_conceded = False
         return super().reset(seed=seed, options=options)
@@ -89,6 +120,12 @@ class Return2DEnv(Interception2DEnv):
                     self.scenario_stats['clearance_time'] = float(state['time'])
                 if not self.back_wall_drill:
                     reward += self.return_bonus
+                if self.aim_bonus is not None:
+                    projected_x = state['puck_x'] + ((self.opponent_goal_y - state['puck_y'])
+                                                   * state['puck_vx'] / state['puck_vy'])
+                    self.aimed_shot = self.opponent_mouth[0] <= projected_x <= self.opponent_mouth[1]
+                    if self.aimed_shot:
+                        reward += self.aim_bonus
             goal = self.physics.check_goal()
             if goal is not None:
                 self.goal_scored = goal == 'opponent'

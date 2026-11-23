@@ -483,8 +483,8 @@ def configure(args):
         raise ValueError('Occlusion search requires 0–100 mm, 0.25–3 seconds, and at most 50 mm/s average')
     meta = policy.meta
     line_mm = camera['zone_dots']['end_offset_mm']
-    # Match v4 uses absolute XY observations and a separate parking reference.
-    if meta['interface'] != 'match_2d_v4' and abs(line_mm - meta['defense_y'] * 1000) > .1:
+    # Goal-aware position policies use absolute XY and their own parking line.
+    if meta['interface'] not in Policy.GOAL_POSITION_INTERFACES and abs(line_mm - meta['defense_y'] * 1000) > .1:
         raise ValueError(f'Camera defensive line {line_mm:g} mm differs from model {meta["defense_y"]*1000:g} mm')
     if not line_mm + 120 < args.trigger_y_mm < table['length_mm']:
         raise ValueError('Trigger must be ahead of the exclusion zone and inside the rink')

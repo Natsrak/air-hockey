@@ -209,6 +209,25 @@ The campaign dashboard discovers the registration on refresh. The installed
 controller includes staged metadata in its fingerprint, so exported metadata
 was archived under `verification/staged-metadata` after preparing the manifests.
 
+## Goal-mouth aim comparison
+
+Run `python -m decision_making.cluster.return_aim_campaign --bundle BUNDLE --output CONFIG`
+with the ranked back-wall return bundle. The workflow pairs a zero aim payout
+with a +5 payout for each of four parent checkpoints and three training seeds.
+Both arms train with a 0.70 rejection cost per simulated second, and evaluation
+uses the zero aim payout and the same rejection cost for every actor.
+
+Prepare `return-confirm` with the existing `campaign prepare` command. Use
+`--smoke` with the generator to produce a separate `pilot` campaign. The
+production controller advances through `return-confirm`, `validation`, and
+`test`. Validation selects recipes by goal difference per 100 episodes. Test
+reports include the frozen selection, each matched difference, shot breakdowns,
+and the four original parents.
+
+The Duke registration is `return_goal_aim_20261123_01` in the corrected campaign
+controller. Smoke array `13902768` passed. Production array `13902771` covers
+all 24 runs with eight CPUs per task and no array throttle.
+
 ## Matched position / arrival-velocity comparison
 
 The `action-interface` kind extends the existing fixed-comparison workflow. It

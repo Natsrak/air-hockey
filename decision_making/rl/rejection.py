@@ -30,9 +30,12 @@ def account_step(step):
             self._capture_policy_request = False
         request = self._policy_request
         accepted, reason = request if request is not None else (True, 'autonomous')
-        cost = rejection_cost(self.rejection_penalty_per_second, accepted,
-                              float(self.physics.data.time)-started,
+        duration = float(self.physics.data.time)-started
+        cost = rejection_cost(self.rejection_penalty_per_second, accepted, duration,
                               policy_requested=request is not None)
+        if 'rejected_seconds' in info and not accepted:
+            self.rejected_seconds += duration
+            info['rejected_seconds'] = self.rejected_seconds
         self.task_reward_total += reward
         self.rejection_penalty_total += cost
         info.update(self._movement_info())

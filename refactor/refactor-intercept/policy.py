@@ -6,7 +6,8 @@ from observations import encode_observation
 
 
 class Policy:
-    POSITION_2D_INTERFACES = ('interception_2d_v3', 'match_2d_v4')
+    GOAL_POSITION_INTERFACES = ('match_2d_v4', 'return_2d_v4')
+    POSITION_2D_INTERFACES = ('interception_2d_v3',) + GOAL_POSITION_INTERFACES
 
     def __init__(self, path):
         with np.load(str(path), allow_pickle=False) as data:
@@ -38,6 +39,9 @@ class Policy:
         schema = self.meta.get('observation_schema', 'goal_v1' if self.observation_size == 12 else 'sensor_v1')
         if {'sensor_v1': 8, 'goal_v1': 12, 'opponent_position_v1': 16}.get(schema) != self.observation_size:
             raise ValueError('Invalid observation schema')
+        if self.meta['interface'] == 'return_2d_v4' and (
+                schema != 'goal_v1' or self.meta.get('action_size') != 2):
+            raise ValueError('return_2d_v4 requires goal_v1 observations and two actions')
         sizes = [self.observation_size]+self.meta['hidden_sizes']+[5 if self.timed_mode else 4 if self.velocity_mode else 2 if self.is_2d else 1]
         for (w, b), ni, no in zip(self.layers, sizes, sizes[1:]):
             if w.shape != (no, ni) or b.shape != (no,) or not np.isfinite(w).all() or not np.isfinite(b).all():
@@ -63,7 +67,7 @@ class Policy:
     def predict(self, observation):
         x = np.asarray(observation, dtype=np.float32)
         if x.shape != (self.observation_size,) or not np.isfinite(x).all():
-            raise ValueError('Expected 8 finite observations')
+            raise ValueError('Expected {} finite observations'.format(self.observation_size))
         for w, b in self.layers:
             x = np.tanh(np.dot(w, x)+b)
         return x.tolist() if self.is_2d else float(x[0])

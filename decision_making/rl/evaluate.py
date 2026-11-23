@@ -192,6 +192,9 @@ def evaluate(agent, env, seeds: Sequence[int], *, reset_options=None,
                             episode_records[-1][key] = info[key]
                 if getattr(env, 'back_wall_drill', False):
                     episode_records[-1]['outcome'] = info['outcome']
+                if 'aimed_shot' in info:
+                    from .return_2d_env import AIM_EPISODE_FIELDS
+                    episode_records[-1].update({key: info[key] for key in AIM_EPISODE_FIELDS})
                 for key in ('path_length_m', 'stationary_seconds', 'contact_count',
                             'task_reward_total', 'rejection_penalty_total', 'command_count',
                             'rejected_commands', 'rejection_reasons', *INCOMING_REWARD_TOTALS):
@@ -233,6 +236,9 @@ def evaluate(agent, env, seeds: Sequence[int], *, reset_options=None,
             goal_scored_rate=sum(r['goals_scored'] for r in return_results) / count,
             goal_conceded_rate=sum(r['goals_conceded'] for r in return_results) / count,
         )
+        if 'aimed_shot' in return_results[0]:
+            from .return_2d_env import aim_metrics
+            metrics.update(aim_metrics(return_results))
     if match_results:
         metrics.update({name + '_rate': sum(r['outcome'] == name for r in match_results) / count
                         for name in ('win', 'loss', 'draw')})

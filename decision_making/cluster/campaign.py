@@ -39,6 +39,9 @@ def resolve_campaign(path):
     if c.get('workflow', {}).get('type') == 'return-back-wall':
         from .return_campaign import resolve
         return resolve(c)
+    if c.get('workflow', {}).get('type') == 'return-goal-aim':
+        from .return_aim_campaign import resolve
+        return resolve(c)
     scratch_match = c.get('workflow', {}).get('type') == 'match-scratch'
     for key in (() if scratch_match else ('interception', 'return')):
         stage = c[key]
@@ -127,6 +130,9 @@ def build_tasks(c, root, stage):
     if c.get('workflow', {}).get('type') == 'return-back-wall':
         from .return_campaign import build_tasks as build_return_tasks
         return build_return_tasks(c, root, stage)
+    if c.get('workflow', {}).get('type') == 'return-goal-aim':
+        from .return_aim_campaign import build_tasks as build_aim_tasks
+        return build_aim_tasks(c, root, stage)
     if c.get('workflow', {}).get('type') == 'match-scratch' and stage not in MATCH_STAGES:
         raise ValueError('Scratch match workflows support match stages only')
     if c.get('workflow', {}).get('type') == 'fixed-comparison':
@@ -419,6 +425,9 @@ def collect(root, stage):
         elif c.get('workflow', {}).get('type') == 'return-back-wall':
             from .return_campaign import collect as collect_return
             result = collect_return(c, stage, outputs)
+        elif c.get('workflow', {}).get('type') == 'return-goal-aim':
+            from .return_aim_campaign import collect as collect_aim
+            result = collect_aim(c, root, stage, outputs)
         elif c.get('workflow', {}).get('type') == 'scoring-comparison':
             from .scoring_campaigns import collect as collect_scoring
             result = collect_scoring(c, root, stage, outputs)

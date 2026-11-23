@@ -191,14 +191,18 @@ class AirHockeyPhysics:
         ):
             if not crossed:
                 continue
-            left = self.model.geom(f'{prefix}_left')
-            right = self.model.geom(f'{prefix}_right')
-            # Generated capsules run along X: size[1] is half segment length.
-            opening_min = float(left.pos[0]+left.size[1]+left.size[0])
-            opening_max = float(right.pos[0]-right.size[1]-right.size[0])
-            if opening_min+radius <= state['puck_x'] <= opening_max-radius:
+            opening_min, opening_max = self.goal_puck_center_bounds(prefix)
+            if opening_min <= state['puck_x'] <= opening_max:
                 return side
         return None
+
+    def goal_puck_center_bounds(self, rail_prefix: str) -> tuple[float, float]:
+        """Goal opening in X, inset by the puck radius on both sides."""
+        left = self.model.geom(f'{rail_prefix}_left')
+        right = self.model.geom(f'{rail_prefix}_right')
+        radius = float(self.model.geom('puck_geom').size[0])
+        return (float(left.pos[0]+left.size[1]+left.size[0])+radius,
+                float(right.pos[0]-right.size[1]-right.size[0])-radius)
 
     def _set_joint(self, name: str, value: float) -> None:
         joint_id = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_JOINT, name)

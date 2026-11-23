@@ -81,6 +81,9 @@ def metric_fields(config):
         fields += INCOMING_METRIC_FIELDS
     if diagnostics and settings.get('reward_profile'):
         fields += tuple('training_mean_' + key for key in INCOMING_REWARD_TOTALS)
+    if 'aim_bonus' in settings:
+        from .return_2d_env import AIM_METRIC_FIELDS
+        fields += AIM_METRIC_FIELDS
     return fields
 
 
@@ -321,6 +324,12 @@ def _resolve_config(config: dict[str, Any], *, checkpoint=False) -> dict[str, An
         if 'return_bonus' in config.get('environment_kwargs', {}):
             number(config['environment_kwargs']['return_bonus'], 'return_bonus')
             defaults['return_bonus'] = .25
+        if 'aim_bonus' in config.get('environment_kwargs', {}):
+            raw = config['environment_kwargs']
+            number(raw['aim_bonus'], 'aim_bonus')
+            if raw.get('return_profile') != 'back_wall_v1':
+                raise ValueError('aim_bonus requires back_wall_v1')
+            defaults['aim_bonus'] = 0.
     kwargs = config.get('environment_kwargs', {})
     # Opt-in keys must not alter resolved legacy checkpoint configurations.
     if not isinstance(kwargs, dict):
@@ -506,6 +515,9 @@ def collect_rollout(agent, env, observation, episode_return: float,
                 'successful_return': bool(info.get('successful_return', False)),
             })
             completed[-1].update({key:info[key] for key in EPISODE_DIAGNOSTIC_FIELDS if key in info})
+            if 'aimed_shot' in info:
+                from .return_2d_env import AIM_EPISODE_FIELDS
+                completed[-1].update({key: info[key] for key in AIM_EPISODE_FIELDS})
             observation, _ = env.reset()
             episode_return, episode_length = 0.0, 0
         else:

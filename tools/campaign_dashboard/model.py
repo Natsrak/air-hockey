@@ -12,6 +12,8 @@ from .collect import INCOMING_METRIC
 METRICS = ('success_rate', 'mean_return', 'successful_return_rate', 'win_rate',
            'goal_scored_rate', 'goal_conceded_rate', 'command_rejection_rate',
            'contact_rate', 'opponent_back_wall_rate',
+           'goal_difference_per_100', 'aimed_shot_rate', 'aimed_shot_conversion',
+           'mean_aim_reward_total', 'mean_rejected_seconds',
            'mean_score_difference', 'draw_rate', 'loss_rate', 'scoreless_draw_rate', 'timeout_rate', 'raw_std_min', 'raw_std_max',
            'training_mean_task_reward_total', 'training_mean_rejection_penalty_total',
            'mean_path_length_m', 'mean_stationary_seconds', 'mean_contact_count') + tuple(
@@ -266,7 +268,7 @@ def normalize(bundle):
                 if per_actor and parts == ['match-test', 'collected.json']:
                     candidates = []
                 for candidate in candidates:
-                    held_out_return = (config.get('workflow', {}).get('type') == 'return-back-wall'
+                    held_out_return = (config.get('workflow', {}).get('type') in ('return-back-wall', 'return-goal-aim')
                                        and parts == ['test', 'collected.json'])
                     for split, key in [('development', 'metrics'),
                                        ('test' if held_out_return or parts[-1] == 'test_report.json'
@@ -344,8 +346,8 @@ def normalize(bundle):
         for model in models:
             model['test'] = [s for s in scores if s['policy'] == model['policy'] and s['split'] == 'test']
         architectures = {'×'.join(map(str, r['architecture'])) for r in runs if r['architecture']}
-        is_back_wall = config.get('workflow', {}).get('type') == 'return-back-wall'
-        if is_back_wall:
+        return_workflow = config.get('workflow', {}).get('type') in ('return-back-wall', 'return-goal-aim')
+        if return_workflow:
             architectures.update('×'.join(map(str, p['hidden_sizes'])) for p in config['parents'])
         for kind in ('interception', 'return', 'match'):
             section = config.get(kind, {})
@@ -369,7 +371,7 @@ def normalize(bundle):
         order=config.get('workflow',{}).get('stages',STAGES)
         stages.sort(key=lambda s: order.index(s['name']) if s['name'] in order else len(order))
         comparisons = read(prefix+'comparison.json').get('comparison_views')
-        if is_back_wall:
+        if return_workflow:
             validation = read(prefix+'validation/collected.json')
             held_out = read(prefix+'test/collected.json')
             comparisons = dict(
@@ -377,6 +379,11 @@ def normalize(bundle):
                 selected_recipes=validation.get('winners', []),
                 held_out_recipes=held_out.get('recipes', []),
                 paired_transfer_minus_scratch=validation.get('paired_transfer_minus_scratch', []))
+            if config['workflow']['type'] == 'return-goal-aim':
+                comparisons.update(paired_aim_minus_control=held_out.get('paired_aim_minus_control', []),
+                                   average_aim_minus_control=held_out.get('average_aim_minus_control'),
+                                   original_parents=held_out.get('original_parents', {}),
+                                   scoring_improved=held_out.get('scoring_improved'))
             validation_by_id = {item['id']: item['validation'] for item in validation.get('candidates', [])}
             for candidate in held_out.get('candidates', []):
                 if candidate.get('checkpoint'):
@@ -393,7 +400,7 @@ def normalize(bundle):
             updated=state.get('updated'), stages=stages, runs=runs, studies=studies,
             scores=scores, jobs=related_jobs, scheduler_known=not any('Scheduler unavailable' in w for w in warnings),
             revision='corrected' if 'corrected' in root or 'recovery_20261117' in root else 'original / unspecified',
-            family='return' if is_back_wall else 'fixed comparison' if config.get('workflow',{}).get('type')=='fixed-comparison' else 'scoring' if 'scoring' in root else 'timed' if 'time_' in root else 'hardware' if 'hardware' in root else 'velocity',
+            family='return' if return_workflow else 'fixed comparison' if config.get('workflow',{}).get('type')=='fixed-comparison' else 'scoring' if 'scoring' in root else 'timed' if 'time_' in root else 'hardware' if 'hardware' in root else 'velocity',
             architectures=sorted(architectures),
             config=config, models=models,source_format='campaign',comparison_contract=config.get('comparison_contract'),
             comparison_results=comparisons,

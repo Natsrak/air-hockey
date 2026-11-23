@@ -155,6 +155,25 @@ class PipelineTests(unittest.TestCase):
         self.assertAlmostEqual(peer.sent[-1]['y_mm'], 347.345)
         self.assertEqual(peer.sent[-1]['v_mm_ms'], 0)
 
+    def test_return_v4_uses_its_own_parking_line_and_twelve_observations(self):
+        legacy_model = ROOT.parent / 'decision_making/hardware/models/good/xy_i05_seed202.npz'
+        meta = dict(intercept.Policy(legacy_model).meta, interface='return_2d_v4', defense_y=.100,
+                    action_size=2, observation_size=12, observation_schema='goal_v1', hidden_sizes=[])
+        with tempfile.TemporaryDirectory() as temp:
+            model = Path(temp) / 'return.npz'
+            np.savez(model, metadata=json.dumps(meta), w0=np.zeros((2, 12)), b0=np.zeros(2))
+            with patch.object(sys, 'argv', ['intercept.py', str(model), '--validate']):
+                policy, camera, _, _ = intercept.configure(intercept.parse_args())
+            self.assertEqual(policy.meta['defense_y'], .100)
+            self.assertEqual(camera['zone_dots']['end_offset_mm'], 207.645)
+            obs = policy.observation((.3, .5, 0., -.5), (.3, .1, 0., 0.), None, 0.)
+            np.testing.assert_array_equal(obs[-4:], np.zeros(4))
+            self.assertEqual(len(policy.target(policy.predict(obs))), 2)
+            meta['action_size'] = 4
+            np.savez(model, metadata=json.dumps(meta), w0=np.zeros((2, 12)), b0=np.zeros(2))
+            with self.assertRaisesRegex(ValueError, 'requires goal_v1 observations and two actions'):
+                intercept.Policy(model)
+
     def test_live_runner_rejects_model_that_requires_opponent_inputs(self):
         legacy_model = ROOT.parent / 'decision_making/hardware/models/good/xy_i05_seed202.npz'
         meta = dict(intercept.Policy(legacy_model).meta, interface='match_2d_velocity_v5',
