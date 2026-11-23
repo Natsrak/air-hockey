@@ -1,4 +1,5 @@
 """Single-mallet return drill: play each incoming puck until a goal or horizon."""
+import gymnasium as gym
 import numpy as np
 from gymnasium import spaces
 from decision_making.hardware.observations import encode_goal_features
@@ -27,7 +28,8 @@ class Return2DEnv(Interception2DEnv):
 
     supports_recovery = True
 
-    def __init__(self, *, return_bonus=.25, return_profile='legacy', aim_bonus=None, **kwargs):
+    def __init__(self, *, return_bonus=.25, return_profile='legacy', aim_bonus=None,
+                 near_miss_bonus=None, **kwargs):
         if return_profile not in ('legacy', 'back_wall_v1'):
             raise ValueError('Invalid return_profile')
         if type(return_bonus) not in (int, float) or not np.isfinite(return_bonus) or return_bonus < 0:
@@ -38,8 +40,15 @@ class Return2DEnv(Interception2DEnv):
                                      or not np.isfinite(aim_bonus) or aim_bonus < 0):
             raise ValueError('aim_bonus requires back_wall_v1 and a finite nonnegative value')
         self.aim_bonus = aim_bonus
+        if near_miss_bonus is not None and (
+                not self.back_wall_drill or type(near_miss_bonus) not in (int, float)
+                or not np.isfinite(near_miss_bonus) or near_miss_bonus < 0):
+            raise ValueError('near_miss_bonus requires back_wall_v1 and a finite nonnegative value')
+        self.near_miss_bonus = near_miss_bonus
+        self.near_miss_reward_total = 0.
         self.aimed_shot = False
         self.rejected_seconds = 0.
+        self._scoring_curriculum = None
         if kwargs.get('continuous', False):
             raise ValueError('return_2d does not support automatic continuous-shot recovery')
         self.contacted = self.returned = False
@@ -51,6 +60,7 @@ class Return2DEnv(Interception2DEnv):
         self.return_y = float(table.pos[1])
         if aim_bonus is not None:
             self.opponent_goal_y = float(table.pos[1] + table.size[1])
+        if aim_bonus is not None or near_miss_bonus is not None:
             self.opponent_mouth = self.physics.goal_puck_center_bounds('rail_end_pos')
         if self.back_wall_drill:
             model = self.physics.model
@@ -84,14 +94,39 @@ class Return2DEnv(Interception2DEnv):
             info.update(aimed_shot=self.aimed_shot,
                         aim_reward_total=self.aim_bonus if self.aimed_shot else 0.,
                         rejected_seconds=self.rejected_seconds)
+        if self._scoring_curriculum is not None:
+            info.update(curriculum_phase=self.curriculum_phase, easy_scoring_feed=self.easy_scoring_feed)
+        if self.near_miss_bonus is not None:
+            info['near_miss_reward_total'] = self.near_miss_reward_total
         return info
+
+    def set_scoring_curriculum(self, curriculum, completed_steps):
+        self._scoring_curriculum = curriculum
+        self._scoring_steps = completed_steps
 
     def reset(self, *, seed=None, options=None):
         self.contacted = self.returned = False
         self.aimed_shot = False
+        self.near_miss_reward_total = 0.
         self.rejected_seconds = 0.
         self.goals_scored = self.goals_conceded = 0
         self.goal_scored = self.goal_conceded = False
+        if self._scoring_curriculum is not None:
+            from .curriculum import phase_at
+            self.curriculum_phase, phase = phase_at(self._scoring_curriculum, self._scoring_steps)
+            self.easy_scoring_feed = False
+            probability = phase['easy_feed_probability']
+            if probability and not options:
+                gym.Env.reset(self, seed=seed)
+                seed = None
+                rng = self.np_random
+                if rng.random() < probability:
+                    self.easy_scoring_feed = True
+                    center_x = float(self.physics.model.geom('table').pos[0])
+                    x = rng.uniform(center_x - .120, center_x + .120)
+                    options = dict(puck_position=(x, rng.uniform(.240, .430)),
+                                   puck_velocity=(0., -rng.uniform(.06, .22)),
+                                   mallet_x=x + rng.uniform(-.045, .045))
         return super().reset(seed=seed, options=options)
 
     @account_step
@@ -106,14 +141,14 @@ class Return2DEnv(Interception2DEnv):
         reward = 0.
         terminated = truncated = False
         for _ in range(self.frame_skip):
-            before_y = self.physics.get_state()['puck_y']
+            before = self.physics.get_state()
             state = self._advance()
             if not self.contacted and self._contact():
                 self.contacted = True
                 if self.back_wall_drill:
                     reward += .25
             if (self.contacted and not self.returned
-                    and before_y < self.return_y <= state['puck_y']
+                    and before['puck_y'] < self.return_y <= state['puck_y']
                     and state['puck_vy'] > 0):
                 self.returned = True
                 if self.scenario_stats is not None:
@@ -137,6 +172,12 @@ class Return2DEnv(Interception2DEnv):
                 self.outcome = 'goal_scored' if self.goal_scored else 'goal_conceded'
                 terminated = True
             elif self.back_wall_drill and self._back_wall_contact():
+                if self.near_miss_bonus is not None and self.contacted and before['puck_vy'] > 0:
+                    left, right = self.opponent_mouth
+                    x = state['puck_x']
+                    distance = max(left - x, x - right, 0.)
+                    self.near_miss_reward_total = self.near_miss_bonus * max(0., 1. - distance / .100)
+                    reward += self.near_miss_reward_total
                 self.outcome = 'opponent_back_wall'
                 terminated = True
             elif state['time'] >= self.episode_seconds - 1e-10:
@@ -150,6 +191,8 @@ class Return2DEnv(Interception2DEnv):
                                       'outcome': self.outcome, 'is_success': self.returned}]
                 break
         self._finished = terminated or truncated
+        if self._scoring_curriculum is not None:
+            self._scoring_steps += 1
         if self.render_mode == 'human':
             self.render()
         return self._observation(), reward, terminated, truncated, self._info(accepted)

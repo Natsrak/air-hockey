@@ -14,26 +14,45 @@ WORKFLOW = 'return-goal-aim'
 PARENTS = ('return-confirm:38', 'return-confirm:30', 'return-confirm:25', 'return-confirm:37')
 ARMS = {'control': 0., 'aim': 5.}
 BUNDLE = REPO / 'decision_making/hardware/testable_models/return_back_wall_top5_20261123'
+SCORING_WORKFLOW = 'return-scoring-curriculum'
+SCORING_PARENTS = tuple(f'return-confirm:{i}' for i in (23, 3, 5, 0, 2, 10, 12, 14, 20))
+SCORING_BUNDLES = tuple(BUNDLE.parent / name for name in (
+    'return_goal_aim_top5_20261123', 'return_goal_aim_held_out_top5_goal_scoring_20261123'))
+SCORING_PHASES = ((.20, .70), (.50, .35), (.75, .15), (1., 0.))
 METRICS = REPORT_METRICS + AIM_METRIC_FIELDS
 
 
-def configuration(bundle, smoke=False):
-    by_id = {item['policy']: item for item in read(bundle / 'manifest.json')['models']}
+def configuration(bundle, smoke=False, *, scoring=False):
+    bundles = bundle if scoring else (bundle,)
+    by_id = {}
+    for directory in bundles:
+        for entry in read(directory / 'manifest.json')['models']:
+            label = entry['policy']
+            if label in by_id and entry['sha256'] != by_id[label][1]['sha256']:
+                raise ValueError(f'Conflicting downloaded checkpoints for {label}')
+            by_id[label] = (directory, entry)
     parents = []
-    for label in PARENTS:
-        entry = by_id[label]
-        init = initialization(bundle / entry['checkpoint'], reset_exploration=True)
-        if init['source_sha256'] != entry['sha256'] or entry['condition'] != 'transfer':
+    for label in SCORING_PARENTS if scoring else PARENTS:
+        directory, entry = by_id[label]
+        init = initialization(directory / entry['checkpoint'], reset_exploration=True)
+        expected_arms = ('aim', 'control') if scoring else ('transfer',)
+        if init['source_sha256'] != entry['sha256'] or entry['condition'] not in expected_arms:
             raise ValueError(f'Unexpected parent artifact for {label}')
-        init['diagnostic_seed_start'] = 93_560_000
-        parents.append(dict(label=label, initialization=init))
+        init['diagnostic_seed_start'] = 93_600_000 if scoring else 93_560_000
+        parent = dict(label=label, initialization=init)
+        if scoring:
+            parent['source_condition'] = entry['condition']
+        parents.append(parent)
+    if len({parent['initialization']['source_sha256'] for parent in parents}) != len(parents):
+        raise ValueError('Expected unique parent checkpoints')
+    dev, validation, test = (93_570_000, 93_580_000, 93_590_000) if scoring else (93_530_000, 93_540_000, 93_550_000)
     return dict(
-        workflow=dict(type=WORKFLOW, stages=['pilot'] if smoke else
+        workflow=dict(type=SCORING_WORKFLOW if scoring else WORKFLOW, stages=['pilot'] if smoke else
                       ['return-confirm', 'validation', 'test'], smoke_only=smoke),
-        parents=parents, confirmation_seeds=[20261201, 20261202, 20261203],
-        evaluation=dict(development=dict(seed_start=93_530_000, episodes=10 if smoke else 100),
-                        validation=dict(seed_start=93_540_000, episodes=300),
-                        test=dict(seed_start=93_550_000, episodes=600),
+        parents=parents, confirmation_seeds=[20261211, 20261212, 20261213] if scoring else [20261201, 20261202, 20261203],
+        evaluation=dict(development=dict(seed_start=dev, episodes=10 if smoke else 100),
+                        validation=dict(seed_start=validation, episodes=300),
+                        test=dict(seed_start=test, episodes=600),
                         probe_limit=1, bootstrap_samples=1000),
         slurm=dict(partition='compsci', cpus=8, mem_gb=8, time='1-00:00:00', concurrency=0),
         device='cpu')
@@ -43,7 +62,8 @@ def resolve(campaign):
     from decision_making.rl.train_ppo import _resolve_config, make_env
     from decision_making.rl.transfer import select_adapter
 
-    if tuple(parent['label'] for parent in campaign['parents']) != PARENTS:
+    scoring = campaign['workflow']['type'] == SCORING_WORKFLOW
+    if tuple(parent['label'] for parent in campaign['parents']) != (SCORING_PARENTS if scoring else PARENTS):
         raise ValueError('Unexpected return parent list')
     common = None
     dev = campaign['evaluation']['development']
@@ -79,6 +99,7 @@ def build_tasks(campaign, root, stage):
     parents = campaign['parents']
     common = campaign['config']
     seeds = campaign['confirmation_seeds']
+    scoring = campaign['workflow']['type'] == SCORING_WORKFLOW
     if campaign['workflow']['smoke_only']:
         if stage != 'pilot':
             raise ValueError('The smoke workflow only runs the pilot stage')
@@ -87,10 +108,13 @@ def build_tasks(campaign, root, stage):
         tasks = []
         for parent in parents:
             for seed in seeds:
-                for arm, bonus in ARMS.items():
+                for arm in ('control', 'curriculum') if scoring else ARMS:
                     config = copy.deepcopy(parent['config'])
                     config['seed'] = seed
-                    config['environment_kwargs']['aim_bonus'] = bonus
+                    if scoring:
+                        config['curriculum'] = _feed_curriculum(config['training']['total_steps'], arm)
+                    else:
+                        config['environment_kwargs']['aim_bonus'] = ARMS[arm]
                     tasks.append(dict(kind='train', config=config, evaluation_config=common,
                                       initialization=parent['initialization'], condition=arm,
                                       pair_id=parent['label'], recipe_id=parent['label'] + '/' + arm))
@@ -110,7 +134,13 @@ def build_tasks(campaign, root, stage):
                  suite=campaign['evaluation'][stage], probes=False) for item in candidates]
 
 
-def _check_pair(control, aim):
+def _feed_curriculum(total_steps, arm):
+    return dict(reference_steps=total_steps, phases=[
+        dict(end_fraction=end, easy_feed_probability=probability if arm == 'curriculum' else 0.)
+        for end, probability in SCORING_PHASES])
+
+
+def _check_pair(control, treatment, *, scoring=False, near_miss=False):
     from .experiments import checkpoint_state, digest
     from .pool import policy_hash
     from decision_making.rl.evaluate import load_agent
@@ -123,15 +153,22 @@ def _check_pair(control, aim):
         return path, state
 
     a, a_state = initial(control)
-    b, b_state = initial(aim)
+    b, b_state = initial(treatment)
     if any(state['transfer_provenance']['source_sha256'] != control['initialization']['source_sha256']
            for state in (a_state, b_state)):
         raise ValueError('Matched pair must use the same source actor')
     a_config, b_config = copy.deepcopy(a_state['config']), copy.deepcopy(b_state['config'])
-    if [config['environment_kwargs'].pop('aim_bonus') for config in (a_config, b_config)] != [0., 5.]:
+    if near_miss:
+        if [config['environment_kwargs'].pop('near_miss_bonus', 0.) for config in (a_config, b_config)] != [0., 1.]:
+            raise ValueError('Unexpected near-miss payouts in matched pair')
+    elif scoring:
+        for config, arm in ((a_config, 'control'), (b_config, 'curriculum')):
+            if config.pop('curriculum') != _feed_curriculum(config['training']['total_steps'], arm):
+                raise ValueError('Unexpected easy-feed schedule in matched pair')
+    elif [config['environment_kwargs'].pop('aim_bonus') for config in (a_config, b_config)] != [0., 5.]:
         raise ValueError('Unexpected aim rewards in matched pair')
     if digest(a_config) != digest(b_config) or policy_hash(load_agent(a)[0]) != policy_hash(load_agent(b)[0]):
-        raise ValueError('Paired runs must differ only in training aim payout')
+        raise ValueError('Paired runs must start identically and differ only in the planned treatment')
 
 
 def _average(rows):
@@ -155,14 +192,17 @@ def _rank(recipe):
 def collect(campaign, root, stage, outputs):
     from .campaign import stage_result, training_collection
 
+    scoring = campaign['workflow']['type'] == SCORING_WORKFLOW
+    treatment = 'curriculum' if scoring else 'aim'
+    parents = SCORING_PARENTS if scoring else PARENTS
     if stage in ('pilot', 'return-confirm'):
         candidates = [item for output in outputs for item in output['candidates']]
         pairs = {(item['pair_id'], item['seed'], item['condition']): item for item in candidates}
         for item in candidates:
             if checksum(item['checkpoint']) != item['checkpoint_sha256']:
                 raise ValueError(f"Final checkpoint changed: {item['id']}")
-            if item['condition'] == 'aim':
-                _check_pair(pairs[item['pair_id'], item['seed'], 'control'], item)
+            if item['condition'] == treatment:
+                _check_pair(pairs[item['pair_id'], item['seed'], 'control'], item, scoring=scoring)
         return training_collection(stage, candidates)
 
     evaluations = [output['evaluation'] for output in outputs]
@@ -170,30 +210,31 @@ def collect(campaign, root, stage, outputs):
     if len({item['evaluation_suite_id'] for item in candidates}) != 1:
         raise ValueError('Evaluation requires one common suite')
     recipes, comparisons = [], []
-    for parent in PARENTS:
+    for parent in parents:
         arms = {}
         by_seed = {}
-        for arm in ARMS:
+        for arm in ('control', treatment):
             group = [item for item in candidates if item['pair_id'] == parent and item['condition'] == arm]
             if sorted(item['seed'] for item in group) != sorted(campaign['confirmation_seeds']):
                 raise ValueError(f'Missing matched seed for {parent}/{arm}')
             by_seed[arm] = {item['seed']: item['validation'] for item in group}
             arms[arm] = _summarize([item['validation'] for item in group])
             recipes.append(dict(pair_id=parent, condition=arm, recipe_id=group[0]['recipe_id'], **arms[arm]))
-        aim, control = arms['aim'], arms['control']
+        aim, control = arms[treatment], arms['control']
         comparison = dict(pair_id=parent, metrics=_difference(aim['metrics'], control['metrics']),
                           by_shot={shot: _difference(outcome, control['by_shot'][shot])
                                    for shot, outcome in aim['by_shot'].items()},
-                          by_seed={str(seed): _difference(by_seed['aim'][seed], by_seed['control'][seed])
+                          by_seed={str(seed): _difference(by_seed[treatment][seed], by_seed['control'][seed])
                                    for seed in campaign['confirmation_seeds']})
         comparisons.append(comparison)
     average = _summarize([dict(item['metrics'], by_shot=item['by_shot']) for item in comparisons])
     result = dict(format_version=1, stage=stage, suite=evaluations[0]['suite'], candidates=candidates,
-                  recipes=sorted(recipes, key=_rank), paired_aim_minus_control=comparisons,
-                  average_aim_minus_control=average)
+                  recipes=sorted(recipes, key=_rank))
+    result[f'paired_{treatment}_minus_control'] = comparisons
+    result[f'average_{treatment}_minus_control'] = average
     if stage == 'validation':
         result['winners'] = [min((item for item in recipes if item['condition'] == arm), key=_rank)
-                             for arm in ARMS]
+                             for arm in ('control', treatment)]
     else:
         validation = stage_result(root, 'validation')
         result['winners'] = validation['winners']
@@ -201,7 +242,7 @@ def collect(campaign, root, stage, outputs):
         result['selected_held_out_recipes'] = [
             item for item in recipes if item['recipe_id'] in {winner['recipe_id'] for winner in validation['winners']}]
         originals = [item for item in candidates if item['condition'] == 'original']
-        if sorted(item['pair_id'] for item in originals) != sorted(PARENTS):
+        if sorted(item['pair_id'] for item in originals) != sorted(parents):
             raise ValueError('Held-out report requires all original parents')
         result['original_parents'] = {item['pair_id']: item['validation'] for item in originals}
         metrics = average['metrics']
@@ -212,10 +253,17 @@ def collect(campaign, root, stage, outputs):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--output', type=Path, required=True)
-    parser.add_argument('--bundle', type=Path, default=BUNDLE)
+    parser.add_argument('--bundle', type=Path, action='append')
+    parser.add_argument('--scoring-curriculum', action='store_true')
     parser.add_argument('--smoke', action='store_true')
     args = parser.parse_args()
-    write(args.output, configuration(args.bundle, args.smoke))
+    if args.scoring_curriculum:
+        bundle = args.bundle or SCORING_BUNDLES
+    else:
+        if args.bundle and len(args.bundle) != 1:
+            parser.error('Aim comparison uses one bundle')
+        bundle = args.bundle[0] if args.bundle else BUNDLE
+    write(args.output, configuration(bundle, args.smoke, scoring=args.scoring_curriculum))
 
 
 if __name__ == '__main__':

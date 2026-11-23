@@ -268,7 +268,8 @@ def normalize(bundle):
                 if per_actor and parts == ['match-test', 'collected.json']:
                     candidates = []
                 for candidate in candidates:
-                    held_out_return = (config.get('workflow', {}).get('type') in ('return-back-wall', 'return-goal-aim')
+                    held_out_return = (config.get('workflow', {}).get('type') in (
+                        'return-back-wall', 'return-goal-aim', 'return-scoring-curriculum', 'return-near-miss')
                                        and parts == ['test', 'collected.json'])
                     for split, key in [('development', 'metrics'),
                                        ('test' if held_out_return or parts[-1] == 'test_report.json'
@@ -346,7 +347,8 @@ def normalize(bundle):
         for model in models:
             model['test'] = [s for s in scores if s['policy'] == model['policy'] and s['split'] == 'test']
         architectures = {'×'.join(map(str, r['architecture'])) for r in runs if r['architecture']}
-        return_workflow = config.get('workflow', {}).get('type') in ('return-back-wall', 'return-goal-aim')
+        return_workflow = config.get('workflow', {}).get('type') in (
+            'return-back-wall', 'return-goal-aim', 'return-scoring-curriculum', 'return-near-miss')
         if return_workflow:
             architectures.update('×'.join(map(str, p['hidden_sizes'])) for p in config['parents'])
         for kind in ('interception', 'return', 'match'):
@@ -384,6 +386,18 @@ def normalize(bundle):
                                    average_aim_minus_control=held_out.get('average_aim_minus_control'),
                                    original_parents=held_out.get('original_parents', {}),
                                    scoring_improved=held_out.get('scoring_improved'))
+            elif config['workflow']['type'] == 'return-scoring-curriculum':
+                comparisons.update(
+                    paired_curriculum_minus_control=held_out.get('paired_curriculum_minus_control', []),
+                    average_curriculum_minus_control=held_out.get('average_curriculum_minus_control'),
+                    original_parents=held_out.get('original_parents', {}),
+                    scoring_improved=held_out.get('scoring_improved'))
+            elif config['workflow']['type'] == 'return-near-miss':
+                comparison = read(prefix+'comparison/collected.json')
+                comparisons.update(
+                    paired_near_miss_minus_control=comparison.get('test', {}).get('paired_near_miss_minus_control', []),
+                    average_near_miss_minus_control=comparison.get('test', {}).get('average_near_miss_minus_control'),
+                    scoring_improved=comparison.get('scoring_improved'))
             validation_by_id = {item['id']: item['validation'] for item in validation.get('candidates', [])}
             for candidate in held_out.get('candidates', []):
                 if candidate.get('checkpoint'):

@@ -21,6 +21,11 @@ def preset(environment, reference_steps):
     return dict(reference_steps=reference_steps, phases=phases)
 
 
+def scoring_curriculum(curriculum):
+    """Recognize the scoring-feed phase format after validating its structure."""
+    return 'easy_feed_probability' in curriculum['phases'][0]
+
+
 def validate(value, environment):
     from .hardware_scenarios import validate_mixture
     if environment == 'match_2d':
@@ -33,6 +38,22 @@ def validate(value, environment):
         raise ValueError('Curriculum reference_steps must be positive')
     if not isinstance(value['phases'],list) or not value['phases']:
         raise ValueError('Curriculum phases must be nonempty')
+    first = value['phases'][0]
+    if isinstance(first, dict) and 'easy_feed_probability' in first:
+        if environment != 'return_2d':
+            raise ValueError('Easy scoring feeds require return_2d')
+        previous = 0.
+        for phase in value['phases']:
+            if not isinstance(phase, dict) or set(phase) != {'end_fraction', 'easy_feed_probability'}:
+                raise ValueError('Invalid scoring phase fields')
+            end, probability = phase['end_fraction'], phase['easy_feed_probability']
+            if (type(end) not in (int, float) or not previous < end <= 1.
+                    or type(probability) not in (int, float) or not 0. <= probability <= 1.):
+                raise ValueError('Invalid scoring phase boundary or probability')
+            previous = end
+        if previous != 1. or value['phases'][-1]['easy_feed_probability'] != 0.:
+            raise ValueError('Scoring curriculum must finish with standard feeds')
+        return
     previous = 0.
     for phase in value['phases']:
         if not isinstance(phase,dict) or set(phase) != {'end_fraction','mixture','stationary_probability'}:
@@ -59,6 +80,9 @@ def phase_at(curriculum, completed_steps):
 
 def apply(env, curriculum, completed_steps):
     index, phase = phase_at(curriculum, completed_steps)
+    if 'easy_feed_probability' in phase:
+        env.set_scoring_curriculum(curriculum, completed_steps)
+        return index, phase
     if 'opponent_speed_multiplier' in phase:
         env.set_opponent_difficulty(index, phase['opponent_speed_multiplier'], phase['opponent_acceleration_multiplier'])
         return index, phase

@@ -111,6 +111,28 @@ class ControllerTests(unittest.TestCase):
         self.c.tick()
         self.assertEqual(self.commands, [('collect', 'pilot'), ('prepare', 'interception-search')])
 
+    def test_late_dependency_can_wait_after_independent_training(self):
+        upstream = self.home / 'upstream'
+        upstream.mkdir()
+        config = upstream / 'campaign.json'
+        m.write(config, {})
+        dependency = dict(root=str(upstream), stages=['test'],
+                          campaign_sha256=m.hashlib.sha256(config.read_bytes()).hexdigest())
+        self.frozen['workflow'] = dict(stages=['return-confirm', 'comparison'],
+                                      stage_dependencies={'comparison': dependency})
+        m.write(self.root / 'campaign.json', self.frozen)
+        self.c.config['campaign_sha256'] = m.hashlib.sha256((self.root / 'campaign.json').read_bytes()).hexdigest()
+        self.c.advance()
+        self.assertEqual(self.commands, [('prepare', 'return-confirm')])
+        self.collected('return-confirm')
+        self.c.advance()
+        self.assertEqual(self.commands, [('prepare', 'return-confirm')])
+        self.callback.assert_called_with([], [], delay=True)
+        (upstream / 'test').mkdir()
+        m.write(upstream / 'test/collected.json', {})
+        self.c.advance()
+        self.assertEqual(self.commands[-1], ('prepare', 'comparison'))
+
     def test_failed_or_disappeared_tasks_stop(self):
         for states in (['complete', 'failed'], ['complete', 'pending'], ['running', 'pending']):
             with self.subTest(states=states), tempfile.TemporaryDirectory() as alternate:

@@ -228,6 +228,50 @@ The Duke registration is `return_goal_aim_20261123_01` in the corrected campaign
 controller. Smoke array `13902768` passed. Production array `13902771` covers
 all 24 runs with eight CPUs per task and no array throttle.
 
+## Scoring-feed curriculum
+
+Run `python -m decision_making.cluster.return_aim_campaign --scoring-curriculum --output CONFIG`
+with the downloaded aim/control finalist bundles available. On the cluster,
+pass the two staged directories with repeated `--bundle` options. The generator
+checks checkpoint hashes and deduplicates the shared finalist.
+
+Both arms use the standard reward with a 0.70 rejection cost per simulated
+second and zero aim payout. The control always samples standard shots. The
+curriculum arm uses 70%, 35%, and 15% easy scoring feeds in the first three
+phases, then standard shots only for the final quarter of training. Phase
+selection is based on the transition count at each reset. Evaluation always
+uses standard feeds.
+
+Prepare and register `return-confirm` after the two-task `--smoke` pilot. The
+production manifest contains 54 matched runs with eight CPUs per task and no
+array throttle. Validation freezes the recipe ranking before held-out testing
+of all trained actors and all nine frozen parents.
+
+The Duke registration is `return_scoring_curriculum_20261123_01`. Smoke
+array `13904662` passed, and production array `13904708` contains the 54
+training runs.
+
+## Near-miss reward comparison
+
+The `return_near_miss_campaign` generator uses the same two downloaded bundles
+as the scoring curriculum and accepts its frozen campaign root via
+`--upstream`. It adds up to +1 for an outgoing puck that the paddle touched
+before it hit the opponent end wall within 100 mm of the goal opening. The
+existing aim payout is preserved per parent. The common evaluation recipe
+disables both shaping payouts.
+
+The workflow runs 27 near-miss treatments and nine fresh controls. Training,
+validation, and held-out evaluation proceed independently. The final
+`comparison` stage waits for the curriculum reports, verifies 18 reused
+controls against the frozen configs and checkpoint provenance, and reports
+matched differences by parent, seed, and shot direction. Register this
+campaign with a controller that supports `workflow.stage_dependencies`.
+
+The Duke registration is `return_near_miss_20261123_01`. Smoke array
+`13905785` passed, and production array `13906456` contains the 36
+training tasks. The registration uses the controller copy in the checkout's
+`verification/` directory and the existing corrected controller state home.
+
 ## Matched position / arrival-velocity comparison
 
 The `action-interface` kind extends the existing fixed-comparison workflow. It

@@ -232,3 +232,107 @@ def test_back_wall_priority_over_timeout(back_wall_env):
     env.physics.data.time = 6.0 - env.dt
     _, _, terminated, truncated, info = env.step([0., 0.])
     assert (terminated, truncated, info['outcome']) == (True, False, 'opponent_back_wall')
+
+
+def test_scoring_curriculum_feeds_and_standard_reset_parity():
+    from decision_making.rl.curriculum import apply
+    from decision_making.cluster.return_aim_campaign import _feed_curriculum
+
+    config = load_config(DEFAULT_CONFIG.with_name('return_2d.json'))
+    config['environment_kwargs'].update(aim_bonus=0., rejection_penalty_per_second=.7)
+    baseline, candidate = make_env(config), make_env(config)
+    try:
+        control = _feed_curriculum(1_000_000, 'control')
+        curriculum = _feed_curriculum(1_000_000, 'curriculum')
+        apply(candidate, control, 0)
+        for seed in range(3):
+            expected, standard = baseline.reset(seed=seed)
+            actual, info = candidate.reset(seed=seed)
+            np.testing.assert_array_equal(expected, actual)
+            assert standard['state'] == info['state'] and standard['shot'] == info['shot']
+            assert not info['easy_scoring_feed']
+
+        apply(candidate, curriculum, 0)
+        expected, info = candidate.reset(seed=0)
+        assert info['easy_scoring_feed']
+        actual, repeated = candidate.reset(seed=0)
+        np.testing.assert_array_equal(expected, actual)
+        assert info['state'] == repeated['state']
+        s = info['state']
+        assert abs(s['puck_x'] - .3282) <= .120
+        assert .240 <= s['puck_y'] <= .430
+        assert s['puck_vx'] == 0 and -.22 <= s['puck_vy'] <= -.06
+        assert abs(s['mallet_x'] - s['puck_x']) <= .045
+        assert s['mallet_y'] == pytest.approx(.100)
+        assert not candidate._contact() and not candidate.physics.check_goal()
+
+        expected, info = baseline.reset(seed=0, options={'shot_type': 'left_bank'})
+        actual, explicit = candidate.reset(seed=0, options={'shot_type': 'left_bank'})
+        np.testing.assert_array_equal(expected, actual)
+        assert not explicit['easy_scoring_feed']
+
+        apply(candidate, curriculum, 749_999)
+        candidate.reset(seed=0)
+        candidate.step([0., 0.])
+        actual, final = candidate.reset(seed=0)
+        expected, standard = baseline.reset(seed=0)
+        np.testing.assert_array_equal(expected, actual)
+        assert final['curriculum_phase'] == 3
+        assert not final['easy_scoring_feed'] and final['state'] == standard['state']
+    finally:
+        baseline.close()
+        candidate.close()
+
+
+@pytest.mark.parametrize('x,contacted,goal,expected', [
+    (.24, True, False, 'near'),
+    (.14, True, False, 'zero'),
+    (.24, False, False, 'zero'),
+    (.3282, True, True, 'goal'),
+])
+def test_near_miss_reward_at_back_wall(x, contacted, goal, expected, monkeypatch):
+    config = load_config(DEFAULT_CONFIG.with_name('return_2d.json'))
+    config['environment_kwargs'].update(near_miss_bonus=1., frame_skip=1)
+    env = make_env(config)
+    try:
+        env.reset(seed=5)
+        env.contacted = contacted
+        hold = 2 * (env._center() - env.bounds[:, 0]) / np.diff(env.bounds)[:, 0] - 1
+        if goal:
+            # Ensure the goal wins even when both event detectors report a hit.
+            monkeypatch.setattr(env, '_back_wall_contact', lambda: True)
+        env._spawn_puck((x, 1.383 if goal else 1.329), (0., 2.))
+        _, reward, done, truncated, info = env.step(hold)
+        assert done and not truncated
+        assert info['outcome'] == ('goal_scored' if goal else 'opponent_back_wall')
+        bonus = 1. - (env.opponent_mouth[0] - x) / .100 if expected == 'near' else 0.
+        assert info['near_miss_reward_total'] == pytest.approx(bonus)
+        assert reward == pytest.approx(10. if goal else bonus)
+        with pytest.raises(RuntimeError, match='reset'):
+            env.step(hold)
+        assert env.reset(seed=6)[1]['near_miss_reward_total'] == 0.
+    finally:
+        env.close()
+
+
+def test_banked_near_miss_uses_actual_impact_location():
+    config = load_config(DEFAULT_CONFIG.with_name('return_2d.json'))
+    config['environment_kwargs'].update(near_miss_bonus=1., frame_skip=1)
+    env = make_env(config)
+    try:
+        env.reset(seed=5)
+        env.contacted = True
+        hold = 2 * (env._center() - env.bounds[:, 0]) / np.diff(env.bounds)[:, 0] - 1
+        env._spawn_puck((.09, .55), (-1.2, 1.))
+        banked = False
+        for _ in range(700):
+            _, reward, done, truncated, info = env.step(hold)
+            banked = banked or info['state']['puck_vx'] > 0.
+            if done or truncated:
+                break
+        assert banked and done and info['outcome'] == 'opponent_back_wall'
+        distance = env.opponent_mouth[0] - info['state']['puck_x']
+        assert 0. < distance < .100
+        assert reward == pytest.approx(1. - distance / .100)
+    finally:
+        env.close()

@@ -56,7 +56,7 @@ DIAGNOSTIC_FIELDS = ('raw_std_min', 'raw_std_max',
                      'training_mean_task_reward_total', 'training_mean_rejection_penalty_total')
 EPISODE_DIAGNOSTIC_FIELDS = ('task_reward_total', 'rejection_penalty_total',
     'command_count', 'rejected_commands', 'rejection_reasons', 'path_length_m',
-    'stationary_seconds', 'contact_count', 'goal_reward_total') + INCOMING_REWARD_TOTALS
+    'stationary_seconds', 'contact_count', 'goal_reward_total', 'near_miss_reward_total') + INCOMING_REWARD_TOTALS
 INCOMING_METRIC_FIELDS = tuple('mean_' + key for key in INCOMING_REWARD_TOTALS) + tuple(
     f'incoming_{group}_{metric}' for group in INCOMING_SHOT_GROUPS for metric in INCOMING_SHOT_METRICS)
 TIMING_METRIC_FIELDS = tuple(label+'_duration_'+metric for label in ('requested', 'accepted')
@@ -150,9 +150,15 @@ def _resolve_config(config: dict[str, Any], *, checkpoint=False) -> dict[str, An
         for key, value in execution.items():
             integer(value, 'execution.'+key)
     if 'curriculum' in config:
-        from .curriculum import validate
+        from .curriculum import scoring_curriculum, validate
         validate(config['curriculum'], config['environment'])
-        if config['environment'] != 'match_2d' and (config.get('environment_kwargs', {}).get('continuous', False) or not config.get('environment_kwargs', {}).get('scenario_mixture')):
+        kwargs = config.get('environment_kwargs', {})
+        if scoring_curriculum(config['curriculum']):
+            if (kwargs.get('return_profile') != 'back_wall_v1' or kwargs.get('scenario_mixture') is not None
+                    or any(kwargs.get('initial_recovery_seconds', (0., 0.))
+                           ) or config.get('execution', {}).get('rollout_workers', 1) != 1):
+                raise ValueError('Scoring curriculum requires single-worker back-wall drills with standard resets')
+        elif config['environment'] != 'match_2d' and (kwargs.get('continuous', False) or not kwargs.get('scenario_mixture')):
             raise ValueError('Curriculum requires non-continuous scenario environments')
     integer(config.get('seed'), 'seed', 0)
     if config['seed'] >= 2**32:
@@ -330,6 +336,12 @@ def _resolve_config(config: dict[str, Any], *, checkpoint=False) -> dict[str, An
             if raw.get('return_profile') != 'back_wall_v1':
                 raise ValueError('aim_bonus requires back_wall_v1')
             defaults['aim_bonus'] = 0.
+        if 'near_miss_bonus' in config.get('environment_kwargs', {}):
+            raw = config['environment_kwargs']
+            number(raw['near_miss_bonus'], 'near_miss_bonus')
+            if raw.get('return_profile') != 'back_wall_v1':
+                raise ValueError('near_miss_bonus requires back_wall_v1')
+            defaults['near_miss_bonus'] = 0.
     kwargs = config.get('environment_kwargs', {})
     # Opt-in keys must not alter resolved legacy checkpoint configurations.
     if not isinstance(kwargs, dict):
@@ -518,6 +530,9 @@ def collect_rollout(agent, env, observation, episode_return: float,
             if 'aimed_shot' in info:
                 from .return_2d_env import AIM_EPISODE_FIELDS
                 completed[-1].update({key: info[key] for key in AIM_EPISODE_FIELDS})
+            if 'easy_scoring_feed' in info:
+                completed[-1].update(easy_scoring_feed=info['easy_scoring_feed'],
+                                     goals_scored=info['goals_scored'], goals_conceded=info['goals_conceded'])
             observation, _ = env.reset()
             episode_return, episode_length = 0.0, 0
         else:

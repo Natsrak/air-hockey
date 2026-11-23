@@ -249,6 +249,11 @@ class Controller:
                 if read(collected).get('target_met') is False:
                     raise RuntimeError(f'{stage}: qualification target unmet; thresholds unchanged')
                 continue
+            dependency = workflow.get('stage_dependencies', {}).get(stage)
+            if dependency and not self.dependency_ready(dependency):
+                self.save('waiting_for_artifacts', stage=stage, dependency=dependency)
+                self.callback([], queue(), delay=True)
+                return
             jobs = queue()
             matching = [j for j in jobs if matches(j, self.config, stage)]
             ids = sorted({job_id(j) for j in matching})

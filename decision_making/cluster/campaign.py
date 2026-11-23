@@ -27,7 +27,7 @@ ALL_STAGES = STAGES + MATCH_STAGES + SCORING_STAGES
 DEPENDENCIES = dict(zip(STAGES[1:], STAGES[:-1]))
 EXTRA_STAGES = ('extension', 'validation', 'selection', 'baseline-evaluation',
                 'teacher-qualification', 'demonstrations', 'supervised-initialization',
-                'interception-evaluation', 'match-probe')
+                'interception-evaluation', 'match-probe', 'comparison')
 
 
 def resolve_campaign(path):
@@ -39,8 +39,11 @@ def resolve_campaign(path):
     if c.get('workflow', {}).get('type') == 'return-back-wall':
         from .return_campaign import resolve
         return resolve(c)
-    if c.get('workflow', {}).get('type') == 'return-goal-aim':
+    if c.get('workflow', {}).get('type') in ('return-goal-aim', 'return-scoring-curriculum'):
         from .return_aim_campaign import resolve
+        return resolve(c)
+    if c.get('workflow', {}).get('type') == 'return-near-miss':
+        from .return_near_miss_campaign import resolve
         return resolve(c)
     scratch_match = c.get('workflow', {}).get('type') == 'match-scratch'
     for key in (() if scratch_match else ('interception', 'return')):
@@ -130,9 +133,12 @@ def build_tasks(c, root, stage):
     if c.get('workflow', {}).get('type') == 'return-back-wall':
         from .return_campaign import build_tasks as build_return_tasks
         return build_return_tasks(c, root, stage)
-    if c.get('workflow', {}).get('type') == 'return-goal-aim':
+    if c.get('workflow', {}).get('type') in ('return-goal-aim', 'return-scoring-curriculum'):
         from .return_aim_campaign import build_tasks as build_aim_tasks
         return build_aim_tasks(c, root, stage)
+    if c.get('workflow', {}).get('type') == 'return-near-miss':
+        from .return_near_miss_campaign import build_tasks as build_near_miss_tasks
+        return build_near_miss_tasks(c, root, stage)
     if c.get('workflow', {}).get('type') == 'match-scratch' and stage not in MATCH_STAGES:
         raise ValueError('Scratch match workflows support match stages only')
     if c.get('workflow', {}).get('type') == 'fixed-comparison':
@@ -383,6 +389,9 @@ def run_task(root, stage, index, *, retry=False):
                 from .pool import export_pool
                 selected = export_pool(task['evaluation'], task['rules'], attempt / 'export')
                 output = dict(pool=selected, pool_path=str(attempt / 'export/pool.json'))
+            elif task['kind'] == 'near-miss-comparison':
+                from .return_near_miss_campaign import compare
+                output = dict(comparison=compare(c, root))
             else:
                 from .pool import evaluate_candidates
                 if task.get('evaluation_proxy'):
@@ -425,9 +434,12 @@ def collect(root, stage):
         elif c.get('workflow', {}).get('type') == 'return-back-wall':
             from .return_campaign import collect as collect_return
             result = collect_return(c, stage, outputs)
-        elif c.get('workflow', {}).get('type') == 'return-goal-aim':
+        elif c.get('workflow', {}).get('type') in ('return-goal-aim', 'return-scoring-curriculum'):
             from .return_aim_campaign import collect as collect_aim
             result = collect_aim(c, root, stage, outputs)
+        elif c.get('workflow', {}).get('type') == 'return-near-miss':
+            from .return_near_miss_campaign import collect as collect_near_miss
+            result = collect_near_miss(c, root, stage, outputs)
         elif c.get('workflow', {}).get('type') == 'scoring-comparison':
             from .scoring_campaigns import collect as collect_scoring
             result = collect_scoring(c, root, stage, outputs)
