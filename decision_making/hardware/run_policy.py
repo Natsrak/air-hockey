@@ -8,7 +8,7 @@ import numpy as np
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT/'puckTracking'), str(ROOT)]
-from decision_making.hardware.policy import Policy, PuckTracker, PuckCoast, XY_MATCH_INTERFACE
+from decision_making.hardware.policy import Policy, PuckTracker, PuckCoast, XY_GOAL_INTERFACES
 from decision_making.hardware.controller import Controller
 
 
@@ -97,8 +97,8 @@ def main():
         parser.error('Finite positive --seconds (or 0 with --continuous) and finite trigger required')
     policy = Policy(args.policy)
     m = policy.meta
-    if m['interface'] == XY_MATCH_INTERFACE:
-        parser.error('match_2d_v4 supports offline inference only. The live runner does not support this policy.')
+    if m['interface'] in XY_GOAL_INTERFACES:
+        parser.error('{} supports offline inference only. The live runner does not support this policy.'.format(m['interface']))
     if not np.isfinite(args.goal_directed_speed_m_s) or not 0 <= args.goal_directed_speed_m_s <= m['max_speed']:
         parser.error('--goal-directed-speed-m-s must be finite and between 0 and the model speed limit')
     execution = dict(m)

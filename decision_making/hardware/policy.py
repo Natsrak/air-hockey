@@ -6,13 +6,14 @@ from decision_making.hardware.observations import encode_observation
 
 
 XY_MATCH_INTERFACE = 'match_2d_v4'
+XY_GOAL_INTERFACES = ('return_2d_v4', XY_MATCH_INTERFACE)
 
 
 class Policy:
     def __init__(self, path):
         with np.load(str(path), allow_pickle=False) as data:
             self.meta = json.loads(str(data['metadata'].item()))
-            if self.meta.get('format_version') != 1 or self.meta.get('interface') not in ('interception_1d_v3', 'interception_2d_v3', XY_MATCH_INTERFACE, 'interception_2d_velocity_v5', 'return_2d_velocity_v5', 'match_2d_velocity_v5', 'interception_2d_velocity_time_v6', 'return_2d_velocity_time_v6', 'match_2d_velocity_time_v6'):
+            if self.meta.get('format_version') != 1 or self.meta.get('interface') not in (*XY_GOAL_INTERFACES, 'interception_1d_v3', 'interception_2d_v3', 'interception_2d_velocity_v5', 'return_2d_velocity_v5', 'match_2d_velocity_v5', 'interception_2d_velocity_time_v6', 'return_2d_velocity_time_v6', 'match_2d_velocity_time_v6'):
                 raise ValueError('Unsupported policy artifact')
             self.layers = [(data['w'+str(i)].copy(), data['b'+str(i)].copy())
                            for i in range(len(self.meta['hidden_sizes'])+1)]
@@ -21,13 +22,13 @@ class Policy:
             from decision_making.hardware.actions import validate_arrival_time_range
             validate_arrival_time_range(self.meta['arrival_time_range_s'])
         self.velocity_mode = self.timed_mode or self.meta['interface'].endswith('_velocity_v5')
-        self.is_2d = self.velocity_mode or self.meta['interface'] in ('interception_2d_v3', XY_MATCH_INTERFACE)
+        self.is_2d = self.velocity_mode or self.meta['interface'] in ('interception_2d_v3', *XY_GOAL_INTERFACES)
         self.observation_size = self.meta.get('observation_size', 8)
         schema = self.meta.get('observation_schema', 'goal_v1' if self.observation_size == 12 else 'sensor_v1')
         if {'sensor_v1': 8, 'goal_v1': 12, 'opponent_position_v1': 16}.get(schema) != self.observation_size:
             raise ValueError('Invalid observation schema')
-        if self.meta['interface'] == XY_MATCH_INTERFACE and (schema != 'goal_v1' or self.meta.get('action_size') != 2):
-            raise ValueError('XY match policies require goal_v1 observations and two actions')
+        if self.meta['interface'] in XY_GOAL_INTERFACES and (schema != 'goal_v1' or self.meta.get('action_size') != 2):
+            raise ValueError('Goal-aware XY policies require goal_v1 observations and two actions')
         sizes = [self.observation_size]+self.meta['hidden_sizes']+[5 if self.timed_mode else 4 if self.velocity_mode else 2 if self.is_2d else 1]
         for (w, b), ni, no in zip(self.layers, sizes, sizes[1:]):
             if w.shape != (no, ni) or b.shape != (no,) or not np.isfinite(w).all() or not np.isfinite(b).all():

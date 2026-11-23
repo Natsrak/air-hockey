@@ -265,7 +265,9 @@ def test_export_round_trip_and_unsupported_checkpoint(tmp_path, environment, act
     assert not (tmp_path/'unsupported.npz').exists()
 
 
-def test_xy_match_export_is_available_for_offline_inference(tmp_path, monkeypatch, capsys):
+@pytest.mark.parametrize('environment,defense_y', [('match_2d', .066), ('return_2d', .100)])
+def test_goal_aware_xy_export_is_available_for_offline_inference(tmp_path, monkeypatch, capsys,
+                                                                environment, defense_y):
     torch = pytest.importorskip('torch')
     pytest.importorskip('mujoco')
     from decision_making.hardware.export_policy import export
@@ -273,12 +275,14 @@ def test_xy_match_export_is_available_for_offline_inference(tmp_path, monkeypatc
     from decision_making.rl.networks import ActorCritic
     from decision_making.rl.train_ppo import _resolve_config
 
-    config_path = Path(__file__).parents[1] / 'rl/configs/match_2d.json'
+    config_path = Path(__file__).parents[1] / 'rl/configs' / (environment + '.json')
     config = json.loads(config_path.read_text())
-    config['environment_kwargs'].update(defense_y=.066, episode_seconds=.1, action_mode='xy')
+    config['environment_kwargs'].update(defense_y=defense_y, action_mode='xy')
+    if environment == 'match_2d':
+        config['environment_kwargs']['episode_seconds'] = .1
     config.pop('observation_schema', None)
     config = _resolve_config(config)
-    source, destination = tmp_path/'match.pt', tmp_path/'match.npz'
+    source, destination = tmp_path/'policy.pt', tmp_path/'policy.npz'
     network = ActorCritic(12, 2, tuple(config['network']['hidden_sizes']))
     torch.save(dict(format_version=1, config=config, agent=dict(network=network.state_dict()),
                     environment_steps=0, best_success_rate=0.), source)
@@ -287,9 +291,9 @@ def test_xy_match_export_is_available_for_offline_inference(tmp_path, monkeypatc
     assert result['maximum_action_error'] <= 2e-6
     assert result['observations_checked'] > 10
     policy = Policy(destination)
-    assert policy.meta['interface'] == 'match_2d_v4'
+    assert policy.meta['interface'] == environment + '_v4'
     assert policy.meta['observation_schema'] == 'goal_v1'
-    assert policy.meta['defense_y'] == .066
+    assert policy.meta['defense_y'] == defense_y
     assert len(policy.predict(np.zeros(12))) == 2
     assert policy.target([-1, 1]) == pytest.approx([policy.meta['x_min'], policy.meta['y_max']])
 

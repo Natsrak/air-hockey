@@ -48,11 +48,11 @@ another staging directory. After testing, manually copy any preferred `.npz`
 into `hardware/models/`. Pass an explicit staged model path to the runner;
 bare filenames resolve in `hardware/models/`.
 
-Match actors are exported too, but the manifest labels missing live goal/opponent
-inputs; an exported file does not make these inputs available on hardware. Legacy
-return v4 and other unsupported interfaces retain their `.pt` for simulation,
-with their export limitation recorded rather than silently changing the interface.
-The saved checkpoint config, not its filename, determines task and interface.
+For goal-aware XY v4 return and match checkpoints, run
+`python -m decision_making.hardware.export_policy CHECKPOINT OUTPUT.npz`
+directly. These exports support offline inference with 12 inputs and two outputs.
+The live runner requires separate support for these interfaces. The exporter
+selects the task and interface from the saved checkpoint config.
 
 ## November 17 review preset
 
