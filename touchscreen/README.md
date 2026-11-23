@@ -1,6 +1,6 @@
 # Neptune 3 Pro touchscreen serial test
 
-Run these commands from the `touchscreen` folder. The test uses Python 3.8 or later and pySerial.
+Run these commands from the `touchscreen` folder. The test uses Python 3.6 or later and pySerial.
 
 ```sh
 python3 -m pip install pyserial
@@ -17,6 +17,44 @@ Tap the display to see press and release coordinates. If the display firmware em
 
 Add `--blink` to flash the backlight at startup and check that the display receives commands. The test defaults to 115200 baud, as in the supplied script. If the panel is configured for 9600, use `python3 touch_test.py /dev/cu.usbserial-1234 9600 --blink`. A successful port open confirms the Mac can open the adapter. The backlight response and touch output check communication with the display.
 
-On the Jetson reComputer, run the same script with the port reported by `--list-ports`, for example `python3 touch_test.py /dev/ttyUSB0`. Windows usage is `py touch_test.py COM5`, with the corresponding COM port.
+Windows usage is `py touch_test.py COM5`, with the corresponding COM port.
 
-This first pass is a serial diagnostic. To wire up system startup, reset, and model selection later, capture the event IDs from the intended HMI controls and map them to the application actions on the Jetson.
+## Four-button test
+
+Use the same port and baud rate as the coordinate test.
+
+```sh
+python3 touch_test.py /dev/cu.usbserial-1234 --buttons
+```
+
+The script draws four colored quadrants numbered 1 and 2 across the top and 3 and 4 across the bottom. A touch-down prints a line such as `Button 3 pressed (x=50, y=350)`. The test defaults to a 272×480 portrait coordinate space. For a panel reporting landscape coordinates, add `--width 480 --height 272`.
+
+Button mode hides the stock page components and clears the screen before drawing the layout. To return to the stock interface after quitting, power-cycle the standalone touchscreen. If the ELEGOO banner comes back during the test, the firmware may be redrawing it or reloading the page.
+
+## Jetson reComputer J1010
+
+From the ECE459 repo on your Mac, copy the script to the Jetson and log in. Use your Jetson's SSH address if it differs from the one in the project deployment guide.
+
+```sh
+ssh jetson@192.168.55.1 'mkdir -p ~/touchscreen'
+scp touchscreen/touch_test.py jetson@192.168.55.1:touchscreen/
+ssh jetson@192.168.55.1
+```
+
+Move the touchscreen's USB-to-UART adapter from the Mac to a USB host port on the Jetson. In the SSH session, install the Ubuntu package if pySerial is missing, then list ports.
+
+```sh
+cd ~/touchscreen
+python3 -c 'import serial' || sudo apt install python3-serial
+python3 touch_test.py --list-ports
+```
+
+Use the port for the touchscreen's FT232R adapter. The Mac detected this adapter with serial number `A901L8OZ`. Check the serial number if other USB serial devices are connected.
+
+```sh
+python3 touch_test.py /dev/ttyUSB0 --buttons
+```
+
+Replace `/dev/ttyUSB0` with the path from the port list. The terminal in your SSH session prints the button number and coordinates. If opening the device gives a permission error and the device belongs to the `dialout` group, run `sudo usermod -aG dialout "$USER"`, then disconnect and log in again.
+
+For application control, the Jetson can map the four button numbers to predefined commands, check their exit status, and send a brief error message to the panel over the same serial connection. The SSH terminal can show the full error details. Text rendering can use a font already in the panel firmware or draw bitmap letters using the same commands as the test digits.
