@@ -47,7 +47,7 @@ def configuration(bundle, smoke=False):
                         test=dict(seed_start=92_020_000, episodes=600),
                         probe_limit=1, bootstrap_samples=1000),
         slurm=dict(partition='compsci', cpus=2, mem_gb=8, time='1-00:00:00',
-                   concurrency=16),
+                   concurrency=0),
         device='cpu')
 
 

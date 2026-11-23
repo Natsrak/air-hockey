@@ -30,7 +30,7 @@ Implement a new reward experiment in the ECE459 air-hockey repository. Start fro
 
 ## Cluster and handoff
 
-- Use Duke’s `compsci` partition with **8 CPUs per Slurm job** (`--cpus-per-task=8`). Set array concurrency separately. Keep the existing worker and thread settings unless the workload calls for parallel workers, and record the chosen settings.
+- Use Duke’s `compsci` partition with **8 CPUs per Slurm job** (`--cpus-per-task=8`). Default to `slurm.concurrency=0` and omit the `%N` suffix on Slurm arrays so the cluster controls concurrency. Keep the existing worker and thread settings unless the workload calls for parallel workers, and record the chosen settings.
 - Use a fresh checkout, campaign root, and controller registration. Reuse the existing `campaign` CLI and Slurm launcher. Freeze the source, configs, seed schedules, and task manifest. Register the campaign once through the existing controller so it appears in the dashboard and sends completion or actionable-failure emails to the configured address. Verify that the installed controller agrees with the campaign’s source fingerprint.
 - Test reward amounts, event priority, reset behavior, and unchanged interfaces locally. If cluster execution is requested, run a small compute-node smoke test before production. Default to local implementation and campaign preparation. Launch production when the brief explicitly requests it.
 - Report the base config, experiment changes, tests, run budget, and any assumptions. For a cluster run, include the campaign name, dashboard visibility, Slurm job IDs, and current state. Keep failed indices and logs visible. Retry only the failed indices with their original frozen configs and seeds.
