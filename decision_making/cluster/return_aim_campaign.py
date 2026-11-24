@@ -140,7 +140,7 @@ def _feed_curriculum(total_steps, arm):
         for end, probability in SCORING_PHASES])
 
 
-def _check_pair(control, treatment, *, scoring=False, near_miss=False):
+def _check_pair(control, treatment, *, scoring=False, near_miss=False, refire=False):
     from .experiments import checkpoint_state, digest
     from .pool import policy_hash
     from decision_making.rl.evaluate import load_agent
@@ -158,7 +158,12 @@ def _check_pair(control, treatment, *, scoring=False, near_miss=False):
            for state in (a_state, b_state)):
         raise ValueError('Matched pair must use the same source actor')
     a_config, b_config = copy.deepcopy(a_state['config']), copy.deepcopy(b_state['config'])
-    if near_miss:
+    if refire:
+        for config, expected in ((a_config, (False, 6.)), (b_config, (True, 12.))):
+            env = config['environment_kwargs']
+            if (env.pop('refire'), env.pop('episode_seconds')) != expected:
+                raise ValueError('Unexpected refire settings in matched pair')
+    elif near_miss:
         if [config['environment_kwargs'].pop('near_miss_bonus', 0.) for config in (a_config, b_config)] != [0., 1.]:
             raise ValueError('Unexpected near-miss payouts in matched pair')
     elif scoring:

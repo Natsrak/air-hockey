@@ -116,7 +116,7 @@ class InterceptionEnv(gym.Env):
             position, velocity, self.shot_metadata = self.shot_sampler.sample(
                 self.np_random, defense_y=self.defense_y,
                 x_limits=(self.limits.x_min, self.limits.x_max),
-                seconds=self.shot_seconds if self.continuous else self.episode_seconds,
+                seconds=self.shot_seconds if self.continuous else self._opening_shot_seconds(),
                 shot_type=options.get('shot_type'))
         else:
             if 'shot_type' in options:
@@ -126,6 +126,9 @@ class InterceptionEnv(gym.Env):
             velocity = options.get('puck_velocity', (0., -self.np_random.uniform(.35, .65)))
             self.shot_metadata = {'shot_type': 'custom' if custom else 'direct'}
         return np.asarray(position, dtype=float), np.asarray(velocity, dtype=float)
+
+    def _opening_shot_seconds(self):
+        return self.episode_seconds
 
     def _command(self, target):
         return self.motion.command(float(target[0]))

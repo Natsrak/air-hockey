@@ -2,7 +2,7 @@
 import gymnasium as gym
 import numpy as np
 from gymnasium import spaces
-from decision_making.hardware.observations import encode_goal_features
+from decision_making.hardware.observations import PositionHistory, encode_goal_features
 
 from .interception_2d_env import Interception2DEnv
 from .rejection import account_step
@@ -10,6 +10,18 @@ from .rejection import account_step
 AIM_EPISODE_FIELDS = ('aimed_shot', 'aim_reward_total', 'rejected_seconds')
 AIM_METRIC_FIELDS = ('goal_difference_per_100', 'aimed_shot_rate', 'aimed_shot_conversion',
                      'mean_aim_reward_total', 'mean_rejected_seconds')
+REFIRE_METRIC_FIELDS = ('mean_refires', 'refire_episode_rate', 'post_refire_goal_rate',
+                        'post_refire_concession_rate', 'post_refire_timeout_rate',
+                        'post_refire_wall_rate')
+
+
+def refire_metrics(episodes):
+    refired = [ep for ep in episodes if ep['refire_count']]
+    return dict(mean_refires=sum(ep['refire_count'] for ep in episodes) / len(episodes),
+                refire_episode_rate=len(refired) / len(episodes),
+                **{f'post_refire_{name}_rate': sum(ep['outcome'] == outcome for ep in refired) / max(1, len(refired))
+                   for name, outcome in (('goal', 'goal_scored'), ('concession', 'goal_conceded'),
+                                         ('timeout', 'timeout'), ('wall', 'opponent_back_wall'))})
 
 
 def aim_metrics(episodes):
@@ -29,13 +41,17 @@ class Return2DEnv(Interception2DEnv):
     supports_recovery = True
 
     def __init__(self, *, return_bonus=.25, return_profile='legacy', aim_bonus=None,
-                 near_miss_bonus=None, **kwargs):
+                 near_miss_bonus=None, refire=None, **kwargs):
         if return_profile not in ('legacy', 'back_wall_v1'):
             raise ValueError('Invalid return_profile')
         if type(return_bonus) not in (int, float) or not np.isfinite(return_bonus) or return_bonus < 0:
             raise ValueError("return_bonus must be finite and nonnegative")
         self.return_bonus = float(return_bonus)
         self.back_wall_drill = return_profile == 'back_wall_v1'
+        if refire is not None and (type(refire) is not bool or not self.back_wall_drill):
+            raise ValueError('refire requires the back-wall return drill')
+        self.refire = refire
+        self.refire_count = 0
         if aim_bonus is not None and (not self.back_wall_drill or type(aim_bonus) not in (int, float)
                                      or not np.isfinite(aim_bonus) or aim_bonus < 0):
             raise ValueError('aim_bonus requires back_wall_v1 and a finite nonnegative value')
@@ -54,10 +70,14 @@ class Return2DEnv(Interception2DEnv):
         self.contacted = self.returned = False
         self.goals_scored = self.goals_conceded = 0
         self.goal_scored = self.goal_conceded = False
-        kwargs.setdefault('episode_seconds', 6.)
+        kwargs.setdefault('episode_seconds', 12. if refire else 6.)
         super().__init__(**kwargs)
         table = self.physics.model.geom('table')
         self.return_y = float(table.pos[1])
+        if self.refire:
+            self.refire_y = float(table.pos[1] + table.size[1] - .100)
+            left, right = self.physics.goal_puck_center_bounds('rail_end_neg')
+            self.robot_goal = np.array([(left + right) / 2, table.pos[1] - table.size[1]])
         if aim_bonus is not None:
             self.opponent_goal_y = float(table.pos[1] + table.size[1])
         if aim_bonus is not None or near_miss_bonus is not None:
@@ -85,6 +105,17 @@ class Return2DEnv(Interception2DEnv):
         return np.concatenate((super()._observation(), encode_goal_features(
             self.goal_scored, self.goal_conceded, self.goals_scored, self.goals_conceded)))
 
+    def _opening_shot_seconds(self):
+        return 6. if self.refire else super()._opening_shot_seconds()
+
+    def _refire_puck(self, x):
+        position = (x, self.refire_y)
+        direction = self.robot_goal - position
+        self._spawn_puck(position, direction / np.linalg.norm(direction))
+        self.puck_history = PositionHistory()
+        self.refire_count += 1
+        self.refire_armed = self.rally_contacted = False
+
     def _info(self, accepted=True):
         info = super()._info(accepted)
         info.update(is_success=self.returned, contacted=self.contacted,
@@ -98,6 +129,8 @@ class Return2DEnv(Interception2DEnv):
             info.update(curriculum_phase=self.curriculum_phase, easy_scoring_feed=self.easy_scoring_feed)
         if self.near_miss_bonus is not None:
             info['near_miss_reward_total'] = self.near_miss_reward_total
+        if self.refire is not None:
+            info['refire_count'] = self.refire_count
         return info
 
     def set_scoring_curriculum(self, curriculum, completed_steps):
@@ -106,6 +139,8 @@ class Return2DEnv(Interception2DEnv):
 
     def reset(self, *, seed=None, options=None):
         self.contacted = self.returned = False
+        self.refire_count = 0
+        self.refire_armed = self.rally_contacted = False
         self.aimed_shot = False
         self.near_miss_reward_total = 0.
         self.rejected_seconds = 0.
@@ -143,10 +178,18 @@ class Return2DEnv(Interception2DEnv):
         for _ in range(self.frame_skip):
             before = self.physics.get_state()
             state = self._advance()
-            if not self.contacted and self._contact():
+            contact = (self.refire or not self.contacted) and self._contact()
+            if contact and not self.contacted:
                 self.contacted = True
                 if self.back_wall_drill:
                     reward += .25
+            if self.refire:
+                self.rally_contacted |= contact
+                if state['puck_y'] < self.refire_y:
+                    self.refire_armed = False
+                elif (self.rally_contacted and before['puck_y'] < self.refire_y
+                      and state['puck_vy'] > 0.):
+                    self.refire_armed = True
             if (self.contacted and not self.returned
                     and before['puck_y'] < self.return_y <= state['puck_y']
                     and state['puck_vy'] > 0):
@@ -172,14 +215,21 @@ class Return2DEnv(Interception2DEnv):
                 self.outcome = 'goal_scored' if self.goal_scored else 'goal_conceded'
                 terminated = True
             elif self.back_wall_drill and self._back_wall_contact():
-                if self.near_miss_bonus is not None and self.contacted and before['puck_vy'] > 0:
-                    left, right = self.opponent_mouth
-                    x = state['puck_x']
-                    distance = max(left - x, x - right, 0.)
-                    self.near_miss_reward_total = self.near_miss_bonus * max(0., 1. - distance / .100)
-                    reward += self.near_miss_reward_total
-                self.outcome = 'opponent_back_wall'
-                terminated = True
+                if self.refire and self.refire_armed:
+                    if state['time'] < self.episode_seconds - 1e-10:
+                        self._refire_puck(state['puck_x'])
+                        break
+                    self.outcome = 'timeout'
+                    truncated = True
+                else:
+                    if self.near_miss_bonus is not None and self.contacted and before['puck_vy'] > 0:
+                        left, right = self.opponent_mouth
+                        x = state['puck_x']
+                        distance = max(left - x, x - right, 0.)
+                        self.near_miss_reward_total = self.near_miss_bonus * max(0., 1. - distance / .100)
+                        reward += self.near_miss_reward_total
+                    self.outcome = 'opponent_back_wall'
+                    terminated = True
             elif state['time'] >= self.episode_seconds - 1e-10:
                 self.outcome = 'timeout'
                 truncated = True

@@ -272,6 +272,23 @@ The Duke registration is `return_near_miss_20261123_01`. Smoke array
 training tasks. The registration uses the controller copy in the checkout's
 `verification/` directory and the existing corrected controller state home.
 
+## Scripted refire comparison
+
+Generate the campaign with `python -m decision_making.cluster.return_refire_campaign --output CONFIG`.
+Supply the two aim-experiment bundles with repeated `--bundle` arguments and the
+five-model curriculum/near-miss bundle with `--finalists` when using staged copies.
+Use `--smoke` and prepare `pilot` to verify one training pair and a forced wall
+hit before registering the production `return-confirm` stage.
+
+The workflow trains 84 paired policies from 14 parents. Validation ranks
+recipes on refire goal difference, and held-out testing evaluates every trained
+and frozen parent policy on both drills. The `drill_reports` in the collected
+reports contain matched differences by parent, seed, cohort, and opening feed.
+Post-refire outcome rates are conditional on at least one relaunch.
+
+The Duke registration is `return_refire_20261124_01`. Smoke array `13926174`
+passed, and production array `13926181` contains the 84 training tasks.
+
 ## Matched position / arrival-velocity comparison
 
 The `action-interface` kind extends the existing fixed-comparison workflow. It

@@ -69,6 +69,9 @@ def aggregate(records):
     if 'aimed_shot' in records[0]:
         from decision_making.rl.return_2d_env import aim_metrics
         result.update(aim_metrics(records))
+    if 'refire_count' in records[0]:
+        from decision_making.rl.return_2d_env import refire_metrics
+        result.update(refire_metrics(records))
     if 'scenario' in records[0]:
         result.update(mean_contact_count=mean('contact_count'),
                       command_rejection_rate=sum(r['rejected_commands'] for r in records)/max(1, sum(r['command_count'] for r in records)))

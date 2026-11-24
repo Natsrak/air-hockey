@@ -45,6 +45,9 @@ def resolve_campaign(path):
     if c.get('workflow', {}).get('type') == 'return-near-miss':
         from .return_near_miss_campaign import resolve
         return resolve(c)
+    if c.get('workflow', {}).get('type') == 'return-refire':
+        from .return_refire_campaign import resolve
+        return resolve(c)
     scratch_match = c.get('workflow', {}).get('type') == 'match-scratch'
     for key in (() if scratch_match else ('interception', 'return')):
         stage = c[key]
@@ -139,6 +142,9 @@ def build_tasks(c, root, stage):
     if c.get('workflow', {}).get('type') == 'return-near-miss':
         from .return_near_miss_campaign import build_tasks as build_near_miss_tasks
         return build_near_miss_tasks(c, root, stage)
+    if c.get('workflow', {}).get('type') == 'return-refire':
+        from .return_refire_campaign import build_tasks as build_refire_tasks
+        return build_refire_tasks(c, root, stage)
     if c.get('workflow', {}).get('type') == 'match-scratch' and stage not in MATCH_STAGES:
         raise ValueError('Scratch match workflows support match stages only')
     if c.get('workflow', {}).get('type') == 'fixed-comparison':
@@ -337,6 +343,9 @@ def run_task(root, stage, index, *, retry=False):
         write(attempt / 'status.json', status)
         try:
             if task['kind'] == 'train':
+                if task.get('verify_refire'):
+                    from .return_refire_campaign import verify_refire
+                    verify_refire(task['config'])
                 result = run_experiment(task['config'], task['initialization'], attempt / 'training', c['device'],
                                         **({'evaluation_config': task['evaluation_config']} if 'evaluation_config' in task else {}))
                 result.update(id=f'{stage}:{index}', selected_from=task.get('selected_from'))
@@ -440,6 +449,9 @@ def collect(root, stage):
         elif c.get('workflow', {}).get('type') == 'return-near-miss':
             from .return_near_miss_campaign import collect as collect_near_miss
             result = collect_near_miss(c, root, stage, outputs)
+        elif c.get('workflow', {}).get('type') == 'return-refire':
+            from .return_refire_campaign import collect as collect_refire
+            result = collect_refire(c, root, stage, outputs)
         elif c.get('workflow', {}).get('type') == 'scoring-comparison':
             from .scoring_campaigns import collect as collect_scoring
             result = collect_scoring(c, root, stage, outputs)

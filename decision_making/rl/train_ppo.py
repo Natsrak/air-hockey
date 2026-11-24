@@ -84,6 +84,9 @@ def metric_fields(config):
     if 'aim_bonus' in settings:
         from .return_2d_env import AIM_METRIC_FIELDS
         fields += AIM_METRIC_FIELDS
+    if 'refire' in settings:
+        from .return_2d_env import REFIRE_METRIC_FIELDS
+        fields += REFIRE_METRIC_FIELDS
     return fields
 
 
@@ -323,6 +326,13 @@ def _resolve_config(config: dict[str, Any], *, checkpoint=False) -> dict[str, An
                     initial_recovery_seconds=[0., 0.])
     if config['environment'] == 'return_2d':
         defaults['episode_seconds'] = 6.
+        if 'refire' in config.get('environment_kwargs', {}):
+            raw = config['environment_kwargs']
+            if type(raw['refire']) is not bool or raw.get('return_profile') != 'back_wall_v1':
+                raise ValueError('refire requires the back-wall return drill')
+            defaults['refire'] = False
+            if raw['refire']:
+                defaults['episode_seconds'] = 12.
         if 'return_profile' in config.get('environment_kwargs', {}):
             if config['environment_kwargs']['return_profile'] not in ('legacy', 'back_wall_v1'):
                 raise ValueError('Invalid return_profile')

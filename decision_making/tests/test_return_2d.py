@@ -336,3 +336,99 @@ def test_banked_near_miss_uses_actual_impact_location():
         assert reward == pytest.approx(1. - distance / .100)
     finally:
         env.close()
+
+
+@pytest.fixture
+def refire_env():
+    config = load_config(DEFAULT_CONFIG.with_name('return_2d.json'))
+    config['environment_kwargs'].update(refire=True, episode_seconds=12., aim_bonus=0.,
+                                        rejection_penalty_per_second=.7)
+    env = make_env(config)
+    env.reset(seed=8)
+    yield env
+    env.close()
+
+
+def test_refire_opening_feeds_match_standard(refire_env):
+    config = load_config(DEFAULT_CONFIG.with_name('return_2d.json'))
+    control = make_env(config)
+    try:
+        for seed, shot in enumerate(('direct', 'left_bank', 'right_bank')):
+            options = {'shot_type': shot}
+            obs, info = refire_env.reset(seed=seed, options=options)
+            expected, original = control.reset(seed=seed, options=options)
+            np.testing.assert_array_equal(obs, expected)
+            assert info['shot'] == original['shot']
+    finally:
+        control.close()
+
+
+def test_repeat_refires_preserve_clock_paddle_and_observations(refire_env, monkeypatch):
+    env = refire_env
+    hold = 2 * (env._center() - env.bounds[:, 0]) / np.diff(env.bounds)[:, 0] - 1
+    spawn = env._spawn_puck
+    timestamps = []
+
+    def checked_spawn(position, velocity):
+        before = env.physics.get_state()
+        target = env.xy_motion.target.copy()
+        spawn(position, velocity)
+        after = env.physics.get_state()
+        for key in ('time', 'mallet_x', 'mallet_y', 'mallet_vx', 'mallet_vy'):
+            assert after[key] == before[key]
+        np.testing.assert_array_equal(env.xy_motion.target, target)
+        timestamps.append(after['time'])
+
+    monkeypatch.setattr(env, '_spawn_puck', checked_spawn)
+    for count, (position, velocity) in enumerate((((.16, 1.257), (0., 1.)),
+                                                  ((.09, .55), (-1.2, 1.))), 1):
+        spawn(position, velocity)
+        env.rally_contacted = env.contacted = True
+        for _ in range(100):
+            obs, reward, terminated, truncated, info = env.step(hold)
+            assert not terminated and not truncated
+            if info['refire_count'] == count:
+                break
+        else:
+            pytest.fail('Expected a refire')
+        assert reward == 0. and obs.shape == (12,) and np.isfinite(obs).all()
+        np.testing.assert_array_equal(obs[2:4], [0., 0.])
+        state = info['state']
+        assert state['puck_y'] == pytest.approx(1.258)
+        direction = env.robot_goal - [state['puck_x'], state['puck_y']]
+        np.testing.assert_allclose([state['puck_vx'], state['puck_vy']], direction / np.linalg.norm(direction))
+        assert not env.rally_contacted and not env.refire_armed
+    assert 0. < timestamps[0] < timestamps[1]
+
+
+@pytest.mark.parametrize('case,outcome,reward', [
+    ('goal', 'goal_scored', 10.),
+    ('concession', 'goal_conceded', -10.),
+    ('unarmed', 'opponent_back_wall', 0.),
+    ('cap', 'timeout', 0.),
+])
+def test_refire_terminal_priority(refire_env, case, outcome, reward):
+    env = refire_env
+    env.refire_armed = case != 'unarmed'
+    if case == 'goal':
+        position, velocity = (.3282, 1.383), (0., 2.)
+    elif case == 'concession':
+        position, velocity = (.3282, -.025), (0., -2.)
+    else:
+        position, velocity = (.16, 1.329), (0., 2.)
+    if case == 'cap':
+        env.physics.data.time = 12. - env.dt
+    env._spawn_puck(position, velocity)
+    hold = 2 * (env._center() - env.bounds[:, 0]) / np.diff(env.bounds)[:, 0] - 1
+    _, earned, terminated, truncated, info = env.step(hold)
+    assert info['outcome'] == outcome and info['refire_count'] == 0
+    assert (terminated, truncated) == (case != 'cap', case == 'cap')
+    assert earned == pytest.approx(reward)
+
+
+def test_refire_disarms_when_puck_crosses_back(refire_env):
+    env = refire_env
+    env.refire_armed = True
+    env._spawn_puck((.16, env.refire_y + .001), (0., -1.))
+    env.step([0., 0.])
+    assert not env.refire_armed

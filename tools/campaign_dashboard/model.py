@@ -14,6 +14,8 @@ METRICS = ('success_rate', 'mean_return', 'successful_return_rate', 'win_rate',
            'contact_rate', 'opponent_back_wall_rate',
            'goal_difference_per_100', 'aimed_shot_rate', 'aimed_shot_conversion',
            'mean_aim_reward_total', 'mean_rejected_seconds',
+           'mean_refires', 'refire_episode_rate', 'post_refire_goal_rate',
+           'post_refire_concession_rate', 'post_refire_timeout_rate', 'post_refire_wall_rate',
            'mean_score_difference', 'draw_rate', 'loss_rate', 'scoreless_draw_rate', 'timeout_rate', 'raw_std_min', 'raw_std_max',
            'training_mean_task_reward_total', 'training_mean_rejection_penalty_total',
            'mean_path_length_m', 'mean_stationary_seconds', 'mean_contact_count') + tuple(
@@ -269,7 +271,7 @@ def normalize(bundle):
                     candidates = []
                 for candidate in candidates:
                     held_out_return = (config.get('workflow', {}).get('type') in (
-                        'return-back-wall', 'return-goal-aim', 'return-scoring-curriculum', 'return-near-miss')
+                        'return-back-wall', 'return-goal-aim', 'return-scoring-curriculum', 'return-near-miss', 'return-refire')
                                        and parts == ['test', 'collected.json'])
                     for split, key in [('development', 'metrics'),
                                        ('test' if held_out_return or parts[-1] == 'test_report.json'
@@ -348,7 +350,7 @@ def normalize(bundle):
             model['test'] = [s for s in scores if s['policy'] == model['policy'] and s['split'] == 'test']
         architectures = {'×'.join(map(str, r['architecture'])) for r in runs if r['architecture']}
         return_workflow = config.get('workflow', {}).get('type') in (
-            'return-back-wall', 'return-goal-aim', 'return-scoring-curriculum', 'return-near-miss')
+            'return-back-wall', 'return-goal-aim', 'return-scoring-curriculum', 'return-near-miss', 'return-refire')
         if return_workflow:
             architectures.update('×'.join(map(str, p['hidden_sizes'])) for p in config['parents'])
         for kind in ('interception', 'return', 'match'):
@@ -398,6 +400,9 @@ def normalize(bundle):
                     paired_near_miss_minus_control=comparison.get('test', {}).get('paired_near_miss_minus_control', []),
                     average_near_miss_minus_control=comparison.get('test', {}).get('average_near_miss_minus_control'),
                     scoring_improved=comparison.get('scoring_improved'))
+            elif config['workflow']['type'] == 'return-refire':
+                comparisons.update(validation_by_drill=validation.get('drill_reports', {}),
+                                   held_out_by_drill=held_out.get('drill_reports', {}))
             validation_by_id = {item['id']: item['validation'] for item in validation.get('candidates', [])}
             for candidate in held_out.get('candidates', []):
                 if candidate.get('checkpoint'):
