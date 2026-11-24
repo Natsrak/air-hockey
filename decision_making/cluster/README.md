@@ -13,11 +13,77 @@ small. Resources are starting estimates, not measured requirements. Like the
 EfficientNet example, each job activates the project's Python environment
 (here by selecting its interpreter) and starts one Python worker through SLURM.
 
-## Upload and prepare once
+## Duke teammate quickstart
 
-Replace the host/path placeholders with your school's values. SSH access, account,
-partition, modules and storage quotas are site-specific; none are assumed here.
-On the cluster, create `/shared/USER/ECE459` first. Then on your laptop:
+1. On your laptop, add `export NETID=YOUR_NETID` to your shell profile
+   (`~/.zshrc` for zsh, `~/.bash_profile` for a Bash login shell, or
+   `~/.bashrc` for an interactive Bash non-login shell). Replace
+   `YOUR_NETID` with your Duke NetID, then open a new terminal. From your local
+   ECE459 checkout, verify SSH access and complete Duke login and MFA when prompted.
+
+   ```bash
+   ssh "${NETID:?Set NETID in your shell profile}@login.cs.duke.edu"
+   ```
+
+2. On Duke, add the same export to your cluster shell profile and run it in
+   the current session. SSH starts a separate shell with its own settings.
+   Check that scratch is writable and create the parent directories.
+
+   ```bash
+   export NETID=YOUR_NETID  # Replace with your Duke NetID.
+   scratch="/usr/project/xtmp/$NETID"
+   if test -w "$scratch"; then
+     mkdir -p "$scratch/ECE459" "$scratch/campaign_automation"
+   else
+     echo "Scratch is unavailable or unwritable: $scratch"
+   fi
+   ```
+
+   If the scratch check fails, verify the path uses the NetID you logged in
+   with and ask the cluster administrator about scratch access. Run `exit`
+   after setup to return to your laptop.
+
+3. From the local repo, install the external controller in your scratch
+   directory. If you already have a controller with live registrations, use
+   its installed version for those runs and a fresh controller home for the
+   updated version. Register each campaign with only one controller.
+
+   ```bash
+   cluster="$NETID@login.cs.duke.edu"
+   scratch="/usr/project/xtmp/$NETID"
+   rsync -av tools/campaign_automation/{controller,refire_physics_controller,refire_physics_comparison}.py \
+     "$cluster:$scratch/campaign_automation/"
+   ```
+
+4. Follow the setup steps for your campaign, such as the
+   [timed velocity campaign](XY_VELOCITY_TIME.md). Generate local configs first
+   and pick a fresh checkout name. The setup scripts use the exported NetID
+   with `setup_hardware.sh -- NEW_DIR CONFIG_DIR --reuse-resources` and
+   `setup_scoring.sh -- NEW_DIR ABSOLUTE_SOURCE_CAMPAIGN_ROOT`. Both still accept
+   the positional NetID and `--netid NETID --` for one-time overrides.
+   Scoring needs a readable source campaign and checkpoints. Refire needs the
+   original matched campaign and its artifacts. Supply their actual paths.
+   If they live under a teammate’s account, arrange read access or use a
+   transferred copy whose referenced files are accessible.
+
+5. Start the [dashboard](../../tools/campaign_dashboard/README.md) locally and
+   click **Refresh from SSH**. After registering a campaign, inspect its
+   [controller status](../../tools/campaign_automation/README.md) to verify the
+   checkout, campaign root, and recipient. The timed automation helper defaults
+   to `$NETID@duke.edu`. Set `CAMPAIGN_EMAIL` or `CAMPAIGN_AUTOMATION_DIR`
+   on the cluster to override its defaults. For an SSH alias or extra remote
+   directories, copy the
+   [dashboard config example](../../tools/campaign_dashboard/config.example.json)
+   into `.campaign-dashboard/config.json`, replace the sample values, and pass
+   `--config .campaign-dashboard/config.json` to both the dashboard and model
+   bundle. Add alternate controller installations to `controller_homes` to
+   see their registrations.
+
+## Manual upload with an explicit host and path
+
+Use this path for manual training or a sweep. At Duke, substitute your SSH login
+and a fresh checkout under `/usr/project/xtmp/$NETID/ECE459` for the placeholders.
+Create the destination directory on the cluster first. Then on your laptop:
 
 ```bash
 bash decision_making/cluster/upload.sh USER@LOGIN /shared/USER/ECE459 --dry-run

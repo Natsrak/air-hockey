@@ -5,14 +5,10 @@ blender -> old stuff. Was utilized for making physics sim
 
 
 cluster -> Codex written for submitting jobs to the Duke Computing Cluster. Each submitted job is the job and the set of hyperparameters. Do not know exactly what file is doing this. Request around 8 CPUs / job. Interfacing through asking Codex. These are scripts for setting up and submitting jobs. Code to control the nodes that are happening on the cluster. Does not need to be touched. 
-Access cluster: ssh [netid]@login.cs.duke.edu (Replace [netid] with your NetID)
-Sign-in with Duke password and multi-factor authentication (MFA)
-Anything you want to store on the cluster: use xtmp folder
-```bash
-$ /usr/project/xtmp/kdb98 # where models currently stored. 
-```
-If you want to save something, save on your personal folder. This is done through scp terminal command (secure copy protocol)
-FILL IN SCP Command 
+Follow the [Duke teammate quickstart](cluster/README.md#duke-teammate-quickstart)
+to set `NETID`, sign in with MFA, and use your scratch directory at
+`/usr/project/xtmp/$NETID`. For example, copy a model from the cluster with
+`scp "$NETID@login.cs.duke.edu:/usr/project/xtmp/$NETID/PATH_TO_MODEL" .`.
 
 rl -> this is mostly where you will be working. configs folder gives configuration file for training environments (json file)
 

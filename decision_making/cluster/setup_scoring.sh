@@ -1,14 +1,17 @@
 #!/bin/bash
 # Prepare a NEW remote checkout and all four workflows; never submits jobs.
 set -euo pipefail
-if [[ $# != 3 || ! "$1" =~ ^[a-zA-Z][a-zA-Z0-9_-]*$ || ! "$2" =~ ^[a-zA-Z0-9_-]+$ || ! "$3" =~ ^/[a-zA-Z0-9_./-]+$ ]]; then
-  echo 'Usage: bash decision_making/cluster/setup_scoring.sh NETID NEW_CHECKOUT ABSOLUTE_SOURCE_CAMPAIGN_ROOT' >&2
+usage() {
+  echo 'Usage: bash decision_making/cluster/setup_scoring.sh {NETID|--|--netid NETID --} NEW_CHECKOUT ABSOLUTE_SOURCE_CAMPAIGN_ROOT' >&2
   exit 2
-fi
-netid="$1"
-remote="/usr/project/xtmp/$netid/ECE459/$2"
-source_campaign="$3"
-host="$netid@login.cs.duke.edu"
+}
+source "$(dirname "${BASH_SOURCE[0]}")/cluster_account.sh"
+cluster_setup_args "$@" || usage
+set -- "${cluster_args[@]}"
+[[ $# == 2 && "$1" =~ ^[a-zA-Z0-9_-]+$ && "$2" =~ ^/[a-zA-Z0-9_./-]+$ ]] || usage
+remote="$cluster_scratch/ECE459/$1"
+source_campaign="$2"
+host="$cluster_host"
 repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 ssh "$host" "test -f '$source_campaign/campaign.json' && mkdir '$remote'"
 bash "$repo/decision_making/cluster/upload.sh" "$host" "$remote"

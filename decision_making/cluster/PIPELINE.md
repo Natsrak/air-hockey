@@ -426,18 +426,21 @@ The generator preserves historical motion-limit semantics when given a frozen
 campaign. It never modifies the source. Do not add match stages to an already
 frozen old campaign; import its exported return pool into a new root instead.
 
-For your newer hardware campaign, the compatible config already exists at
-`hardware_v2/decision_making/runs/match_configs/hardware.json`. After that campaign
-finishes return selection and testing, switch to hardware_v2 and import:
+For the newer hardware campaign, use the compatible config in
+`hardware_v2/decision_making/runs/match_configs/hardware.json`. After return
+selection and testing, set the two checkout paths to match your cluster layout
+and import the finished pool:
 
 ```bash
-cd /usr/project/xtmp/kdb98/ECE459/hardware_v2
+base="/usr/project/xtmp/$NETID/ECE459"
+return_checkout="$base/hardware_v1"
+cd "$base/hardware_v2"
 export REPO_ROOT="$PWD"
 export PYTHON="$PWD/.venv/bin/python"
 export CAMPAIGN_ROOT="$PWD/decision_making/runs/match_hardware"
 
 "$PYTHON" -m decision_making.cluster.campaign from-pool \
-  --pool /usr/project/xtmp/kdb98/ECE459/hardware_v1/decision_making/runs/hardware_campaign/pool/export/pool.json \
+  --pool "$return_checkout/decision_making/runs/hardware_campaign/pool/export/pool.json" \
   --config "$PWD/decision_making/runs/match_configs/hardware.json" \
   --root "$CAMPAIGN_ROOT"
 ```
@@ -506,7 +509,7 @@ cat "$CAMPAIGN_ROOT/test/test_report.json"
 In a **local Mac terminal** (not the SSH shell):
 
 ```bash
-cd /Users/karstanbock/Desktop/ECE459
+# Run from the local ECE459 checkout.
 NETID=YOUR_NETID
 REVISION=hardware_v1
 REMOTE_ROOT="/usr/project/xtmp/$NETID/ECE459/$REVISION/decision_making/runs/hardware_campaign"

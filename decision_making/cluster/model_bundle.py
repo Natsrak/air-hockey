@@ -10,6 +10,7 @@ import shlex
 import subprocess
 import time
 
+from .cluster_account import NETID_ERROR, default_cache, resolve_target
 from .experiments import checksum, read, write
 
 
@@ -238,8 +239,9 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('action', choices=['list', 'create', 'fetch', 'download', 'prepare', 'verify'])
     p.add_argument('--output', type=Path)
-    p.add_argument('--snapshot', type=Path, default=Path('.campaign-dashboard/snapshot.json'))
-    p.add_argument('--host', default='kdb98@login.cs.duke.edu')
+    p.add_argument('--snapshot', type=Path)
+    p.add_argument('--host')
+    p.add_argument('--config', type=Path, help='Use a dashboard JSON configuration for the cluster target')
     p.add_argument('--preset', choices=['review-20261117'])
     p.add_argument('--campaign', action='append', default=[], help='Campaign name/glob; repeat to combine')
     p.add_argument('--stage', action='append', default=[], help='Export stage name/glob')
@@ -247,19 +249,31 @@ def main():
     p.add_argument('--refresh', action='store_true', help='Refresh the SSH snapshot before list/create/fetch')
     p.add_argument('--hardware-output',type=Path,help='Override hardware/testable_models/BUNDLE staging folder')
     a = p.parse_args()
+    uses_snapshot = a.action in ('list', 'create', 'fetch')
+    downloads = a.action in ('fetch', 'download')
+    if a.refresh and not uses_snapshot:
+        p.error('--refresh applies to list/create/fetch')
+    target = None
+    if a.refresh or downloads or (uses_snapshot and a.snapshot is None):
+        try:
+            target = resolve_target(a.config, host=a.host, refresh=a.refresh)
+        except (OSError, ValueError) as error:
+            p.error(str(error))
+    if (a.refresh or downloads) and target is None:
+        p.error(NETID_ERROR)
+    snapshot_path = a.snapshot or default_cache(target) / 'snapshot.json'
     if a.refresh:
-        if a.action not in ('list', 'create', 'fetch'):
-            p.error('--refresh applies to list/create/fetch')
-        if a.snapshot.name!='snapshot.json':p.error('--refresh requires a cache snapshot named snapshot.json')
-        from tools.campaign_dashboard.app import Dashboard, DEFAULT
-        dashboard = Dashboard(dict(DEFAULT, ssh_host=a.host), a.snapshot.resolve().parent)
+        if snapshot_path.name != 'snapshot.json':
+            p.error('--refresh requires a cache snapshot named snapshot.json')
+        from tools.campaign_dashboard.app import Dashboard
+        dashboard = Dashboard(target, snapshot_path.resolve().parent)
         dashboard.refresh()
         while dashboard.progress['running']:
             time.sleep(.2)
         if dashboard.progress.get('error'):
             raise RuntimeError(dashboard.progress['error'])
     if a.action == 'list':
-        snapshot = read(a.snapshot)
+        snapshot = read(snapshot_path)
         print('Snapshot:', snapshot.get('collected_at'))
         for m in inventory(snapshot, a.campaign, a.stage, a.policy):
             print(m['campaign'], m['stage'], m['policy'], m['sha256'])
@@ -269,11 +283,11 @@ def main():
     if a.action in ('create', 'fetch'):
         if not a.preset and not a.campaign:
             p.error('Specify --campaign (use "*" for all exports) or --preset')
-        create(a.snapshot, a.output, preset=a.preset, campaigns=a.campaign, stages=a.stage, policies=a.policy)
+        create(snapshot_path, a.output, preset=a.preset, campaigns=a.campaign, stages=a.stage, policies=a.policy)
         if a.action == 'fetch':
-            download(a.output, a.host)
+            download(a.output, target['ssh_host'])
             prepare(a.output,a.hardware_output)
-    elif a.action == 'download': download(a.output, a.host)
+    elif a.action == 'download': download(a.output, target['ssh_host'])
     elif a.action == 'prepare': prepare(a.output,a.hardware_output)
     else:
         for m in read(a.output/'manifest.json')['models']:

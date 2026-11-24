@@ -1,8 +1,7 @@
 {
-  "ssh_host": "kdb98@login.cs.duke.edu",
+  "ssh_host": "YOUR_NETID@login.cs.duke.edu",
   "controller_homes": [
-    "/usr/project/xtmp/kdb98/campaign_automation",
-    "/usr/project/xtmp/kdb98/campaign_automation_corrected_20261117"
+    "/usr/project/xtmp/YOUR_NETID/campaign_automation"
   ],
-  "search_directories": ["/usr/project/xtmp/kdb98/ECE459"]
+  "search_directories": ["/usr/project/xtmp/YOUR_NETID/ECE459"]
 }

@@ -1,5 +1,7 @@
 # Learned arrival-time experiment
 
+Set `NETID` using the [Duke teammate quickstart](README.md#duke-teammate-quickstart) before running the cluster commands.
+
 Version 6 outputs normalized `[x,y,vx,vy,t]`. Position and arrival velocity use
 version 5 scaling. Time maps linearly to 0.02–1.0 seconds after command receipt.
 It is arrival at the requested position and velocity, followed by braking and
@@ -54,7 +56,7 @@ evaluation settings with `--baseline`.
 On the Mac, use a new revision directory:
 
 ```sh
-bash decision_making/cluster/setup_hardware.sh kdb98 xy_velocity_time_v1 \
+bash decision_making/cluster/setup_hardware.sh -- xy_velocity_time_v1 \
   decision_making/runs/xy_velocity_time_v1_config --reuse-resources
 ```
 
@@ -62,14 +64,14 @@ Setup prepares the pilot but submits no jobs. **Do not manually run its printed
 sbatch command.** Instead, on the cluster:
 
 ```sh
-ssh kdb98@login.cs.duke.edu
-cd /usr/project/xtmp/kdb98/ECE459/xy_velocity_time_v1
+ssh "$NETID@login.cs.duke.edu"
+cd "/usr/project/xtmp/$NETID/ECE459/xy_velocity_time_v1"
 bash decision_making/cluster/start_timed_automation.sh
 ```
 
 The helper registers the prepared campaign with the existing external
-`/usr/project/xtmp/kdb98/campaign_automation/controller.py`, using the checkout
-name as the unique instance name and `kdb98@duke.edu` as the recipient. Override
+`/usr/project/xtmp/$NETID/campaign_automation/controller.py`, using the checkout
+name as the unique instance name and `$NETID@duke.edu` as the recipient. Override
 `CAMPAIGN_AUTOMATION_DIR` and `CAMPAIGN_EMAIL` if necessary. It uses the controller
 from `tools/campaign_automation`, already installed outside frozen checkouts;
 it does not create a Codex scheduled task.
@@ -80,7 +82,7 @@ qualification and fingerprints, stops on failed tasks, and does not retry them
 silently. Do not manually submit stages while automation is active. Monitor with:
 
 ```sh
-cd /usr/project/xtmp/kdb98/campaign_automation
+cd "/usr/project/xtmp/$NETID/campaign_automation"
 python3 controller.py status --name xy_velocity_time_v1
 ```
 

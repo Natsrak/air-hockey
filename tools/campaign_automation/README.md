@@ -11,9 +11,12 @@ checkout, root, and controller registration; existing instances remain independe
 
 ## Use on the cluster
 
+Follow the [Duke teammate quickstart](../../decision_making/cluster/README.md#duke-teammate-quickstart)
+to set `NETID` and install the controller.
+
 ```bash
-ssh kdb98@login.cs.duke.edu
-cd /usr/project/xtmp/kdb98/campaign_automation
+ssh "$NETID@login.cs.duke.edu"
+cd "/usr/project/xtmp/$NETID/campaign_automation"
 python3 controller.py status --name xy_velocity_v1
 python3 controller.py status --name xy_velocity_v2
 python3 controller.py pause --name xy_velocity_v1
@@ -28,10 +31,11 @@ including match testing. Your laptop and SSH connection can disconnect.
 `start` registers a campaign on first use and is idempotent afterwards:
 
 ```bash
+repo="/usr/project/xtmp/$NETID/ECE459/xy_velocity_v1"
 python3 controller.py start --name xy_velocity_v1 \
-  --repo /usr/project/xtmp/kdb98/ECE459/xy_velocity_v1 \
-  --root /usr/project/xtmp/kdb98/ECE459/xy_velocity_v1/decision_making/runs/xy_velocity_v1_campaign \
-  --email kdb98@duke.edu
+  --repo "$repo" \
+  --root "$repo/decision_making/runs/xy_velocity_v1_campaign" \
+  --email "$NETID@duke.edu"
 ```
 
 For v2, substitute `xy_velocity_v2` in each location. Do not register the same
@@ -42,6 +46,24 @@ For the five-output timed campaign, use the registration helper and setup steps 
 [XY_VELOCITY_TIME.md](../../decision_making/cluster/XY_VELOCITY_TIME.md). The same
 controller advances through interception, return, and match stages and sends
 completion/failure notifications for the new instance.
+
+### Matched refire campaigns
+
+Install `refire_physics_controller.py` and `refire_physics_comparison.py` next
+to the updated `controller.py`. Use the refire entry point for registration and
+subsequent commands. Give it the resolved checkout and both matched campaign
+roots on the cluster. Registration schedules the controller.
+
+```bash
+python3 refire_physics_controller.py start --name "$name" --repo "$repo" \
+  --root "$corrected_root" --original-root "$original_root" --email "$NETID@duke.edu"
+python3 refire_physics_controller.py status --name "$name"
+```
+
+Use `--home` to select a different controller installation. The registration
+stores the original root for future callbacks. For a running refire campaign
+registered with the earlier wrapper, keep its original installation through
+completion.
 
 ## Execution and failures
 
@@ -71,7 +93,7 @@ submissions must retain their job ID. Never delete an uncertain intent simply to
 make resume proceed. Cancelled/crashed callbacks can be restarted with `start`;
 already-submitted training is adopted, never blindly repeated.
 
-Notifications go to `kdb98@duke.edu` only on campaign completion or an actionable
+Notifications go to the registered email address on campaign completion or an actionable
 stop. Slurm FAIL mail covers controller crashes and failures to submit mail.
 Mail acceptance by the cluster is logged; inbox receipt must be checked by the
 recipient. `test-email --name NAME` submits a delivery-test message. Gmail is a

@@ -1,31 +1,30 @@
 #!/bin/bash
-# Run on your Mac: bash decision_making/cluster/setup_hardware.sh NETID hardware_v1
+# Run from the local repo: bash decision_making/cluster/setup_hardware.sh -- hardware_v1
 set -euo pipefail
 
-usage() { echo "Usage: bash decision_making/cluster/setup_hardware.sh NETID NEW_DIR [CONFIG_DIR [--reuse-resources]]" >&2; }
-[[ $# == 2 || $# == 3 || $# == 4 ]] || { usage; exit 2; }
-[[ "$1" =~ ^[a-zA-Z][a-zA-Z0-9_-]*$ ]] || {
-    echo 'NETID must start with a letter and contain only letters, digits, underscores, or hyphens.' >&2
-    exit 2
-}
-[[ "$2" =~ ^[a-zA-Z0-9_-]+$ ]] || {
+usage() { echo "Usage: bash decision_making/cluster/setup_hardware.sh {NETID|--|--netid NETID --} NEW_DIR [CONFIG_DIR [--reuse-resources]]" >&2; }
+source "$(dirname "${BASH_SOURCE[0]}")/cluster_account.sh"
+cluster_setup_args "$@" || { usage; exit 2; }
+set -- "${cluster_args[@]}"
+[[ $# -ge 1 && $# -le 3 ]] || { usage; exit 2; }
+name="$1"
+[[ "$name" =~ ^[a-zA-Z0-9_-]+$ ]] || {
     echo 'NEW_DIR must contain only letters, digits, underscores, or hyphens.' >&2
     exit 2
 }
 
-netid="$1"
-cluster="$netid@login.cs.duke.edu"
-remote="/usr/project/xtmp/$netid/ECE459/$2"
+cluster="$cluster_host"
+remote="$cluster_scratch/ECE459/$name"
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-config_dir="${3:-$root/decision_making/runs/hardware_config}"
+config_dir="${2:-$root/decision_making/runs/hardware_config}"
 setup_mode=legacy
-[[ $# -ge 3 ]] && setup_mode=benchmark
-if [[ $# == 4 ]]; then
-    [[ "$4" == --reuse-resources ]] || { usage; exit 2; }
+[[ $# -ge 2 ]] && setup_mode=benchmark
+if [[ $# == 3 ]]; then
+    [[ "$3" == --reuse-resources ]] || { usage; exit 2; }
     setup_mode=reuse
 fi
 campaign_name=hardware_campaign
-[[ "$setup_mode" == reuse ]] && campaign_name="${2}_campaign"
+[[ "$setup_mode" == reuse ]] && campaign_name="${name}_campaign"
 for command in ssh rsync; do
     command -v "$command" >/dev/null || { echo "Missing command: $command" >&2; exit 1; }
 done
@@ -99,7 +98,7 @@ export PYTHON="\$PWD/.venv/bin/python"
 
 Benchmark each allocation (1 is the serial reference):
 for CPUS in 1 2 4 8; do
-  sbatch --job-name=$2-bench-\$CPUS -p compsci --cpus-per-task=\$CPUS --mem=8G --time=02:00:00 \
+  sbatch --job-name=$name-bench-\$CPUS -p compsci --cpus-per-task=\$CPUS --mem=8G --time=02:00:00 \
     decision_making/cluster/benchmark_velocity.sbatch \$CPUS
  done
 

@@ -17,11 +17,12 @@ Open **http://127.0.0.1:8765**. Existing cached data loads immediately. Click
 **Refresh from SSH** to fetch a new snapshot. There is no automatic cluster polling.
 Stop the server with Ctrl+C. Use `--port 8766` if the port is occupied.
 
-The default configuration targets the current Duke account, both campaign controller
-homes, and historical checkouts under the ECE459 cluster directory. To use a different
-account or directories, copy `config.example.json` to a local file and pass
-`--config /absolute/path/to/config.json`. An SSH alias from `~/.ssh/config` works as
-`ssh_host`. Search directories may be a campaign root or a directory containing
+Follow the [Duke teammate quickstart](../../decision_making/cluster/README.md#duke-teammate-quickstart)
+to set `NETID`. Refresh uses `$NETID@login.cs.duke.edu` and scans
+`campaign_automation` and `ECE459` under your scratch directory. For an SSH alias
+from `~/.ssh/config`, set `ssh_host` in a local copy of `config.example.json`
+and supply the relevant path lists. Use `--config /absolute/path/to/config.json` to load
+that file. Search directories may be a campaign root or a directory containing
 `CHECKOUT/decision_making/runs/CAMPAIGN` directories. Controller registrations also
 discover nested scoring campaigns.
 
@@ -42,7 +43,10 @@ with a warning (5 MB per ordinary file, 24 MB per journal, 180 MB total cap).
 
 Local cache files are ignored by Git under `.campaign-dashboard/`. They include raw
 artifact copies with internal paths; **share the exported HTML, not the raw cache**.
-Use `--cache /another/local/directory` to maintain a separate cache.
+The default cache is keyed by SSH target. To inspect a snapshot from before
+NetID configuration was added, use `--cache .campaign-dashboard` for that
+session. Use a separate directory for each explicit cache you refresh.
+Without account settings, cached viewing, bundle imports, and exports still work.
 
 ## Explore and share
 
@@ -79,7 +83,7 @@ were the same metric. The dashboard performs no new tests or evaluations.
 .venv/bin/python -m tools.campaign_dashboard.app --export /tmp/campaign-results.html
 
 # Replay a previously captured artifact bundle, without SSH.
-.venv/bin/python -m tools.campaign_dashboard.app --import-bundle .campaign-dashboard/artifacts.json --export /tmp/campaign-results.html
+.venv/bin/python -m tools.campaign_dashboard.app --import-bundle /path/to/artifacts.json --export /tmp/campaign-results.html
 
 .venv/bin/python -m unittest tools.campaign_dashboard.test_dashboard -v
 ```

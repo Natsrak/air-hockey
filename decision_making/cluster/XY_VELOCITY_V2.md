@@ -1,5 +1,7 @@
 # Stationary-puck curriculum (v2)
 
+Set `NETID` using the [Duke teammate quickstart](README.md#duke-teammate-quickstart) before running the cluster commands.
+
 This opt-in campaign preserves the four-action version-5 policy and the v1
 baseline. Warmup is included in each trial's one-million-transition budget.
 
@@ -32,7 +34,7 @@ From the local repository root:
 
 ```sh
 .venv/bin/python -m decision_making.cluster.velocity_curriculum --curriculum
-bash decision_making/cluster/setup_hardware.sh kdb98 xy_velocity_v2 \
+bash decision_making/cluster/setup_hardware.sh -- xy_velocity_v2 \
   decision_making/runs/xy_velocity_v2_config --reuse-resources
 ```
 

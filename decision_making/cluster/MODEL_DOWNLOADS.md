@@ -2,7 +2,8 @@
 
 The downloader discovers existing frozen exports from any campaign in a dashboard
 snapshot. It does not select new policies, train, submit jobs, or control hardware.
-Run commands from the repository root. SSH uses your existing cluster login.
+Run commands from the repository root. Set `NETID` using the
+[Duke teammate quickstart](README.md#duke-teammate-quickstart).
 
 ## Future campaigns: one command
 
@@ -21,11 +22,13 @@ a pool have no exported models to download. `list` displays the snapshot timesta
 campaign, stage, policy ID, and checkpoint hash. Without `--refresh`, commands use
 the cached snapshot, which can be stale. A failed refresh fails the command.
 
-Use `--host` for an SSH alias and `--snapshot` for another dashboard cache. Custom
-cluster layouts can be collected with the dashboard's configuration support and
-then supplied via `--snapshot` without `--refresh`.
+Use the same `--config` as the dashboard for an SSH alias or custom search
+directories. `--host` can select a different Duke login for refresh or an alias
+for a standalone download. Use `--snapshot` to read an explicit cache file, such
+as `.campaign-dashboard/snapshot.json` from an older dashboard installation.
 
-New bundle directories are required. If a fetch is interrupted, resume it with:
+New bundle directories are required. If a fetch is interrupted, resume it with
+the same NetID, `--config`, or `--host` used for the fetch.
 
 ```sh
 .venv/bin/python -m decision_making.cluster.model_bundle download --output BUNDLE

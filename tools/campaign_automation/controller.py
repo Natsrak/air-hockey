@@ -97,6 +97,8 @@ def fingerprint(repo):
 
 
 class Controller:
+    callback_script = Path(__file__).resolve()
+
     def __init__(self, directory):
         self.directory = Path(directory)
         self.config = read(self.directory / 'config.json')
@@ -158,8 +160,7 @@ class Controller:
             if item.get('job_id') in live_ids and item['job_id'] != current:
                 self.save('controller_already_queued', callback_job=item['job_id'])
                 return
-        script = Path(__file__).resolve()
-        command = shlex.join([sys.executable, str(script), '--home',
+        command = shlex.join([sys.executable, str(self.callback_script), '--home',
                               str(self.directory.parent.parent), 'tick', '--name', self.config['name']])
         args = ['--job-name=auto-' + self.config['name'], '-p', self.config['partition'],
                 '--nodes=1', '--ntasks=1', '--cpus-per-task=1', '--mem=2G',
@@ -321,7 +322,7 @@ def locked(directory):
         yield
 
 
-def main():
+def main(*, controller_type=Controller, configure_parser=None, registration_options=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--home', type=Path, default=Path(__file__).resolve().parent)
     parser.add_argument('command', choices=['start', 'status', 'pause', 'resume', 'tick', 'test-email'])
@@ -329,6 +330,8 @@ def main():
     parser.add_argument('--repo', type=Path)
     parser.add_argument('--root', type=Path)
     parser.add_argument('--email')
+    if configure_parser is not None:
+        configure_parser(parser)
     args = parser.parse_args()
     if not re.fullmatch(r'[A-Za-z0-9_-]+', args.name):
         parser.error('Name may contain only letters, digits, underscores and hyphens')
@@ -346,10 +349,11 @@ def main():
                 if Path(read(existing)['root']).resolve() == root:
                     parser.error(f'This campaign is already registered at {existing.parent}')
             campaign = read(root / 'campaign.json')
+            extras = registration_options(parser, args) if registration_options else {}
             write(path, dict(name=args.name, repo=str(repo), root=str(root), email=args.email,
                              campaign_sha256=hashlib.sha256((root / 'campaign.json').read_bytes()).hexdigest(),
-                             partition=campaign['slurm']['partition'], registered_at=time.time()))
-        c = Controller(directory)
+                             partition=campaign['slurm']['partition'], registered_at=time.time(), **extras))
+        c = controller_type(directory)
         if args.command == 'pause':
             c.save('paused_by_operator', mode='paused')
         elif args.command == 'test-email':

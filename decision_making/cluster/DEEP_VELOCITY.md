@@ -1,5 +1,7 @@
 a# Deeper velocity-v2 campaigns
 
+Set `NETID` using the [Duke teammate quickstart](README.md#duke-teammate-quickstart) before running the cluster commands.
+
 Four independent campaigns fix both actor and critic to 3×64, 4×64, 3×128,
 or 4×128 hidden units. They use velocity v2's stationary-puck curriculum,
 interface version 5 (four actions), PPO search ranges, compact trial counts,
@@ -57,7 +59,7 @@ are inherited estimates, not measurements of the deeper networks.
 for depth in 3 4; do
   for width in 64 128; do
     name="xy_velocity_v2_d${depth}_w${width}"
-    bash decision_making/cluster/setup_hardware.sh kdb98 "$name" \
+    bash decision_making/cluster/setup_hardware.sh -- "$name" \
       "decision_making/runs/${name}_config" --reuse-resources
   done
 done
@@ -70,14 +72,14 @@ v1/v2/timed campaigns and the external controller installation are untouched.
 On the cluster, register each campaign with the existing controller:
 
 ```sh
-cd /usr/project/xtmp/kdb98/campaign_automation
+cd "/usr/project/xtmp/$NETID/campaign_automation"
 for depth in 3 4; do
   for width in 64 128; do
     name="xy_velocity_v2_d${depth}_w${width}"
-    repo="/usr/project/xtmp/kdb98/ECE459/$name"
+    repo="/usr/project/xtmp/$NETID/ECE459/$name"
     python3 controller.py start --name "$name" --repo "$repo" \
       --root "$repo/decision_making/runs/${name}_campaign" \
-      --email kdb98@duke.edu
+      --email "$NETID@duke.edu"
   done
 done
 ```
@@ -97,7 +99,7 @@ After every campaign has completed return and match testing, run from a checkout
 containing the comparison command. Pass historical v2 and all four campaign roots:
 
 ```sh
-base=/usr/project/xtmp/kdb98/ECE459
+base=/usr/project/xtmp/$NETID/ECE459
 args=()
 for depth in 3 4; do
   for width in 64 128; do

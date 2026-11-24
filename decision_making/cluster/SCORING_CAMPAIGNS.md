@@ -1,5 +1,7 @@
 # Automated scoring comparison: A/B/C/D
 
+Set `NETID` using the [Duke teammate quickstart](README.md#duke-teammate-quickstart) before running the cluster commands.
+
 All four workflows may be registered before the source return checkpoint exists.
 There is no later manual launch gate: the controller waits, imports verified
 artifacts, and advances each workflow. Completion and actionable stops generate
@@ -43,9 +45,10 @@ Use a new checkout name on every source revision. The helper uploads code,
 installs dependencies, freezes the four configs, and submits **no jobs**.
 
 ```bash
-cd /Users/karstanbock/Desktop/ECE459
-bash decision_making/cluster/setup_scoring.sh kdb98 scoring_comparison_v1 \
-  /usr/project/xtmp/kdb98/ECE459/xy_velocity_v2/decision_making/runs/xy_velocity_v2_campaign
+# Run from the local ECE459 checkout.
+source_root="/usr/project/xtmp/$NETID/ECE459/xy_velocity_v2/decision_making/runs/xy_velocity_v2_campaign"
+bash decision_making/cluster/setup_scoring.sh -- scoring_comparison_v1 \
+  "$source_root"
 ```
 
 Source selection is explicit. The source campaign must already have its frozen
@@ -56,15 +59,15 @@ controller code used by older running workflows untouched.
 ## Register all four (cluster)
 
 ```bash
-ssh kdb98@login.cs.duke.edu
-cd /usr/project/xtmp/kdb98/ECE459/scoring_comparison_v1
+ssh "$NETID@login.cs.duke.edu"
+cd "/usr/project/xtmp/$NETID/ECE459/scoring_comparison_v1"
 controller="$PWD/tools/campaign_automation/controller.py"
-controller_home=/usr/project/xtmp/kdb98/campaign_automation
+controller_home=/usr/project/xtmp/$NETID/campaign_automation
 comparison="$PWD/decision_making/runs/scoring_comparison"
 for condition in A B C D; do
   python3 "$controller" --home "$controller_home" start \
     --name "scoring_v1_$condition" --repo "$PWD" \
-    --root "$comparison/$condition" --email kdb98@duke.edu
+    --root "$comparison/$condition" --email "$NETID@duke.edu"
 done
 python3 "$controller" --home "$controller_home" test-email --name scoring_v1_A
 ```

@@ -3,7 +3,6 @@ import argparse
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
-import os
 from pathlib import Path
 import secrets
 import shlex
@@ -11,13 +10,10 @@ import subprocess
 import threading
 from urllib.parse import urlparse
 
+from decision_making.cluster.cluster_account import NETID_ERROR, default_cache, resolve_target, target_key
 from .model import normalize
 
 HERE = Path(__file__).resolve().parent
-DEFAULT = dict(ssh_host='kdb98@login.cs.duke.edu',
-    controller_homes=['/usr/project/xtmp/kdb98/campaign_automation',
-                      '/usr/project/xtmp/kdb98/campaign_automation_corrected_20261117'],
-    search_directories=['/usr/project/xtmp/kdb98/ECE459'])
 
 
 def atomic(path, value):
@@ -50,14 +46,17 @@ class Dashboard:
     def __init__(self, config, cache):
         self.config, self.cache = config, cache
         cache.mkdir(parents=True, exist_ok=True)
-        self.control = str(cache / 'ssh-control')
+        self.control = str(cache / f'ssh-{target_key(config["ssh_host"])}') if config else None
         self.lock = threading.Lock()
         self.token = secrets.token_urlsafe(24)
-        self.progress = dict(running=False, message='Ready', error=None)
+        self.progress = dict(running=False, message='Ready', error=None) if config else dict(
+            running=False, message='SSH refresh requires cluster settings', error=NETID_ERROR)
         self.snapshot = json.loads((cache / 'snapshot.json').read_text()) if (cache / 'snapshot.json').exists() else dict(
             schema_version=1, collected_at=None, campaigns=[], warnings=[])
 
     def refresh(self):
+        if self.config is None:
+            return False
         if not self.lock.acquire(blocking=False): return False
         self.progress = dict(running=True, message='Reading cluster artifacts over SSH…', error=None)
         def work():
@@ -106,7 +105,7 @@ def serve(dashboard, port):
             if route == '/': return self.reply(render(dashboard.snapshot), 'text/html; charset=utf-8')
             if route == '/api/status':
                 login = shlex.join(['ssh', '-MNf', '-o', 'ControlMaster=yes', '-o', 'ControlPersist=1h',
-                                   '-o', 'ControlPath=' + dashboard.control, dashboard.config['ssh_host']])
+                                   '-o', 'ControlPath=' + dashboard.control, dashboard.config['ssh_host']]) if dashboard.config else None
                 return self.reply(json.dumps(dict(**dashboard.progress, token=dashboard.token, login_command=login)))
             if route == '/api/snapshot': return self.reply(json.dumps(dashboard.snapshot))
             if route == '/export': return self.reply(render(dashboard.snapshot, True), 'text/html; charset=utf-8', filename='campaign-results.html')
@@ -133,14 +132,19 @@ def serve(dashboard, port):
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--config', type=Path)
-    p.add_argument('--cache', type=Path, default=Path('.campaign-dashboard'))
+    p.add_argument('--cache', type=Path)
     p.add_argument('--port', type=int, default=8765)
     p.add_argument('--import-bundle', type=Path)
     p.add_argument('--export', type=Path)
     p.add_argument('--refresh-once', action='store_true', help='Read SSH once and exit (or export)')
     a = p.parse_args()
-    config = json.loads(a.config.read_text()) if a.config else DEFAULT
-    app = Dashboard(config, a.cache.resolve())
+    try:
+        config = resolve_target(a.config, refresh=not a.export or a.refresh_once)
+    except (OSError, ValueError) as error:
+        p.error(str(error))
+    if a.refresh_once and config is None:
+        p.error(NETID_ERROR)
+    app = Dashboard(config, (a.cache or default_cache(config)).resolve())
     if a.import_bundle:
         app.snapshot = normalize(json.loads(a.import_bundle.read_text()))
         atomic(app.cache / 'snapshot.json', app.snapshot)
