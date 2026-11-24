@@ -184,18 +184,21 @@
                    ref="0.3282" range="-0.0118 0.6682" limited="true"/>
             <joint name="puck_y" type="slide" axis="0 1 0"
                    ref="0.679" range="-0.071 1.429" limited="true"/>
+            <!-- Give the collision cylinder vertical overlap with the mallets
+                 so millimetre-scale XY penetration resolves along the table.
+                 The visual cylinder keeps the puck's original appearance. -->
             <geom name="puck_geom" type="cylinder"
-                  size="0.0275 0.0008" mass="0.005"
-                  rgba="0.08 0.08 0.08 1"
+                  size="0.0275 0.008" mass="0.005"
+                  rgba="0 0 0 0" group="3"
                   friction="0.005 0.001 0.0001"
                   solref="0.003 1" solimp="0.98 0.995 0.001"/>
+            <geom name="puck_visual" type="cylinder" size="0.0275 0.0008"
+                  rgba="0.08 0.08 0.08 1" mass="0" contype="0" conaffinity="0"/>
         </body>
 
         <!-- Both mallets target normal restitution e ~= 0.4 at timestep 0.002 s.
-             Direct solref uses zero stiffness and damping = (1 + e)*0.99/dt = 693
-             for an impulsive bounce; priority=1 prevents averaging with the puck.
-             Head-on simulated impacts at 0.25-1 m/s give e ~= 0.399.
-             Recalibrate if timestep changes; this is not a resting-contact spring. -->
+             Direct solref pairs a restoring spring with damping tuned for a
+             head-on bounce; priority=1 selects these settings over the puck's. -->
         <!-- Mallet center: full width and robot half (y below midfield), inset by radius. -->
         <body name="mallet" pos="0.3282 0.2 0.012">
             <joint name="mallet_x" class="mallet_joint" type="slide" axis="1 0 0"
@@ -206,7 +209,7 @@
                   size="0.0367 0.012" mass="0.15"
                   rgba="0.9 0.15 0.12 1"
                   friction="0.005 0.001 0.0001"
-                  priority="1" solref="0 -693" solimp="0.99 0.99 0.001"/>
+                  priority="1" solref="-8500 -690" solimp="0.99 0.99 0.001"/>
         </body>
 
         <!-- Opponent workspace mirrors the robot workspace about midfield. -->
@@ -218,7 +221,7 @@
             <geom name="opponent_geom" type="cylinder"
                   size="0.0367 0.012" mass="0.15" rgba="0.15 0.25 0.9 1"
                   friction="0.005 0.001 0.0001"
-                  priority="1" solref="0 -693" solimp="0.99 0.99 0.001"/>
+                  priority="1" solref="-8500 -690" solimp="0.99 0.99 0.001"/>
         </body>
     </worldbody>
 

@@ -3,6 +3,7 @@ from pathlib import Path
 import sys
 
 import numpy as np
+import pytest
 
 # Allows `python tests/test_physics.py` from the project root.
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
@@ -45,6 +46,47 @@ def test_puck_bounces_off_side_wall():
     # Collision should reverse the puck's x velocity; friction may reduce its speed.
     assert state["puck_vx"] < 0, state
     physics.close()
+
+
+@pytest.mark.parametrize('paddle,y,direction', [('mallet', .20, 1.), ('opponent', 1.158, -1.)])
+def test_puck_separates_from_paddle_after_planar_overlap(paddle, y, direction):
+    physics = AirHockeyPhysics(two_mallets=True)
+    model = physics.model
+    puck_geom = model.geom('puck_geom')
+    paddle_geom = model.geom(paddle + '_geom')
+    touching_distance = float(puck_geom.size[0] + paddle_geom.size[0])
+    center_x = .3282
+    try:
+        for overlap in (.0005, .002, .005):
+            physics.reset(puck_position=(center_x, y + direction * (touching_distance - overlap)))
+            contacts = [c for c in physics.data.contact
+                        if {c.geom1, c.geom2} == {puck_geom.id, paddle_geom.id} and c.dist < 0.]
+            assert contacts and all(abs(c.frame[2]) < .05 for c in contacts)
+            state = physics.step(n_steps=50)
+            assert direction * (state['puck_y'] - state[paddle + '_y']) > touching_distance
+    finally:
+        physics.close()
+
+
+def test_head_on_paddle_restitution_remains_near_point_four():
+    physics = AirHockeyPhysics()
+    center_x, paddle_y = .3282, .2
+    radius = float(physics.model.geom('puck_geom').size[0] +
+                   physics.model.geom('mallet_geom').size[0])
+    try:
+        for speed in (.25, .5, 1., 2.):
+            for phase in (.07, .33, .74, .95):
+                gap = speed * physics.model.opt.timestep * (10 + phase)
+                physics.reset(puck_position=(center_x, paddle_y + radius + gap),
+                              puck_velocity=(0., -speed))
+                for _ in range(55):
+                    state = physics.step()
+                    relative_speed = state['puck_vy'] - state['mallet_vy']
+                    if relative_speed > 0:
+                        break
+                assert .35 < relative_speed / speed < .45
+    finally:
+        physics.close()
 
 
 def test_mallet_can_be_commanded():
