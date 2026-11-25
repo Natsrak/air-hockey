@@ -46,3 +46,20 @@ flowchart TD
 
 10. **Ask for improvement ideas.** Ask Codex to review the current environment, reward function, campaign results, and anything you noticed during playback. Have it explain which change it would try next, what it expects to improve, and how you would measure the effect.
 11. **Implement the next plan.** Pick a change, have Codex make a new plan, and approve implementation. Repeat steps 6–10 to train, evaluate, export, and visualize the next set of models.
+
+
+To check on jobs:
+
+ssh netid@login.cs.duke.edu
+
+Authenticate
+
+Run:
+
+squeue -u "$USER" 
+
+
+Whenever you want to download models (done training):
+
+How do the results look? Make a table of the top 5 models showcasing goals, point differential, rejection rate, and any other relevant notes.
+Download the latest models to decision_making/runs and convert them to npz with export_policy.py and put the npz files in decision_making/hardware/testable_ready in a new folder. 
