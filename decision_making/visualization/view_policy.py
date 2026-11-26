@@ -2,6 +2,7 @@
 
 macOS: .venv/bin/mjpython -m decision_making.visualization.view_policy RUN_OR_PT
 Use --list to discover runs; --headless checks playback without a window.
+Use --interactive to grab and throw the puck in a continuous session.
 """
 from __future__ import annotations
 
@@ -189,7 +190,9 @@ def main(argv=None):
     parser.add_argument('--seed-start', type=int, default=10000)
     parser.add_argument('--speed', type=float, default=1., help='playback speed, e.g. 0.25 or 2')
     parser.add_argument('--hold-seconds', type=float, default=.75, help='hold each final state before resetting')
-    parser.add_argument('--headless', action='store_true', help='run without rendering or real-time delays')
+    display_mode = parser.add_mutually_exclusive_group()
+    display_mode.add_argument('--headless', action='store_true', help='run without rendering or real-time delays')
+    display_mode.add_argument('--interactive', action='store_true', help='grab and throw the puck with the pointer')
     parser.add_argument('--rail', choices=('left', 'right'), help='straight shot beside a side rail')
     parser.add_argument('--rail-gap', type=float, help='puck-edge clearance in meters (default: .005)')
     parser.add_argument('--launch-y', type=float, help='rail shot starting y in meters (default: .65)')
@@ -212,6 +215,10 @@ def main(argv=None):
         parser.error('provide a checkpoint/run path, or --list')
     if args.headless and args.episodes == 0:
         parser.error('headless playback requires a finite episode count')
+    if args.interactive and any(value is not None for value in (
+            args.rail, args.rail_gap, args.launch_y, args.shot_speed,
+            args.puck_position, args.puck_velocity, args.mallet_x)):
+        parser.error('--interactive starts with the puck at center table and uses pointer input')
     try:
         checkpoint = resolve_checkpoint(args.path, args.checkpoint)
     except FileNotFoundError as exc:
@@ -224,6 +231,10 @@ def main(argv=None):
     kwargs = dict(episodes=args.episodes, seed_start=args.seed_start, speed=args.speed,
                   hold_seconds=args.hold_seconds)
     try:
+        if args.interactive:
+            from decision_making.visualization.interactive_puck import run_interactive
+            run_interactive(agent, env, seed=args.seed_start, speed=args.speed)
+            return
         try:
             kwargs['reset_options'] = shot_options(args, env, config['environment'])
         except ValueError as exc:

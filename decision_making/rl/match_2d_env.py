@@ -254,11 +254,7 @@ class Match2DEnv(AirHockeyEnv):
         gym.Env.reset(self, seed=seed)
         phase, speed, acceleration = self.pending_difficulty
         self.curriculum_phase = phase
-        if self.observation_schema == "opponent_position_v1":
-            from .opponent_observations import OpponentSensor
-            if seed is not None or self.sensor_rng is None:
-                self.sensor_rng = np.random.default_rng(np.random.SeedSequence(seed, spawn_key=(9321,)))
-            self.opponent_sensor = OpponentSensor(self.sensor_settings, self.sensor_rng)
+        self._reset_opponent_sensor(seed)
         self.practice_geometry = None
         if self.practice_placement is not None and (seed is not None or self.practice_rngs is None):
             root = np.random.SeedSequence(seed, spawn_key=(9322,))
@@ -306,10 +302,7 @@ class Match2DEnv(AirHockeyEnv):
         self.drill_speed = drill_speed if self.practice else 0.
         if self.drill_speed:
             speed = acceleration = self.drill_speed
-        self.active_opponent_speed = self.full_opponent_speed * speed
-        self.active_opponent_acceleration = self.full_opponent_acceleration * acceleration
-        self.opponent_motion = CubicGantry2D(self.opponent_bounds, self.active_opponent_speed,
-            self.active_opponent_acceleration, self.active_opponent_acceleration, self.active_opponent_acceleration)
+        self._reset_opponent_motion(speed, acceleration)
         self.episode_seconds = 5. if self.practice else self.live_seconds
         if self.practice:
             options['server'] = 'robot'
@@ -366,6 +359,19 @@ class Match2DEnv(AirHockeyEnv):
         obs, _ = super().reset(seed=seed if self.shot_sampler is None else None, options=options)
         self.opponent_motion.reset(self.opponent_park)
         return obs, self._info()
+
+    def _reset_opponent_sensor(self, seed):
+        if self.observation_schema == "opponent_position_v1":
+            from .opponent_observations import OpponentSensor
+            if seed is not None or self.sensor_rng is None:
+                self.sensor_rng = np.random.default_rng(np.random.SeedSequence(seed, spawn_key=(9321,)))
+            self.opponent_sensor = OpponentSensor(self.sensor_settings, self.sensor_rng)
+
+    def _reset_opponent_motion(self, speed, acceleration):
+        self.active_opponent_speed = self.full_opponent_speed * speed
+        self.active_opponent_acceleration = self.full_opponent_acceleration * acceleration
+        self.opponent_motion = CubicGantry2D(self.opponent_bounds, self.active_opponent_speed,
+            self.active_opponent_acceleration, self.active_opponent_acceleration, self.active_opponent_acceleration)
 
     def _opponent_target(self, s):
         puck = np.array([s['puck_x'], s['puck_y']])
@@ -428,22 +434,36 @@ class Match2DEnv(AirHockeyEnv):
         action = np.asarray(action, dtype=float)
         if action.shape != self.action_space.shape or not np.isfinite(action).all():
             raise ValueError('Expected finite robot XY action')
-        if self.action_mode in ("xy_velocity", "xy_velocity_time"):
-            from decision_making.hardware.actions import decode_action
-            if self.action_mode == "xy_velocity_time":
-                from decision_making.hardware.actions import decode_timed_action
-                target = decode_timed_action(action, self.bounds, self.limits.max_speed, self.arrival_time_range_s)
-            else:
-                target = decode_action(action, self.bounds, self.limits.max_speed)
-        else:
-            target = self.bounds[:, 0] + (np.clip(action, -1, 1) + 1) * .5 * np.diff(self.bounds)[:, 0]
-        return self._step_target(target)
+        return self._step_target(self._action_target(action))
 
-    def _step_target(self, target):
+    def _action_target(self, action):
+        if self.action_mode == "xy_velocity_time":
+            from decision_making.hardware.actions import decode_timed_action
+            return decode_timed_action(action, self.bounds, self.limits.max_speed, self.arrival_time_range_s)
+        if self.action_mode == "xy_velocity":
+            from decision_making.hardware.actions import decode_action
+            return decode_action(action, self.bounds, self.limits.max_speed)
+        return self.bounds[:, 0] + (np.clip(action, -1, 1) + 1) * .5 * np.diff(self.bounds)[:, 0]
+
+    def _command_robot(self, target):
         held = target is None or self.elapsed + 1e-9 < self.release_time
         accepted = None if held else self.motion.command(target)
         if accepted and self.action_mode == 'xy_velocity_time':
             self.release_time = self.elapsed + min(target[4], self.command_interval_ms / 1000.)
+        return accepted, held
+
+    def _command_opponent(self):
+        if self.opponent_mode == 'scripted' and (not self.practice or self.drill_speed > 0):
+            self.opponent_motion.command(self._opponent_target(self.physics.get_state()))
+
+    def _advance_mallets(self):
+        robot, _ = self.motion.advance(self.dt)
+        opponent = (tuple(self.opponent_motion.advance(self.dt)[0])
+                    if self.opponent_mode == 'scripted' else None)
+        return self.physics.step(mallet_target=tuple(robot), opponent_target=opponent)
+
+    def _step_target(self, target):
+        accepted, held = self._command_robot(target)
         self.held_commands += int(held)
         from .motion_diagnostics import command_reason
         reason = "held" if held else command_reason(self.motion, target, accepted)
@@ -455,8 +475,7 @@ class Match2DEnv(AirHockeyEnv):
         started = self.elapsed
         self.command_count += int(not held)
         self.rejected_commands += int(not held and not accepted)
-        if self.opponent_mode == 'scripted' and (not self.practice or self.drill_speed > 0):
-            self.opponent_motion.command(self._opponent_target(self.physics.get_state()))
+        self._command_opponent()
         self.goal_scored = self.goal_conceded = False
         goal = scorer = goal_state = None
         reward = 0.
@@ -464,10 +483,7 @@ class Match2DEnv(AirHockeyEnv):
         contacts_before = self.contact_count
         for _ in range(self.frame_skip):
             before = self.physics.get_state()
-            robot, _ = self.motion.advance(self.dt)
-            opponent = (tuple(self.opponent_motion.advance(self.dt)[0])
-                        if self.opponent_mode == 'scripted' else None)
-            state = self.physics.step(mallet_target=tuple(robot), opponent_target=opponent)
+            state = self._advance_mallets()
             distance = float(np.hypot(state['mallet_x']-before['mallet_x'], state['mallet_y']-before['mallet_y']))
             self.path_length_m += distance
             self.stationary_seconds += self.dt * int(distance / self.dt < .005)
