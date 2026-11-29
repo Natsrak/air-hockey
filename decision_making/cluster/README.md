@@ -355,6 +355,40 @@ Post-refire outcome rates are conditional on at least one relaunch.
 The Duke registration is `return_refire_20261124_01`. Smoke array `13926174`
 passed, and production array `13926181` contains the 84 training tasks.
 
+Replay the corrected-physics top five on fresh mirrored openings with
+`python -m decision_making.cluster.return_shot_diagnostic --bundle BUNDLE --output RUN_DIR`.
+The bundle is the downloaded corrected-refire export with its checkpoint manifest.
+Use `--archive` to pass a frozen campaign root when the collected Duke files are
+available. By default the command uses the local dashboard artifact cache.
+The output contains the frozen suite, per-actor episode records, paired
+differences, and a report of weak opening groups on both drills.
+
+The `return_refire_focus` generator prepares a matched follow-up from the frozen
+corrected `:27` checkpoint. Run it with `--audit-only --audit DASHBOARD_CACHE
+--output SEED_AUDIT` to check the proposed seed blocks. Generate the smoke and
+production configurations with `--archive-config`, `--checkpoint`, `--audit
+SEED_AUDIT`, and `--output`. Add `--smoke` for the two-task pilot. The production
+stages are `return-confirm` and `test`. Both arms use the original development
+mixture. Held-out evaluation uses the explicit opening states frozen at
+generation and writes `paired-opening-comparison.md` and the companion JSON.
+
+Use `return_opening_goal` for the follow-up from control seed `20261232`.
+It uses the same seed-audit and pilot workflow, with `--checkpoint`, `--audit`,
+and `--output` for generation. Production trains, selects on validation, and
+evaluates on held-out openings. It writes `paired-opening-goal.md` and JSON
+reports and exports the validation-selected actor on Duke if the held-out
+opening scoring and rejection checks pass.
+
+Use `return_near_miss_diagnostic` to replay the frozen control and selected
+opening-goal actor on 300 fresh shared openings. Run its `audit`, `prepare`,
+four indexed `run`, and `collect` commands in order. It records the first
+opponent end-wall impact before any relaunch and breaks results down by drill
+and shot type. The training gate is 20% near misses among the frozen control's
+unconverted refire returns.
+After a passing report, use `return_opening_goal --near-miss` with a separate
+seed audit and `--diagnostic-report`. This variant pays the opening near-miss
+bonus before the refire and writes the paired opening near-miss reports.
+
 ## Matched position / arrival-velocity comparison
 
 The `action-interface` kind extends the existing fixed-comparison workflow. It

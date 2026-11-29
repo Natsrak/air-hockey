@@ -6,6 +6,7 @@ from decision_making.hardware.observations import PositionHistory, encode_goal_f
 
 from .interception_2d_env import Interception2DEnv
 from .rejection import account_step
+from .shot_sampler import slow_opening
 
 AIM_EPISODE_FIELDS = ('aimed_shot', 'aim_reward_total', 'rejected_seconds')
 AIM_METRIC_FIELDS = ('goal_difference_per_100', 'aimed_shot_rate', 'aimed_shot_conversion',
@@ -41,7 +42,8 @@ class Return2DEnv(Interception2DEnv):
     supports_recovery = True
 
     def __init__(self, *, return_bonus=.25, return_profile='legacy', aim_bonus=None,
-                 near_miss_bonus=None, refire=None, **kwargs):
+                 near_miss_bonus=None, refire=None, opening_focus=False, opening_goal_bonus=0.,
+                 opening_near_miss_bonus=0., **kwargs):
         if return_profile not in ('legacy', 'back_wall_v1'):
             raise ValueError('Invalid return_profile')
         if type(return_bonus) not in (int, float) or not np.isfinite(return_bonus) or return_bonus < 0:
@@ -51,6 +53,19 @@ class Return2DEnv(Interception2DEnv):
         if refire is not None and (type(refire) is not bool or not self.back_wall_drill):
             raise ValueError('refire requires the back-wall return drill')
         self.refire = refire
+        if (type(opening_goal_bonus) not in (int, float) or not np.isfinite(opening_goal_bonus)
+                or opening_goal_bonus < 0 or (opening_goal_bonus and refire is not True)):
+            raise ValueError('Opening goal bonus requires refire and a finite nonnegative value')
+        self.opening_goal_bonus = opening_goal_bonus
+        if (type(opening_near_miss_bonus) not in (int, float) or not np.isfinite(opening_near_miss_bonus)
+                or opening_near_miss_bonus < 0 or (opening_near_miss_bonus and refire is not True)):
+            raise ValueError('Opening near-miss bonus requires refire and a finite nonnegative value')
+        self.opening_near_miss_bonus = opening_near_miss_bonus
+        if type(opening_focus) is not bool or (opening_focus and (
+                refire is not True or not kwargs.get('shot_mixture')
+                or kwargs.get('scenario_mixture') is not None)):
+            raise ValueError('Opening focus requires sampled refire openings')
+        self.opening_focus = opening_focus
         self.refire_count = 0
         if aim_bonus is not None and (not self.back_wall_drill or type(aim_bonus) not in (int, float)
                                      or not np.isfinite(aim_bonus) or aim_bonus < 0):
@@ -80,7 +95,7 @@ class Return2DEnv(Interception2DEnv):
             self.robot_goal = np.array([(left + right) / 2, table.pos[1] - table.size[1]])
         if aim_bonus is not None:
             self.opponent_goal_y = float(table.pos[1] + table.size[1])
-        if aim_bonus is not None or near_miss_bonus is not None:
+        if aim_bonus is not None or near_miss_bonus is not None or opening_near_miss_bonus:
             self.opponent_mouth = self.physics.goal_puck_center_bounds('rail_end_pos')
         if self.back_wall_drill:
             model = self.physics.model
@@ -101,12 +116,35 @@ class Return2DEnv(Interception2DEnv):
                 return True
         return False
 
+    def _wall_miss_reward(self, x, bonus):
+        left, right = self.opponent_mouth
+        distance = max(0., left - x, x - right)
+        return bonus * max(0., 1. - distance / .100)
+
     def _observation(self):
         return np.concatenate((super()._observation(), encode_goal_features(
             self.goal_scored, self.goal_conceded, self.goals_scored, self.goals_conceded)))
 
     def _opening_shot_seconds(self):
         return 6. if self.refire else super()._opening_shot_seconds()
+
+    def _sample_shot(self, options):
+        if not self.opening_focus or {'shot_type', 'puck_position', 'puck_velocity'} & options.keys():
+            return super()._sample_shot(options)
+        draw = self.np_random.random()
+        if draw < .75:
+            branch = 'original' if draw < .5 else 'right_bank'
+            sampled = super()._sample_shot(options if draw < .5 else dict(options, shot_type='right_bank'))
+        else:
+            branch = 'slow'
+            for _ in range(128):
+                sampled = super()._sample_shot(options)
+                if slow_opening(self.shot_metadata):
+                    break
+            else:
+                raise ValueError('Could not sample a slow opening in 128 proposals')
+        self.shot_metadata['opening_focus_branch'] = branch
+        return sampled
 
     def _refire_puck(self, x):
         position = (x, self.refire_y)
@@ -212,9 +250,14 @@ class Return2DEnv(Interception2DEnv):
                 self.goals_conceded += int(self.goal_conceded)
                 reward += (10 if self.back_wall_drill else 1) * (
                     int(self.goal_scored) - int(self.goal_conceded))
+                if self.goal_scored and self.refire_count == 0:
+                    reward += self.opening_goal_bonus
                 self.outcome = 'goal_scored' if self.goal_scored else 'goal_conceded'
                 terminated = True
             elif self.back_wall_drill and self._back_wall_contact():
+                if (self.opening_near_miss_bonus and self.refire_count == 0
+                        and self.returned and before['puck_vy'] > 0):
+                    reward += self._wall_miss_reward(state['puck_x'], self.opening_near_miss_bonus)
                 if self.refire and self.refire_armed:
                     if state['time'] < self.episode_seconds - 1e-10:
                         self._refire_puck(state['puck_x'])
@@ -223,10 +266,7 @@ class Return2DEnv(Interception2DEnv):
                     truncated = True
                 else:
                     if self.near_miss_bonus is not None and self.contacted and before['puck_vy'] > 0:
-                        left, right = self.opponent_mouth
-                        x = state['puck_x']
-                        distance = max(left - x, x - right, 0.)
-                        self.near_miss_reward_total = self.near_miss_bonus * max(0., 1. - distance / .100)
+                        self.near_miss_reward_total = self._wall_miss_reward(state['puck_x'], self.near_miss_bonus)
                         reward += self.near_miss_reward_total
                     self.outcome = 'opponent_back_wall'
                     terminated = True

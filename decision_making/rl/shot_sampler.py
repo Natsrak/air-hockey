@@ -4,6 +4,11 @@ import numpy as np
 from decision_making.physics.air_hockey_physics import AirHockeyPhysics
 
 SHOT_TYPES = ('direct', 'left_bank', 'right_bank', 'multi_bank', 'corner')
+SLOW_OPENING_SECONDS = 1.154
+
+
+def slow_opening(trace):
+    return trace['arrival_seconds'] >= SLOW_OPENING_SECONDS - 1e-9
 
 
 def interval(value, name, *, positive=False):

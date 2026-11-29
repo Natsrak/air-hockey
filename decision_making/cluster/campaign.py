@@ -48,6 +48,12 @@ def resolve_campaign(path):
     if c.get('workflow', {}).get('type') == 'return-refire':
         from .return_refire_campaign import resolve
         return resolve(c)
+    if c.get('workflow', {}).get('type') == 'return-refire-focus':
+        from .return_refire_focus import resolve
+        return resolve(c)
+    if c.get('workflow', {}).get('type') in ('return-opening-goal', 'return-opening-near-miss'):
+        from .return_opening_goal import resolve
+        return resolve(c)
     scratch_match = c.get('workflow', {}).get('type') == 'match-scratch'
     for key in (() if scratch_match else ('interception', 'return')):
         stage = c[key]
@@ -145,6 +151,12 @@ def build_tasks(c, root, stage):
     if c.get('workflow', {}).get('type') == 'return-refire':
         from .return_refire_campaign import build_tasks as build_refire_tasks
         return build_refire_tasks(c, root, stage)
+    if c.get('workflow', {}).get('type') == 'return-refire-focus':
+        from .return_refire_focus import build_tasks as build_focus_tasks
+        return build_focus_tasks(c, root, stage)
+    if c.get('workflow', {}).get('type') in ('return-opening-goal', 'return-opening-near-miss'):
+        from .return_opening_goal import build_tasks as build_opening_tasks
+        return build_opening_tasks(c, root, stage)
     if c.get('workflow', {}).get('type') == 'match-scratch' and stage not in MATCH_STAGES:
         raise ValueError('Scratch match workflows support match stages only')
     if c.get('workflow', {}).get('type') == 'fixed-comparison':
@@ -359,6 +371,12 @@ def run_task(root, stage, index, *, retry=False):
                     metric = c.get('match', {}).get('ranking_metric', 'success_rate')
                 result['score'] = result['metrics'][metric]
                 output = dict(candidates=[result])
+                if task.get('verify_focus'):
+                    from .return_refire_focus import verify_smoke
+                    output['smoke'] = verify_smoke(c, task, result)
+                if task.get('verify_opening_goal'):
+                    from .return_opening_goal import verify_smoke
+                    output['smoke'] = verify_smoke(c, task, result)
             elif task['kind'] in ('teacher-qualification', 'demonstrations', 'supervised-initialization'):
                 from .feasible_learning import qualify, collect as collect_demonstrations
                 config = task['config']
@@ -401,6 +419,9 @@ def run_task(root, stage, index, *, retry=False):
             elif task['kind'] == 'near-miss-comparison':
                 from .return_near_miss_campaign import compare
                 output = dict(comparison=compare(c, root))
+            elif task['kind'] == 'refire-focus-evaluation':
+                from .return_refire_focus import evaluate_task
+                output = evaluate_task(task, attempt)
             else:
                 from .pool import evaluate_candidates
                 if task.get('evaluation_proxy'):
@@ -452,6 +473,12 @@ def collect(root, stage):
         elif c.get('workflow', {}).get('type') == 'return-refire':
             from .return_refire_campaign import collect as collect_refire
             result = collect_refire(c, root, stage, outputs)
+        elif c.get('workflow', {}).get('type') == 'return-refire-focus':
+            from .return_refire_focus import collect as collect_focus
+            result = collect_focus(c, root, stage, tasks, outputs)
+        elif c.get('workflow', {}).get('type') in ('return-opening-goal', 'return-opening-near-miss'):
+            from .return_opening_goal import collect as collect_opening
+            result = collect_opening(c, root, stage, tasks, outputs)
         elif c.get('workflow', {}).get('type') == 'scoring-comparison':
             from .scoring_campaigns import collect as collect_scoring
             result = collect_scoring(c, root, stage, outputs)

@@ -326,6 +326,20 @@ def _resolve_config(config: dict[str, Any], *, checkpoint=False) -> dict[str, An
                     initial_recovery_seconds=[0., 0.])
     if config['environment'] == 'return_2d':
         defaults['episode_seconds'] = 6.
+        raw = config.get('environment_kwargs', {})
+        for key in ('opening_goal_bonus', 'opening_near_miss_bonus'):
+            if key in raw:
+                number(raw[key], key)
+                if raw[key] and raw.get('refire') is not True:
+                    raise ValueError(f'{key} requires refire')
+                defaults[key] = 0.
+        if 'opening_focus' in config.get('environment_kwargs', {}):
+            raw = config['environment_kwargs']
+            if type(raw['opening_focus']) is not bool or (raw['opening_focus'] and (
+                    raw.get('refire') is not True or not raw.get('shot_mixture')
+                    or raw.get('scenario_mixture') is not None)):
+                raise ValueError('Opening focus requires sampled refire openings')
+            defaults['opening_focus'] = False
         if 'refire' in config.get('environment_kwargs', {}):
             raw = config['environment_kwargs']
             if type(raw['refire']) is not bool or raw.get('return_profile') != 'back_wall_v1':
