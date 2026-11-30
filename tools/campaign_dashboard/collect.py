@@ -18,6 +18,14 @@ SKIP = {'source', 'checkpoints', '.git', '.venv', '__pycache__', 'evaluation'}
 INCOMING_METRIC = re.compile(
     r'^(?:incoming_|(?:training_)?mean_(?:goal_reward|approach_reward|slow_approach_penalty|'
     r'behind_penalty|collision_reward|puck_still_penalty|rejection_penalty|parking_penalty)_total$)')
+PATRICKS_METRIC = re.compile(
+    r'^(?:(?:(?:crawl_direct|crawl_low|crawl_high|direct|left_bank|right_bank|stationary|drifting|fast)_)?'
+    r'(?:feasible_return_rate|initially_feasible_episodes|feasible_contacts|feasible_misses|fallback_rate|'
+    r'fallback_failures|stall_rate|mean_launch_speed|mean_incoming_speed)|'
+    r'(?:crawl_direct|crawl_low|crawl_high|direct|left_bank|right_bank|stationary|drifting|fast)_'
+    r'(?:successful_return_rate|goal_scored_rate|goal_conceded_rate|opponent_back_wall_rate|timeout_rate|'
+    r'command_rejection_rate)|curriculum_phase|defensive_(?:infeasible_)?concession_rate|'
+    r'defensive_(?:baseline|infeasible)_save_episodes)$')
 
 
 def collect(config):
@@ -51,7 +59,7 @@ def collect(config):
                         'contact_rate','opponent_back_wall_rate',
                         'raw_std_min','raw_std_max','training_mean_task_reward_total','training_mean_rejection_penalty_total',
                         'mean_path_length_m','mean_stationary_seconds','mean_contact_count')
-                        or INCOMING_METRIC.match(k)]
+                        or INCOMING_METRIC.match(k) or PATRICKS_METRIC.match(k)]
                     stream=io.StringIO();writer=csv.DictWriter(stream,fieldnames=fields,extrasaction='ignore')
                     writer.writeheader();writer.writerows(rows[i] for i in sorted(keep));data=stream.getvalue()
                     curve_sampling[key]=dict(source_rows=len(rows),retained_rows=len(keep),

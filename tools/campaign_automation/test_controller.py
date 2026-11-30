@@ -12,6 +12,12 @@ spec.loader.exec_module(m)
 
 
 class ControllerTests(unittest.TestCase):
+    def test_patricks_callback_uses_eight_cpus(self):
+        self.c.config['controller_cpus'] = 8
+        m.Controller.callback(self.c, [], [])
+        args = self.submit.call_args.args[0]
+        self.assertIn('--cpus-per-task=8', args)
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)

@@ -73,6 +73,7 @@ def planned_xy_adapter(source_config, target_config, source_env, target_env):
 
 # Add future transitions only after implementing and testing their interfaces.
 ADAPTERS = {
+    ('interception_2d', 'patricks_env'): ('interception_to_patricks_xy_v3', planned_xy_adapter),
     ('interception_2d', 'return_2d'): ('sensor_xy_v3_to_goal_v4', planned_xy_adapter),
     ('interception_2d', 'interception_2d'): ('sensor_xy_v3', planned_xy_adapter),
     ('return_2d', 'return_2d'): ('goal_xy_v4', planned_xy_adapter),
@@ -203,6 +204,11 @@ def transfer_checkpoint(source_path: Path, target_config: dict, output_dir: Path
             report = copy_actor(source_agent, target_agent, source_interface[0],
                                 target_interface[0], source_interface[1], target_interface[1],
                                 reset_exploration=reset_exploration)
+            if target_config['environment'] == 'patricks_env':
+                inputs = torch.linspace(-1., 1., 64).reshape(8, 8)
+                with torch.no_grad():
+                    torch.testing.assert_close(source_agent.network.actor(inputs),
+                                               target_agent.network.actor(inputs), rtol=0., atol=0.)
             start = settings['evaluation_seed_start'] if diagnostic_seed_start is None else diagnostic_seed_start
             seeds = range(start, start + count)
             # Also evaluate a fresh actor with the same target seed as a comparison.

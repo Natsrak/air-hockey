@@ -36,6 +36,14 @@ def aim_metrics(episodes):
         mean_rejected_seconds=sum(ep['rejected_seconds'] for ep in episodes) / len(episodes))
 
 
+def back_wall_geoms(model, *, end='pos'):
+    corners = ('ul', 'ur') if end == 'pos' else ('ll', 'lr')
+    names = [f'rail_end_{end}_{side}' for side in ('left', 'right')]
+    names += [f'corner_{corner}_end_straight' for corner in corners]
+    names += [f'nub_{corner}_end' for corner in corners]
+    return {model.geom(name).id for name in names}
+
+
 class Return2DEnv(Interception2DEnv):
     """Play one puck using the legacy clearance drill or the back-wall drill."""
 
@@ -101,13 +109,7 @@ class Return2DEnv(Interception2DEnv):
         if aim_bonus is not None or near_miss_bonus is not None or opening_near_miss_bonus:
             self.opponent_mouth = self.physics.goal_puck_center_bounds('rail_end_pos')
         if self.back_wall_drill:
-            model = self.physics.model
-            self.back_wall_geoms = {
-                model.geom(name).id for name in (
-                    'rail_end_pos_left', 'rail_end_pos_right',
-                    'corner_ul_end_straight', 'corner_ur_end_straight',
-                    'nub_ul_end', 'nub_ur_end')
-            }
+            self.back_wall_geoms = back_wall_geoms(self.physics.model)
         self.observation_space = spaces.Box(-np.inf, np.inf, (12,), dtype=np.float32)
 
     def _back_wall_contact(self):

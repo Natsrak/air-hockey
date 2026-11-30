@@ -16,6 +16,9 @@ def schedule(suite, config=None):
     count, start = suite['episodes'], suite['seed_start']
     if type(count) is not int or count < 1 or type(start) is not int or start < 0:
         raise ValueError('Invalid evaluation seed range')
+    if (config or {}).get('environment') == 'patricks_env':
+        from decision_making.rl.patricks_env import schedule as patricks_schedule
+        return [dict(seed=start+i, **options) for i, options in enumerate(patricks_schedule(count))]
     if (config or {}).get('environment') == 'match_2d':
         incoming = config.get('environment_kwargs', {}).get('incoming_shots')
         if incoming:
@@ -209,6 +212,9 @@ def evaluate_candidates(candidates, common, suite, root, *, device='cpu',
         write(record_path, records)
         summary = summarize(records, bootstrap_samples)
         summary.update({k: v for k, v in evaluation_metrics.items() if '_duration_' in k})
+        if common['environment'] == 'patricks_env':
+            from decision_making.rl.patricks_env import by_feed, summarize as summarize_patricks
+            summary.update(summarize_patricks(records), by_shot=by_feed(records))
         report.append(dict(candidate, policy_sha256=policy_hash(agent), evaluation_suite_id=suite_id,
                            validation=summary,
                            episode_records=str(record_path.resolve())))
@@ -302,7 +308,8 @@ def export_pool(evaluation, rules, root):
         candidate['checkpoint'] = str(target.resolve())
     result = dict(format_version=1, label=(
         'scripted-match candidates for future self-play' if evaluation['config']['environment'] == 'match_2d' else
-        'return-drill candidates for future self-play' if evaluation['config']['environment'] == 'return_2d'
+        'return-drill candidates for future self-play' if evaluation['config']['environment'] == 'return_2d' else
+        'patricks_env selected return policy' if evaluation['config']['environment'] == 'patricks_env'
         else 'interception transfer parents'),
         evaluation_sha256=digest(evaluation), **selection)
     write(staging / 'pool.json', result)

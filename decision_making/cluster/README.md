@@ -252,6 +252,37 @@ export. Start with `campaign prepare --stage pilot`; preparation only prints the
 submission command. Optional dashboard dependencies are in
 `requirements-dashboard.txt`.
 
+## Patrick's return and defense campaign
+
+Use a fresh cluster checkout with `decision_making/cluster/requirements.txt`
+installed in its `.venv` and the verified `interception_top5_xy_vs_velocity_20261118`
+bundle staged in `decision_making/hardware/testable_models/`. From that checkout,
+prepare the manifest and register the campaign using the current controller:
+
+```sh
+name=patricks_env
+root="$PWD/decision_making/runs/$name"
+.venv/bin/python -m decision_making.cluster.patricks_campaign --output "$root/input.json"
+.venv/bin/python -m decision_making.cluster.campaign prepare \
+  --config "$root/input.json" --root "$root" --stage pilot
+python3 "$CONTROLLER_HOME/controller.py" start --name "$name" \
+  --repo "$PWD" --root "$root" --email "$NETID@duke.edu"
+```
+
+The controller runs pilots, 54 paired search trials, 18 confirmation runs,
+validation, and held-out testing. All jobs, including controller callbacks,
+request eight CPUs. To retry an index, use the stage's printed `sbatch` command
+with `--array=INDEX` and append `--retry` to the script arguments. Keep
+`--cpus-per-task=8` and check the previous attempt's scheduler state first.
+Use `--smoke` with a separate root for the four short workflow checks.
+
+The dashboard shows curriculum phase, return and defense outcomes, and separate
+results for crawl-speed feeds below and above 0.20 m/s. The validation report
+freezes the winner and exports its checkpoint if a policy qualifies. The test
+report contains matched defense-mode comparisons and reports whether each
+scratch/transfer comparison used the same recipe. The search report contains
+the scratch/transfer comparisons matched on PPO settings and architecture.
+
 ## Back-wall return sweep
 
 The `return-back-wall` workflow uses indexed Slurm tasks and the existing

@@ -10,6 +10,36 @@ from .model import normalize, load_journal, job_root
 
 
 class DashboardTests(unittest.TestCase):
+    def test_patricks_campaign_exposes_crawl_speed_and_frozen_winner(self):
+        from .model import paired_patricks_suite
+
+        bundle = self.bundle()
+        root = bundle['roots'][0]
+        config = dict(workflow=dict(type='patricks-env', stages=['validation', 'test']),
+                      code_fingerprint='frozen', parents=[dict(hidden_sizes=[32, 32])])
+        bundle['files'][root + '/campaign.json'] = json.dumps(config)
+        candidate = dict(id='return-confirm:1', condition='enforced / scratch', seed=601,
+                         qualified=True, qualification_failures=[],
+                         validation=dict(feasible_return_rate=.81, by_shot={
+                             'crawl_low': {'feasible_return_rate': .74, 'mean_incoming_speed': .14}}))
+        for stage in ('validation', 'test'):
+            bundle['files'][f'{root}/{stage}/collected.json'] = json.dumps(dict(
+                candidates=[candidate], winner=candidate['id'], paired_suite_id=stage))
+        bundle['files'].pop(root + '/test/test_report.json', None)
+        campaign = normalize(bundle)['campaigns'][0]
+        self.assertEqual(campaign['family'], 'patricks_env')
+        self.assertEqual(campaign['comparison_results']['frozen_winner'], candidate['id'])
+        test, = [row for row in campaign['scores'] if row['split'] == 'test']
+        self.assertEqual(test['metrics']['crawl_low_feasible_return_rate'], .74)
+        self.assertEqual(test['metrics']['crawl_low_mean_incoming_speed'], .14)
+        context = dict(environment_kwargs=dict(defense_mode='learned'),
+                       schedule=[dict(seed=100, feed='crawl_direct')])
+        learned = paired_patricks_suite(config, context)
+        context['environment_kwargs']['defense_mode'] = 'enforced'
+        self.assertEqual(paired_patricks_suite(config, context), learned)
+        context['schedule'][0]['seed'] = 101
+        self.assertNotEqual(paired_patricks_suite(config, context), learned)
+
     def test_back_wall_campaign_exposes_held_out_and_paired_results(self):
         bundle = self.bundle()
         root = bundle['roots'][0]

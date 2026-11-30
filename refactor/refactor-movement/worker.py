@@ -118,10 +118,13 @@ class Controller:
                 raise MotionFault('Stale controller telemetry')
             return validate_state(self.state, self.meta, self.workspace), self.reference.state(now)
 
-    def target(self, x, goal=None, arrival_speed=0., arrival_deadline=None):
-        duration = 0.
+    def target(self, x, goal=None, arrival_speed=0., arrival_deadline=None, arrival_duration=None):
+        duration = 0. if arrival_duration is None else arrival_duration
+        if arrival_duration is not None and (arrival_deadline is not None
+                                             or not .02 <= duration <= 5.):
+            raise ValueError('Invalid fixed MOVE duration')
         if self.timed_mode and len(x) != 2:
-            if len(x) != 5:
+            if len(x) != 5 or arrival_duration is not None:
                 raise ValueError("Expected five timed target values")
             duration = x[4]
             lo, hi = self.meta["arrival_time_range_s"]

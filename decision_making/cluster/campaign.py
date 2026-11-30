@@ -33,6 +33,9 @@ EXTRA_STAGES = ('extension', 'validation', 'selection', 'baseline-evaluation',
 def resolve_campaign(path):
     from decision_making.rl.train_ppo import load_config, _resolve_config
     c = read(path)
+    if c.get('workflow', {}).get('type') == 'patricks-env':
+        from .patricks_campaign import resolve
+        return resolve(c)
     if c.get('workflow', {}).get('type') == 'fixed-comparison':
         from .feasible_comparison import resolve
         return resolve(c)
@@ -139,6 +142,9 @@ def stage_result(root, stage):
 
 
 def build_tasks(c, root, stage):
+    if c.get('workflow', {}).get('type') == 'patricks-env':
+        from .patricks_campaign import build_tasks as build_patricks_tasks
+        return build_patricks_tasks(c, root, stage)
     if c.get('workflow', {}).get('type') == 'return-back-wall':
         from .return_campaign import build_tasks as build_return_tasks
         return build_return_tasks(c, root, stage)
@@ -261,6 +267,9 @@ def expand_trials(tasks, seed):
 
 def submission_command(root, stage, count, c):
     s = c['slurm']
+    if c.get('workflow', {}).get('type') == 'patricks-env':
+        from .patricks_campaign import resources
+        s = resources(c, root, stage)
     throttle = f'%{s["concurrency"]}' if s['concurrency'] else ''
     job_name = ''.join(ch if ch.isalnum() or ch in '-_' else '_' for ch in (Path(root).name+'-'+stage))
     command = ['sbatch', '--job-name='+job_name, '--output=slurm-%x-%A_%a.out', '-p', s['partition'], f'--cpus-per-task={s["cpus"]}',
@@ -326,6 +335,9 @@ def task_status(root, stage, index):
 def run_task(root, stage, index, *, retry=False):
     root = Path(root).resolve()
     c = read(root / 'campaign.json')
+    if (c.get('workflow', {}).get('type') == 'patricks-env' and os.environ.get('SLURM_JOB_ID')
+            and os.environ.get('SLURM_CPUS_PER_TASK') != '8'):
+        raise ValueError('patricks-env Slurm tasks require --cpus-per-task=8')
     if code_fingerprint() != c['code_fingerprint']:
         raise ValueError('Code changed since campaign preparation')
     manifest = read(root / stage / 'tasks.json')
@@ -422,6 +434,9 @@ def run_task(root, stage, index, *, retry=False):
             elif task['kind'] == 'refire-focus-evaluation':
                 from .return_refire_focus import evaluate_task
                 output = evaluate_task(task, attempt)
+            elif task['kind'] == 'patricks-goal-cover':
+                from .patricks_campaign import evaluate_goal_cover
+                output = evaluate_goal_cover(task, attempt, c['device'])
             else:
                 from .pool import evaluate_candidates
                 if task.get('evaluation_proxy'):
@@ -461,6 +476,9 @@ def collect(root, stage):
         if c.get('workflow', {}).get('type') == 'fixed-comparison':
             from .feasible_comparison import collect as collect_comparison
             result = collect_comparison(c, root, stage, outputs)
+        elif c.get('workflow', {}).get('type') == 'patricks-env':
+            from .patricks_campaign import collect as collect_patricks
+            result = collect_patricks(c, root, stage, outputs)
         elif c.get('workflow', {}).get('type') == 'return-back-wall':
             from .return_campaign import collect as collect_return
             result = collect_return(c, stage, outputs)

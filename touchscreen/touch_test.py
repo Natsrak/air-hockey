@@ -4,9 +4,6 @@ import argparse
 import sys
 import time
 
-import serial
-from serial.tools import list_ports
-
 END = b"\xff\xff\xff"
 TOUCH_LENGTHS = {0x65: 4, 0x67: 6, 0x68: 6}
 BUTTONS = (
@@ -17,7 +14,7 @@ BUTTONS = (
 )
 
 
-def touch_messages(connection):
+def touch_messages(connection, report_idle=False):
     buffer = bytearray()
     while True:
         buffer.extend(connection.read(64))
@@ -38,6 +35,8 @@ def touch_messages(connection):
                 yield message
         if len(buffer) > 4096:
             del buffer[:-2]
+        if report_idle:
+            yield None
 
 
 def describe(message):
@@ -95,6 +94,9 @@ def describe_button(message, regions):
 
 
 def main():
+    import serial
+    from serial.tools import list_ports
+
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("port", nargs="?", help="serial device, e.g. /dev/cu.usbserial-1234")
     parser.add_argument("baud", nargs="?", type=int, default=115200)

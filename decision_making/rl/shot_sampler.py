@@ -42,7 +42,7 @@ class ShotSampler:
         self.names = {i: mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_GEOM, i) or ''
                       for i in range(model.ngeom)}
 
-    def trace(self, position, velocity, *, defense_y, seconds):
+    def trace(self, position, velocity, *, defense_y, seconds, minimum_crossing_speed=None):
         """Count collision onsets (not solver contact frames) before crossing the line."""
         self.physics.reset(puck_position=position, puck_velocity=velocity)
         if any(c.dist <= 0 and self.puck in (c.geom1, c.geom2)
@@ -68,6 +68,11 @@ class ShotSampler:
             hits.extend(sorted(active-previous))
             previous = active
             if s['puck_y'] <= defense_y:
+                if minimum_crossing_speed is not None:
+                    vx = self.physics.data.qvel[self.physics._dof['puck_x']]
+                    vy = self.physics.data.qvel[self.physics._dof['puck_y']]
+                    if np.hypot(vx, vy) < minimum_crossing_speed:
+                        return None
                 category = ('corner' if 'corner' in hits else
                             'direct' if not hits else
                             'left_bank' if hits == ['rail_left_straight'] else
@@ -79,7 +84,7 @@ class ShotSampler:
         return None
 
     def sample(self, rng, *, defense_y, x_limits, seconds, shot_type=None, speed=None,
-               accept_position=None):
+               accept_position=None, minimum_crossing_speed=None):
         category = shot_type or rng.choice(list(self.mixture), p=self.weights)
         if category not in SHOT_TYPES:
             raise ValueError(f'Unknown shot_type: {category}')
@@ -109,7 +114,8 @@ class ShotSampler:
                 direction[1] = rng.uniform(.07, .13)-y
             direction /= np.linalg.norm(direction)
             velocity = direction*(rng.uniform(*self.speed_range) if speed is None else speed)
-            result = self.trace((x, y), velocity, defense_y=defense_y, seconds=seconds)
+            result = self.trace((x, y), velocity, defense_y=defense_y, seconds=seconds,
+                                minimum_crossing_speed=minimum_crossing_speed)
             if (result and result['shot_type'] == category
                     and x_limits[0] <= result['crossing_x'] <= x_limits[1]):
                 return (x, y), tuple(velocity), result

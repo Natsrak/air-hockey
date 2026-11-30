@@ -36,10 +36,13 @@ def checksum(path):
 
 def code_fingerprint():
     files = {}
-    for folder in ('cluster', 'rl', 'physics', 'hardware'):
-        for path in sorted((REPO / 'decision_making' / folder).rglob('*')):
+    folders = ('decision_making/cluster', 'decision_making/rl', 'decision_making/physics',
+               'decision_making/hardware', 'refactor/air_hockey_control')
+    for folder in folders:
+        source = REPO / folder
+        for path in sorted(source.rglob('*')):
             # Downloaded policy staging is generated data, never frozen source.
-            if folder == 'hardware' and 'testable_models' in path.relative_to(REPO / 'decision_making' / folder).parts:
+            if folder == 'decision_making/hardware' and 'testable_models' in path.relative_to(source).parts:
                 continue
             if path.is_file() and path.suffix in ('.py', '.xml', '.json', '.stl'):
                 files[str(path.relative_to(REPO))] = checksum(path)

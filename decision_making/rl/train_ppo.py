@@ -87,6 +87,9 @@ def metric_fields(config):
     if 'refire' in settings:
         from .return_2d_env import REFIRE_METRIC_FIELDS
         fields += REFIRE_METRIC_FIELDS
+    if config['environment'] == 'patricks_env':
+        from .patricks_env import CURVE_FIELDS
+        fields += (*CURVE_FIELDS, 'curriculum_phase')
     return fields
 
 
@@ -133,8 +136,8 @@ def _resolve_config(config: dict[str, Any], *, checkpoint=False) -> dict[str, An
             or config['interface_version'] != expected_version):
         raise ValueError(f'interface_version must be {expected_version}; observation contract changed. '
                          'Retrain legacy checkpoints.')
-    if config.get('environment') not in ('interception_1d', 'interception_2d', 'return_2d', 'match_2d'):
-        raise ValueError('Unsupported environment; choose interception_1d, interception_2d or return_2d')
+    if config.get('environment') not in ('interception_1d', 'interception_2d', 'return_2d', 'match_2d', 'patricks_env'):
+        raise ValueError('Unsupported environment')
 
     def integer(value, label, minimum=1):
         if type(value) is not int or value < minimum:
@@ -161,7 +164,7 @@ def _resolve_config(config: dict[str, Any], *, checkpoint=False) -> dict[str, An
                     or any(kwargs.get('initial_recovery_seconds', (0., 0.))
                            ) or config.get('execution', {}).get('rollout_workers', 1) != 1):
                 raise ValueError('Scoring curriculum requires single-worker back-wall drills with standard resets')
-        elif config['environment'] != 'match_2d' and (kwargs.get('continuous', False) or not kwargs.get('scenario_mixture')):
+        elif config['environment'] not in ('match_2d', 'patricks_env') and (kwargs.get('continuous', False) or not kwargs.get('scenario_mixture')):
             raise ValueError('Curriculum requires non-continuous scenario environments')
     integer(config.get('seed'), 'seed', 0)
     if config['seed'] >= 2**32:
@@ -324,6 +327,10 @@ def _resolve_config(config: dict[str, Any], *, checkpoint=False) -> dict[str, An
                     launch_y_range=[.65, 1.15], shot_seconds=3.,
                     continuous=False, recovery_delay=[.1, .8], randomize_mallet=False,
                     initial_recovery_seconds=[0., 0.])
+    if config['environment'] == 'patricks_env':
+        from .patricks_env import WORKSPACE
+        defaults.update(episode_seconds=10., workspace=copy.deepcopy(WORKSPACE),
+                        defense_mode='learned', rejection_penalty_per_second=.5)
     if config['environment'] == 'return_2d':
         defaults['episode_seconds'] = 6.
         raw = config.get('environment_kwargs', {})
@@ -385,6 +392,13 @@ def _resolve_config(config: dict[str, Any], *, checkpoint=False) -> dict[str, An
             raise ValueError('limits must be an object')
         defaults['limits'] = asdict(MotionLimits(**kwargs['limits']))
     defaults.update({key: value for key, value in kwargs.items() if key != 'limits'})
+    if config['environment'] == 'patricks_env':
+        if (defaults['defense_mode'] not in ('learned', 'enforced', 'goal_cover')
+                or defaults['episode_seconds'] != 10. or defaults['frame_skip'] != 10
+                or defaults['rejection_penalty_per_second'] != .5
+                or defaults['continuous'] or any(defaults['initial_recovery_seconds'])
+                or defaults['shot_mixture'] is not None):
+            raise ValueError('patricks_env requires single 10-second episodes at 50 Hz with a rejection rate of .5')
     if defaults.get('action_mode', 'xy') not in ('xy', 'xy_velocity', 'xy_velocity_time'):
         raise ValueError('Invalid action_mode')
     if defaults.get('workspace') is not None:
@@ -432,13 +446,15 @@ def make_env(config: dict[str, Any]):
     from .interception_2d_env import Interception2DEnv
     from .return_2d_env import Return2DEnv
     from .match_2d_env import Match2DEnv
+    from .patricks_env import PatricksEnv
 
     config = _resolve_config(config)
     kwargs = copy.deepcopy(config['environment_kwargs'])
     kwargs['limits'] = MotionLimits(**kwargs['limits'])
     env_class = {'interception_1d': Interception1DEnv,
                  'interception_2d': Interception2DEnv,
-                 'return_2d': Return2DEnv, 'match_2d': Match2DEnv}[config['environment']]
+                 'return_2d': Return2DEnv, 'match_2d': Match2DEnv,
+                 'patricks_env': PatricksEnv}[config['environment']]
     if config['environment'] == 'match_2d':
         kwargs['observation_schema'] = config.get('observation_schema', 'goal_v1')
     env = env_class(**kwargs)
@@ -873,6 +889,8 @@ def train(config: dict[str, Any], resume: Path | None = None, *,
                 update_count += 1
                 row = dict(environment_steps=environment_steps, update_count=update_count,
                            completed_episodes=len(completed), **metrics)
+                if curriculum_info is not None and config['environment'] == 'patricks_env':
+                    row['curriculum_phase'] = phase_index + 1
                 if settings.get('diagnostics',False):
                     std = agent.network.log_std.detach().exp()
                     row.update(raw_std_min=float(std.min()),raw_std_max=float(std.max()))

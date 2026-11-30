@@ -108,11 +108,17 @@ def evaluate(agent, env, seeds: Sequence[int], *, reset_options=None,
     match_results = []
     movement_results = []
     scenario_results = []
+    patricks_results = []
+    from .patricks_env import PatricksEnv
+    patricks = isinstance(env, PatricksEnv)
     command_count = rejected_commands = 0
     requested_times, accepted_times = [], []
     was_training = agent.network.training
     agent.network.eval()
     incoming_match = hasattr(env, 'opponent_motion') and getattr(env, 'shot_sampler', None) is not None
+    if patricks and reset_options is None and options_schedule is None:
+        from .patricks_env import schedule
+        options_schedule = schedule(len(seeds))
     if getattr(env, 'scenario_mixture', None) is not None and reset_options is None and options_schedule is None:
         from .hardware_scenarios import scenario_schedule
         options_schedule = scenario_schedule(env.scenario_mixture, len(seeds),
@@ -170,6 +176,14 @@ def evaluate(agent, env, seeds: Sequence[int], *, reset_options=None,
             if 'scenario' in info.get('shot', {}):
                 scenario_results.append(dict(info, episode_return=total,
                     timeout=bool(truncated and not terminated and 'elapsed_seconds' not in info)))
+            if patricks:
+                from .patricks_env import EPISODE_FIELDS
+                patricks_results.append(dict(
+                    info['shot'], **{key: info[key] for key in EPISODE_FIELDS},
+                    goals_scored=info['goals_scored'], goals_conceded=info['goals_conceded'],
+                    successful_return=info['successful_return'], episode_return=total,
+                    length=length, timeout=bool(truncated),
+                    command_count=info['command_count'], rejected_commands=info['rejected_commands']))
             if episode_records is not None:
                 episode_records.append(dict(
                     seed=int(seed), shot_type=(options or {}).get('shot_type',
@@ -212,6 +226,8 @@ def evaluate(agent, env, seeds: Sequence[int], *, reset_options=None,
                     episode_records[-1].update({k: info[k] for k in (
                         'contact_count', 'command_count', 'rejected_commands',
                         'clearance_time', 'incoming_speed')})
+                if patricks:
+                    episode_records[-1].update(patricks_results[-1])
     finally:
         agent.network.train(was_training)
     count = len(seeds)
@@ -262,7 +278,7 @@ def evaluate(agent, env, seeds: Sequence[int], *, reset_options=None,
     for key in ('path_length_m', 'stationary_seconds', 'contact_count', 'task_reward_total', 'rejection_penalty_total'):
         if movement_results and all(key in r for r in movement_results):
             metrics['mean_'+key] = float(np.mean([r[key] for r in movement_results]))
-    for category in sorted({s['shot_type'] for s in shots}):
+    for category in sorted({s['shot_type'] for s in shots} if not patricks else ()):
         group = [s for s in shots if s['shot_type'] == category]
         metrics[f'{category}_success_rate'] = sum(
             s.get('is_success', s['outcome'] == 'contact') for s in group)/len(group)
@@ -274,25 +290,39 @@ def evaluate(agent, env, seeds: Sequence[int], *, reset_options=None,
         metrics[f'{label}_scenario_success_rate'] = float(np.mean([r['is_success'] for r in group]))
         metrics[f'{label}_scenario_mean_return'] = float(np.mean([r['episode_return'] for r in group]))
         metrics[f'{label}_scenario_command_rejection_rate'] = sum(r['rejected_commands'] for r in group)/max(1, sum(r['command_count'] for r in group))
+    if patricks_results:
+        from .patricks_env import GROUP_FIELDS, METRIC_FIELDS, by_feed, summarize
+        summary = summarize(patricks_results)
+        metrics.update({key: summary[key] for key in METRIC_FIELDS})
+        metrics['command_rejection_rate'] = summary['command_rejection_rate']
+        for feed, values in by_feed(patricks_results).items():
+            metrics.update({f'{feed}_{key}': values[key] for key in GROUP_FIELDS})
     return metrics
 
 
 def main() -> None:
     import argparse
+    from .patricks_env import FEEDS
     from .train_ppo import make_env
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('checkpoint', type=Path)
     parser.add_argument('--episodes', type=int, default=100)
     parser.add_argument('--seed-start', type=int, default=10000)
     parser.add_argument('--device', default='cpu', help='cpu, mps, or cuda:0')
-    parser.add_argument('--shot-type', choices=['direct', 'left_bank', 'right_bank', 'multi_bank', 'corner'])
+    parser.add_argument('--shot-type', choices=(*FEEDS, 'multi_bank', 'corner'))
     args = parser.parse_args()
     agent, config = load_agent(args.checkpoint, device=args.device)
-    if args.shot_type:
+    reset_options = None
+    if args.shot_type and config['environment'] == 'patricks_env':
+        if args.shot_type not in FEEDS:
+            parser.error('Unsupported patricks_env feed')
+        reset_options = {'feed': args.shot_type}
+    elif args.shot_type:
         config['environment_kwargs']['shot_mixture'] = {args.shot_type: 1.}
     env = make_env(config)
     try:
-        print(evaluate(agent, env, range(args.seed_start, args.seed_start+args.episodes)))
+        print(evaluate(agent, env, range(args.seed_start, args.seed_start+args.episodes),
+                       reset_options=reset_options))
     finally:
         env.close()
 

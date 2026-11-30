@@ -1,0 +1,19 @@
+{
+  "geometry_verified": false,
+  "puck_radius_mm": 28,
+  "mallet_radius_mm": 49.5,
+  "goal_opening_mm": [258.2, 402.2],
+  "rail_keepout_mm": 140,
+  "rail_restitution": [0.46, 0.43],
+  "mallet_restitution": 0.6,
+  "drag_m_s2": 0.12,
+  "shot_speeds_m_s": [0.65, 0.95, 1.25],
+  "workspace_mm": {"xmin": 59.864, "xmax": 603.076, "ymin": 60.245, "ymax": 634.445},
+  "defense_y_mm": 100,
+  "control_period_s": 0.05,
+  "episode_seconds": 6,
+  "max_speed_m_s": 1.5,
+  "max_acceleration_m_s2": 11,
+  "max_acceleration_x_m_s2": 11,
+  "max_acceleration_y_m_s2": 7
+}

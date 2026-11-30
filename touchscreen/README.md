@@ -58,3 +58,29 @@ python3 touch_test.py /dev/ttyUSB0 --buttons
 Replace `/dev/ttyUSB0` with the path from the port list. The terminal in your SSH session prints the button number and coordinates. If opening the device gives a permission error and the device belongs to the `dialout` group, run `sudo usermod -aG dialout "$USER"`, then disconnect and log in again.
 
 For application control, the Jetson can map the four button numbers to predefined commands, check their exit status, and send a brief error message to the panel over the same serial connection. The SSH terminal can show the full error details. Text rendering can use a font already in the panel firmware or draw bitmap letters using the same commands as the test digits.
+
+## Controller picker
+
+The Jetson picker lists **Deterministic** first and then the `.npz` files in
+`~/models`. Tap an entry and then **Launch**. **Cancel** signals the same Jetson
+runner to stop the session. The picker displays startup and Pico motion faults.
+
+If the existing picker already uses `touch_messages(report_idle=True)`, copy only
+`controller_picker.py` to its directory. For a fresh installation, copy
+`controller_picker.py` and `touch_test.py` to the Jetson touchscreen folder.
+With the refactored runner deployed in `~/refactor`, launch the picker with
+the touchscreen adapter's serial port.
+
+```sh
+python3 ~/touchscreen/controller_picker.py /dev/ttyUSB0
+```
+
+Use `--models` or `--launcher` for a different installation. The picker uses a
+font already on the panel. Set `--font` to its font ID if needed. The panel
+should be controlled by one picker or touch test process at a time.
+
+An existing picker can add the same built-in entry by starting the launcher
+with `CONTROLLER=deterministic` and `--trigger-mode visible`, without passing a model path. For an RL entry, use
+`CONTROLLER=rl` and `MODEL=/path/to/model.npz`. The
+[deterministic runner instructions](../refactor/refactor-intercept/README.md#deterministic-controller)
+describe geometry verification and benchmark logging.

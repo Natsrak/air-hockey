@@ -163,7 +163,7 @@ class Controller:
         command = shlex.join([sys.executable, str(self.callback_script), '--home',
                               str(self.directory.parent.parent), 'tick', '--name', self.config['name']])
         args = ['--job-name=auto-' + self.config['name'], '-p', self.config['partition'],
-                '--nodes=1', '--ntasks=1', '--cpus-per-task=1', '--mem=2G',
+                '--nodes=1', '--ntasks=1', f'--cpus-per-task={self.config.get("controller_cpus", 1)}', '--mem=2G',
                 '--time=00:30:00', '--no-requeue', '--export=ALL',
                 '--mail-type=FAIL', '--mail-user=' + self.config['email'],
                 '--output=' + str(self.directory / 'controller-%j.out'),
@@ -350,6 +350,8 @@ def main(*, controller_type=Controller, configure_parser=None, registration_opti
                     parser.error(f'This campaign is already registered at {existing.parent}')
             campaign = read(root / 'campaign.json')
             extras = registration_options(parser, args) if registration_options else {}
+            if 'controller_cpus' in campaign['slurm']:
+                extras['controller_cpus'] = campaign['slurm']['controller_cpus']
             write(path, dict(name=args.name, repo=str(repo), root=str(root), email=args.email,
                              campaign_sha256=hashlib.sha256((root / 'campaign.json').read_bytes()).hexdigest(),
                              partition=campaign['slurm']['partition'], registered_at=time.time(), **extras))

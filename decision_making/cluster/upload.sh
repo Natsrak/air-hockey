@@ -9,8 +9,9 @@ if [[ $# == 3 ]]; then
     extra+=(--dry-run)
 fi
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+cd "$root"
 # No --delete: remote checkpoints/results survive uploads. Parent directory must exist.
-rsync "${extra[@]}" \
+rsync "${extra[@]}" --relative \
     --exclude='__pycache__/' --exclude='.DS_Store' --exclude='runs/' \
     --exclude='blender/' --exclude='old/' \
-    "$root/decision_making" "$1:$2/"
+    decision_making refactor/air_hockey_control "$1:$2/"
