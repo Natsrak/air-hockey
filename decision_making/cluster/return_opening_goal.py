@@ -25,6 +25,7 @@ from decision_making.rl.train_ppo import _resolve_config, make_env
 
 WORKFLOW = 'return-opening-goal'
 NEAR_MISS_WORKFLOW = 'return-opening-near-miss'
+OPENING_ONLY_WORKFLOW = 'return-opening-only'
 PARENT_SHA256 = 'cc2a6a86fbbc7f595404cfb57810944110704a0fc88cff6524b4c349e1118144'
 SEEDS = (20261311, 20261312, 20261313)
 DEV_START, TRANSFER_START = 94400000, 94410000
@@ -41,8 +42,8 @@ RATE_TOLERANCE = 1e-12
 class Design:
     seeds: tuple[int, int, int]
     offset: int
-    bonus_field: str
-    bonus: float
+    treatment_field: str
+    treatment_value: float | bool
     report_name: str
 
 
@@ -50,6 +51,8 @@ DESIGNS = {
     WORKFLOW: Design(SEEDS, 0, 'opening_goal_bonus', BONUS, 'paired-opening-goal'),
     NEAR_MISS_WORKFLOW: Design((20261321, 20261322, 20261323), 300_000,
                               'opening_near_miss_bonus', 1., 'paired-opening-near-miss'),
+    OPENING_ONLY_WORKFLOW: Design((20261341, 20261342, 20261343), 500_000,
+                                 'stop_at_first_refire', True, 'paired-opening-only'),
 }
 
 
@@ -103,7 +106,8 @@ def resolve(campaign):
     kw = parent['environment_kwargs']
     if (kw['shot_mixture'] != {'direct': .4, 'left_bank': .3, 'right_bank': .3}
             or any(kw.get(key) for key in ('opening_focus', 'opening_goal_bonus', 'opening_near_miss_bonus',
-                                           'near_miss_bonus', 'aim_bonus')) or not kw.get('refire')):
+                                           'near_miss_bonus', 'aim_bonus', 'stop_at_first_refire'))
+            or not kw.get('refire')):
         raise ValueError('Unexpected frozen control training recipe')
     smoke = campaign['workflow']['smoke_only']
     stages = {'pilot': 10} if smoke else {'validation': 300, 'test': 600}
@@ -127,7 +131,8 @@ def resolve(campaign):
 
 def build_tasks(campaign, root, stage):
     smoke = campaign['workflow']['smoke_only']
-    design = DESIGNS[campaign['workflow']['type']]
+    workflow = campaign['workflow']['type']
+    design = DESIGNS[workflow]
     common = campaign['config']
     dev = dict(evaluation_seed_start=(SMOKE_DEV if smoke else DEV_START)+design.offset,
                evaluation_episodes=10 if smoke else 100)
@@ -137,8 +142,11 @@ def build_tasks(campaign, root, stage):
             config = dict(_config_for(common, 'refire'), seed=seed)
             config['training'].update(dev, total_steps=16 if smoke else 1_000_000)
             config['early_stopping']['enabled'] = False
+            if workflow == OPENING_ONLY_WORKFLOW:
+                config['ppo']['learning_rate'] *= .5
+                config['training']['diagnostics'] = True
             if arm == 'targeted':
-                config['environment_kwargs'][design.bonus_field] = design.bonus
+                config['environment_kwargs'][design.treatment_field] = design.treatment_value
             evaluation = _config_for(common, 'refire')
             evaluation['training'].update(dev)
             tasks.append(dict(kind='train', config=config, evaluation_config=evaluation, seed=seed, condition=arm,
@@ -165,7 +173,8 @@ def build_tasks(campaign, root, stage):
 def verify_reward(config):
     """Exercise real goal crossings and the command accounting in both arms."""
     bonus = config['environment_kwargs'].get('opening_goal_bonus', 0.)
-    verify_refire(config)
+    if not config['environment_kwargs'].get('stop_at_first_refire'):
+        verify_refire(config)
     outcomes = {}
     with closing(make_env(config)) as env:
         table = env.physics.model.geom('table')
@@ -234,7 +243,37 @@ def verify_smoke(campaign, task, result):
     actor = {k: result[k] for k in ('checkpoint', 'checkpoint_sha256')}
     replayed = {f'{name}/{drill}': len(replay(_config_for(campaign['config'], drill), actor, openings))
                 for (name, openings), drill in product(campaign['suites']['pilot'].items(), DRILLS)}
-    return dict(rewards=rewards, replayed=replayed)
+    evidence = dict(rewards=rewards, replayed=replayed)
+    if campaign['workflow']['type'] == OPENING_ONLY_WORKFLOW:
+        evidence['boundary'] = verify_opening_boundary(task['config'])
+    return evidence
+
+
+def verify_opening_boundary(config):
+    """Force a would-be relaunch, including at the exact time limit."""
+    stopped = config['environment_kwargs'].get('stop_at_first_refire', False)
+    outcomes = {}
+    with closing(make_env(config)) as env:
+        table = env.physics.model.geom('table')
+        wall = table.pos[1]+table.size[1]
+        radius = env.physics.model.geom('puck_geom').size[0]
+        hold = 2*(env._center()-env.bounds[:, 0])/np.diff(env.bounds)[:, 0]-1
+        for at_limit in (False, True):
+            env.reset(seed=config['seed'])
+            env.contacted = env.rally_contacted = env.refire_armed = env.returned = True
+            env._spawn_puck((.16, wall-radius+.0005), (0., 1.))
+            if at_limit:
+                env.physics.data.time = env.episode_seconds-env.dt
+            _, reward, terminated, truncated, info = env.step(hold)
+            outcome = 'timeout' if at_limit else 'opening_rally_ended' if stopped else None
+            expected = (stopped and not at_limit, at_limit, outcome, int(not stopped and not at_limit), 0., 1, 0)
+            observed = (terminated, truncated, info['outcome'], info['refire_count'], reward,
+                        info['command_count'], info['rejected_commands'])
+            if observed != expected:
+                raise ValueError(f'Unexpected opening boundary {observed} instead of {expected}')
+            outcomes['time_limit' if at_limit else 'first_wall'] = dict(
+                terminated=terminated, truncated=truncated, outcome=outcome, relaunches=info['refire_count'])
+    return outcomes
 
 
 def rejection_pass(cells, seed=None):
@@ -300,36 +339,70 @@ def export_selected(root, actor, report_name='paired-opening-goal'):
 
 
 def report_text(result):
-    title = 'Opening near-miss fine-tuning' if result.get('diagnostic') else 'Opening-goal fine-tuning'
+    title = result.get('title', 'Opening-goal fine-tuning')
     lines = [f'# {title}', '', f'Practical win **{result["practical_win"]}**.', '',
-             'Conversion and rejection are percentages. Opening goals and net goals are per 100 episodes.',
+             'Conversion, return rate and rejection are percentages. Goals and concessions are per 100 episodes.',
              'Training arms are equally weighted across the three matched seeds.', '',
-             '| Suite and drill | Actor | Opening goals | Conversion | Net goals | Rejection |',
-             '|---|---|---:|---:|---:|---:|']
+             '| Suite and drill | Actor | Opening goals | Conversion | Return rate | Net goals | Conceded | Rejection |',
+             '|---|---|---:|---:|---:|---:|---:|---:|']
     for name, cell in result['comparisons'].items():
         if not name.endswith('/overall'):
             continue
         for arm in ('frozen', *ARMS):
             values = [cell['frozen']] if arm == 'frozen' else [pair[arm] for pair in cell['pairs'].values()]
             fields = ['undefined' if any(row[k] is None for row in values) else f'{mean(row[k] for row in values):.2f}'
-                      for k in ('opening_goals_per_100', 'conversion_pct', 'net_per_100', 'rejection_pct')]
+                      for k in ('opening_goals_per_100', 'conversion_pct', 'return_pct',
+                                'net_per_100', 'conceded_per_100', 'rejection_pct')]
             lines.append('| '+' | '.join([name.removesuffix('/overall'), arm, *fields])+' |')
     lines.extend(['', 'See the JSON report for matched seeds, shot groups, and the individual guardrails.', ''])
+    if 'training_openings' in result:
+        lines.extend(['## Opening opportunities during training', '',
+                      '| Training seed | Arm | Openings per million transitions | Completed episodes |',
+                      '|---|---|---:|---:|'])
+        for row in result['training_openings']:
+            lines.append(f'| {row["seed"]} | {row["condition"]} | {row["openings_per_million"]:.1f} | '
+                         f'{row["completed_episodes"]} |')
+        lines.append('')
     return '\n'.join(lines)
 
 
+def training_openings(candidate):
+    path = Path(candidate['run_directory'])/'training_episodes.jsonl'
+    completed = transitions = 0
+    if path.is_file():
+        with path.open() as stream:
+            for line in stream:
+                for episode in json.loads(line)['episodes']:
+                    completed += 1
+                    transitions += episode['length']
+    budget = candidate['newly_trained_steps']
+    if transitions > budget or (budget == 1_000_000 and not completed):
+        raise ValueError('Training episode logs do not agree with the transition budget')
+    # A reset after the final step counts only if the actor stepped in that episode.
+    started = completed + int(transitions < budget)
+    return dict(seed=candidate['seed'], condition=candidate['condition'], completed_episodes=completed,
+                openings=started, transitions=budget, openings_per_million=1_000_000*started/budget)
+
+
 def collect(campaign, root, stage, tasks, outputs):
+    workflow = campaign['workflow']['type']
     if stage in ('pilot', 'return-confirm'):
         result = dict(candidates=validate_training(campaign, tasks, outputs, parent_sha256=PARENT_SHA256))
+        if workflow == OPENING_ONLY_WORKFLOW:
+            result['training_openings'] = [training_openings(c) for c in result['candidates']]
         if stage == 'pilot':
             result['smoke'] = [output['smoke'] for output in outputs]
         return result
-    design = DESIGNS[campaign['workflow']['type']]
+    design = DESIGNS[workflow]
     comparisons = matched_metrics(tasks, outputs, design.seeds)
     result = dict(comparisons=comparisons, suite_sha256=campaign['suite_sha256'][stage],
                   evaluation_artifacts=outputs)
     if 'diagnostic' in campaign:
         result['diagnostic'] = campaign['diagnostic']
+        result['title'] = 'Opening near-miss fine-tuning'
+    if workflow == OPENING_ONLY_WORKFLOW:
+        result['title'] = 'Opening-only training comparison'
+        result['training_openings'] = read(root/'return-confirm/collected.json')['training_openings']
     if stage == 'validation':
         result['selected_seed'] = select(comparisons, design.seeds)
         return result
@@ -356,11 +429,13 @@ def main():
     parser.add_argument('--audit', type=Path, required=True)
     parser.add_argument('--audit-only', action='store_true')
     parser.add_argument('--smoke', action='store_true')
-    parser.add_argument('--near-miss', action='store_true')
+    variants = parser.add_mutually_exclusive_group()
+    variants.add_argument('--near-miss', action='store_true')
+    variants.add_argument('--opening-only', action='store_true')
     parser.add_argument('--diagnostic-report', type=Path)
     parser.add_argument('--output', type=Path, required=True)
     args = parser.parse_args()
-    workflow = NEAR_MISS_WORKFLOW if args.near_miss else WORKFLOW
+    workflow = OPENING_ONLY_WORKFLOW if args.opening_only else NEAR_MISS_WORKFLOW if args.near_miss else WORKFLOW
     design = DESIGNS[workflow]
     if args.audit_only:
         write(args.output, audit(args.audit, workflow))

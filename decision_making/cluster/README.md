@@ -389,6 +389,18 @@ After a passing report, use `return_opening_goal --near-miss` with a separate
 seed audit and `--diagnostic-report`. This variant pays the opening near-miss
 bonus before the refire and writes the paired opening near-miss reports.
 
+Use `return_opening_goal --opening-only` to compare normal refire training
+with training that terminates at the first would-be relaunch. Both arms use
+half the parent learning rate and the same rejection cost. Development,
+validation, and test use the normal drills. The paired report includes opening
+opportunities per million training transitions.
+
+Use `return_refire_benchmark` to compare the eleven frozen exports on shared
+openings. Its `inventory` command verifies checkpoint and NPZ provenance and
+audits seeds. Then `prepare` freezes the openings, the indexed `run` tasks
+replay each actor and condition, and `collect` writes the ranking and paired
+intervals. Prepare a separate `--smoke` run before the full replay.
+
 ## Matched position / arrival-velocity comparison
 
 The `action-interface` kind extends the existing fixed-comparison workflow. It

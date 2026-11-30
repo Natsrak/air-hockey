@@ -327,6 +327,11 @@ def _resolve_config(config: dict[str, Any], *, checkpoint=False) -> dict[str, An
     if config['environment'] == 'return_2d':
         defaults['episode_seconds'] = 6.
         raw = config.get('environment_kwargs', {})
+        if 'stop_at_first_refire' in raw:
+            flag = raw['stop_at_first_refire']
+            if type(flag) is not bool or (flag and raw.get('refire') is not True):
+                raise ValueError('stop_at_first_refire requires refire')
+            defaults['stop_at_first_refire'] = False
         for key in ('opening_goal_bonus', 'opening_near_miss_bonus'):
             if key in raw:
                 number(raw[key], key)

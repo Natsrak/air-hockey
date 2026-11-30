@@ -51,7 +51,7 @@ def resolve_campaign(path):
     if c.get('workflow', {}).get('type') == 'return-refire-focus':
         from .return_refire_focus import resolve
         return resolve(c)
-    if c.get('workflow', {}).get('type') in ('return-opening-goal', 'return-opening-near-miss'):
+    if c.get('workflow', {}).get('type') in ('return-opening-goal', 'return-opening-near-miss', 'return-opening-only'):
         from .return_opening_goal import resolve
         return resolve(c)
     scratch_match = c.get('workflow', {}).get('type') == 'match-scratch'
@@ -154,7 +154,7 @@ def build_tasks(c, root, stage):
     if c.get('workflow', {}).get('type') == 'return-refire-focus':
         from .return_refire_focus import build_tasks as build_focus_tasks
         return build_focus_tasks(c, root, stage)
-    if c.get('workflow', {}).get('type') in ('return-opening-goal', 'return-opening-near-miss'):
+    if c.get('workflow', {}).get('type') in ('return-opening-goal', 'return-opening-near-miss', 'return-opening-only'):
         from .return_opening_goal import build_tasks as build_opening_tasks
         return build_opening_tasks(c, root, stage)
     if c.get('workflow', {}).get('type') == 'match-scratch' and stage not in MATCH_STAGES:
@@ -476,7 +476,7 @@ def collect(root, stage):
         elif c.get('workflow', {}).get('type') == 'return-refire-focus':
             from .return_refire_focus import collect as collect_focus
             result = collect_focus(c, root, stage, tasks, outputs)
-        elif c.get('workflow', {}).get('type') in ('return-opening-goal', 'return-opening-near-miss'):
+        elif c.get('workflow', {}).get('type') in ('return-opening-goal', 'return-opening-near-miss', 'return-opening-only'):
             from .return_opening_goal import collect as collect_opening
             result = collect_opening(c, root, stage, tasks, outputs)
         elif c.get('workflow', {}).get('type') == 'scoring-comparison':

@@ -43,7 +43,7 @@ class Return2DEnv(Interception2DEnv):
 
     def __init__(self, *, return_bonus=.25, return_profile='legacy', aim_bonus=None,
                  near_miss_bonus=None, refire=None, opening_focus=False, opening_goal_bonus=0.,
-                 opening_near_miss_bonus=0., **kwargs):
+                 opening_near_miss_bonus=0., stop_at_first_refire=False, **kwargs):
         if return_profile not in ('legacy', 'back_wall_v1'):
             raise ValueError('Invalid return_profile')
         if type(return_bonus) not in (int, float) or not np.isfinite(return_bonus) or return_bonus < 0:
@@ -53,6 +53,9 @@ class Return2DEnv(Interception2DEnv):
         if refire is not None and (type(refire) is not bool or not self.back_wall_drill):
             raise ValueError('refire requires the back-wall return drill')
         self.refire = refire
+        if type(stop_at_first_refire) is not bool or (stop_at_first_refire and refire is not True):
+            raise ValueError('stop_at_first_refire requires refire')
+        self.stop_at_first_refire = stop_at_first_refire
         if (type(opening_goal_bonus) not in (int, float) or not np.isfinite(opening_goal_bonus)
                 or opening_goal_bonus < 0 or (opening_goal_bonus and refire is not True)):
             raise ValueError('Opening goal bonus requires refire and a finite nonnegative value')
@@ -260,10 +263,14 @@ class Return2DEnv(Interception2DEnv):
                     reward += self._wall_miss_reward(state['puck_x'], self.opening_near_miss_bonus)
                 if self.refire and self.refire_armed:
                     if state['time'] < self.episode_seconds - 1e-10:
-                        self._refire_puck(state['puck_x'])
-                        break
-                    self.outcome = 'timeout'
-                    truncated = True
+                        if not self.stop_at_first_refire:
+                            self._refire_puck(state['puck_x'])
+                            break
+                        self.outcome = 'opening_rally_ended'
+                        terminated = True
+                    else:
+                        self.outcome = 'timeout'
+                        truncated = True
                 else:
                     if self.near_miss_bonus is not None and self.contacted and before['puck_vy'] > 0:
                         self.near_miss_reward_total = self._wall_miss_reward(state['puck_x'], self.near_miss_bonus)
