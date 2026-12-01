@@ -90,6 +90,36 @@ def test_extension_resume_and_workflow(source, tmp_path):
     assert output['candidates'][0]['inherited_steps'] == 8
 
 
+def test_extension_preserves_evaluation_context(source, tmp_path, capsys):
+    old, candidate, _ = source
+    stage = 'interception-confirm'
+    evaluation_config = copy.deepcopy(candidate['config'])
+    evaluation_config['training']['evaluation_seed_start'] += 10
+    evaluation_config['training']['evaluation_episodes'] = 3
+    result = run_experiment(candidate['config'], initialization(), tmp_path / 'explicit_eval',
+                            evaluation_config=evaluation_config)
+    result.update(id=candidate['id'], score=result['metrics']['success_rate'])
+    write(old / stage / 'collected.json', campaign.training_collection(stage, [result]))
+    manifest = old / stage / 'tasks.json'
+    write(manifest, {'tasks': [{'evaluation_config': evaluation_config}]})
+
+    root = tmp_path / 'preserved_eval'
+    extensions.extend(old, stage, [0], 8, root, {'cpus': 8, 'concurrency': 0})
+    submission = capsys.readouterr().out.split()
+    assert '--cpus-per-task=8' in submission
+    assert '--array=0-0' in submission
+    task = read(root / 'extension/tasks.json')['tasks'][0]
+    assert task['evaluation_config'] == evaluation_config
+    resumed = campaign.run_task(root, 'extension', 0)['candidates'][0]
+    assert resumed['evaluation_context'] == result['evaluation_context']
+    assert resumed['newly_trained_steps'] == 4
+
+    evaluation_config['training']['evaluation_seed_start'] += 1
+    write(manifest, {'tasks': [{'evaluation_config': evaluation_config}]})
+    with pytest.raises(ValueError, match='does not match the checkpoint context'):
+        extensions.extend(old, stage, [0], 8, tmp_path / 'wrong_eval')
+
+
 def test_import_standalone(source, tmp_path):
     old, candidate, _ = source
     directory = tmp_path / 'standalone'

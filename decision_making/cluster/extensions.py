@@ -17,9 +17,11 @@ def resources(c, overrides=None, *, reset=True):
         c['slurm'] = dict(partition='compsci', cpus=2, mem_gb=8, time='1-00:00:00',
                           concurrency=1, account=None, gres=None)
     c['slurm'].update(overrides or {})
-    for key in ('cpus', 'mem_gb', 'concurrency'):
+    for key in ('cpus', 'mem_gb'):
         if type(c['slurm'][key]) is not int or c['slurm'][key] < 1:
             raise ValueError(f'{key} must be positive')
+    if type(c['slurm']['concurrency']) is not int or c['slurm']['concurrency'] < 0:
+        raise ValueError('concurrency must be nonnegative (0 leaves the array uncapped)')
     return c
 
 
@@ -69,9 +71,13 @@ def verified_candidate(candidate):
 
 def extend(from_root, from_stage, indices, total_steps, root, overrides=None):
     from .campaign import stage_result, task_status, submission_command
+    from decision_making.rl.evaluate import evaluation_context
+    from decision_making.rl.train_ppo import _resolve_config
     from_root = Path(from_root).resolve()
     old = read(from_root / 'campaign.json')
     collected = stage_result(from_root, from_stage)
+    manifest = from_root / from_stage / 'tasks.json'
+    source_tasks = read(manifest)['tasks'] if manifest.exists() else []
     if not indices or len(set(indices)) != len(indices) or any(i < 0 for i in indices):
         raise ValueError('Select distinct nonnegative task indices')
     by_id = {x['id']: x for x in collected['candidates']}
@@ -90,9 +96,22 @@ def extend(from_root, from_stage, indices, total_steps, root, overrides=None):
             raise ValueError('Only 2D interception, return and match extensions are supported')
         kinds.add({'interception_2d': 'interception', 'return_2d': 'return', 'match_2d': 'match'}[environment])
         selected.append(copy.deepcopy(candidate))
-        tasks.append(dict(kind='train', config=config, selected_from=key,
+        task = dict(kind='train', config=config, selected_from=key,
             initialization=dict(mode='resume', source=str(Path(candidate['checkpoint']).resolve()),
-                source_sha256=candidate['checkpoint_sha256'], source_candidate=candidate)))
+                source_sha256=candidate['checkpoint_sha256'], source_candidate=candidate))
+        source_task = source_tasks[index] if index < len(source_tasks) else {}
+        evaluation_config = source_task.get('evaluation_config')
+        if evaluation_config is None and not manifest.exists() and state.get('evaluation_context') is not None:
+            # Imported runs have no task manifest but can retain the trainer input.
+            saved_evaluation = Path(candidate['run_directory']) / 'evaluation_config.json'
+            if saved_evaluation.is_file():
+                evaluation_config = read(saved_evaluation)
+        context = evaluation_context(_resolve_config(evaluation_config)) if evaluation_config is not None else None
+        if context != state.get('evaluation_context'):
+            raise ValueError(f'{key}: evaluation configuration does not match the checkpoint context')
+        if evaluation_config is not None:
+            task['evaluation_config'] = evaluation_config
+        tasks.append(task)
     if len(kinds) != 1:
         raise ValueError('An extension must contain a single environment')
     c = resources(copy.deepcopy(old), overrides)

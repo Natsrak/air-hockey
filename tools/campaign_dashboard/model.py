@@ -7,7 +7,7 @@ import posixpath
 import shlex
 from pathlib import PurePosixPath as Path
 import tempfile
-from .collect import INCOMING_METRIC, PATRICKS_METRIC
+from .collect import INCOMING_METRIC, PATRICKS_METRIC, TRAINING_METRICS
 
 METRICS = ('success_rate', 'mean_return', 'successful_return_rate', 'win_rate',
            'goal_scored_rate', 'goal_conceded_rate', 'command_rejection_rate',
@@ -18,14 +18,14 @@ METRICS = ('success_rate', 'mean_return', 'successful_return_rate', 'win_rate',
            'post_refire_concession_rate', 'post_refire_timeout_rate', 'post_refire_wall_rate',
            'mean_score_difference', 'draw_rate', 'loss_rate', 'scoreless_draw_rate', 'timeout_rate', 'raw_std_min', 'raw_std_max',
            'training_mean_task_reward_total', 'training_mean_rejection_penalty_total',
-           'mean_path_length_m', 'mean_stationary_seconds', 'mean_contact_count') + tuple(
+           'mean_path_length_m', 'mean_stationary_seconds', 'mean_contact_count') + TRAINING_METRICS + tuple(
                label + '_duration_' + metric for label in ('requested', 'accepted')
                for metric in ('count', 'min_s', 'p50_s', 'p95_s', 'max_s'))
 STAGES = ['pilot', 'interception-search', 'interception-confirm', 'parents',
           'return-search', 'return-confirm', 'pool', 'test', 'match-pilot',
           'match-search', 'match-confirm', 'match-pool', 'match-test',
           'bridge-train', 'bridge-evaluation', 'experiment-match',
-          'experiment-validation', 'experiment-test']
+          'experiment-validation', 'experiment-test', 'extension']
 
 def is_metric(key):
     return key in METRICS or INCOMING_METRIC.match(key) is not None or PATRICKS_METRIC.match(key) is not None
@@ -339,6 +339,7 @@ def normalize(bundle):
                     initialization=training_result.get('initialization', metadata.get('initialization', run_config.get('initialization'))),
                     revision=metadata.get('revision') or config.get('code_fingerprint'),
                     rows=sampled, config=run_config,condition=training_result.get('condition'),
+                    selected_from=training_result.get('selected_from'),
                     recipe_id=training_result.get('recipe_id'),parent_recipe_id=training_result.get('parent_recipe_id'),
                     pipeline_id=training_result.get('pipeline_id'),seed_role=training_result.get('seed_role'),
                     comparison_views=training_result.get('comparison_views',[]),
@@ -388,6 +389,10 @@ def normalize(bundle):
             elif any(s['failed'] for s in stages):status='failed'
             elif stages and all(s['collected'] for s in stages) and len(stages)==len(config['workflow']['stages']):status='complete'
             else:status='prepared'
+        if config.get('workflow', {}).get('type') == 'extension' and not related_jobs and not state:
+            extension = next((s for s in stages if s['name'] == 'extension'), {})
+            status = ('complete' if extension.get('collected') else 'failed' if extension.get('failed')
+                      else 'prepared')
         from datetime import datetime
         started = registration.get('registered_at')
         elapsed = max(0, datetime.fromisoformat(bundle['collected_at']).timestamp() - started) if isinstance(started, (int, float)) else None

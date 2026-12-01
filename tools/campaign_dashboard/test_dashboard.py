@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from .app import Dashboard, export_data, render
+from .app import Dashboard, artifact_index, export_data, merge_artifacts, render
 from .collect import collect
 from .model import normalize, load_journal, job_root
 
@@ -103,10 +103,50 @@ class DashboardTests(unittest.TestCase):
             self.assertLessEqual(len(rows),75)
             self.assertEqual([int(r['environment_steps']) for r in rows if r['success_rate']],list(range(0,1001,100)))
             self.assertEqual((rows[0]['environment_steps'],rows[-1]['environment_steps']),('0','1000'))
+            self.assertEqual(rows[-1]['actor_loss'], '0.2')
             self.assertEqual(result['curve_sampling'][str(root/'metrics.csv')]['source_rows'],1001)
             self.assertEqual((root/'metrics.csv').read_bytes(),source.encode())
             self.assertEqual(json.loads(result['files'][str(root/'collected.json')]),bulk)
             self.assertFalse(result['warnings'])
+
+    def test_incremental_collection_reuses_legacy_cache_and_merges_new_curves(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            old = base / 'previous/decision_making/runs/original'
+            root = base / 'group/followup/decision_making/runs/extended'
+            old.mkdir(parents=True)
+            (old / 'campaign.json').write_text('{}')
+            (old / 'report.json').write_text('{"previous": true}')
+            config = {'search_directories': [tmp]}
+            with patch('tools.campaign_dashboard.collect.subprocess.run') as scheduler:
+                scheduler.return_value.returncode = 0
+                scheduler.return_value.stdout = '{"jobs":[]}'
+                cached = collect(config)
+                cached.pop('fingerprints')  # Read caches created before incremental refresh.
+                run = root / 'extension/task_0000/attempt_0000/training/runs/continued'
+                run.mkdir(parents=True)
+                (root / 'campaign.json').write_text('{"workflow":{"type":"extension"}}')
+                (root / 'extension/tasks.json').write_text(json.dumps({'tasks': [{}], 'padding': 'x'*5_000_001}))
+                (root / 'extension/collected.json').write_text('{"candidates":[]}')
+                curve = run / 'metrics.csv'
+                curve.write_text('environment_steps,mean_return,mean_episode_return,actor_loss,critic_loss\n'
+                                 '1000001,0.4,0.2,0.1,0.3\n')
+                delta = collect(config, artifact_index(cached))
+                self.assertFalse(delta['warnings'])
+                self.assertNotIn(str(old / 'report.json'), delta['files'])
+                self.assertIn(str(old / 'report.json'), delta['fingerprints'])
+                merged = merge_artifacts(cached, delta)
+                campaign = next(c for c in normalize(merged)['campaigns'] if c['name'] == 'extended')
+                self.assertEqual(campaign['status'], 'complete')
+                self.assertEqual(campaign['runs'][0]['rows'][0], dict(environment_steps=1000001,
+                    mean_return=.4, mean_episode_return=.2, actor_loss=.1, critic_loss=.3))
+                self.assertFalse(collect(config, artifact_index(merged))['files'])
+                curve.write_text(curve.read_text() + '1000002,0.5,0.1,0.1,0.2\n')
+                (old / 'report.json').write_text('{')
+                delta = collect(config, artifact_index(merged))
+                self.assertEqual(set(delta['files']), {str(curve)})
+                key = str(old / 'report.json')
+                self.assertEqual(merge_artifacts(merged, delta)['files'][key], cached['files'][key])
 
     def bundle(self):
         root = '/cluster/corrected_demo_campaign'

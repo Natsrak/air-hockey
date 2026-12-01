@@ -267,14 +267,13 @@ def expand_trials(tasks, seed):
 
 def submission_command(root, stage, count, c):
     s = c['slurm']
-    if c.get('workflow', {}).get('type') == 'patricks-env':
-        from .patricks_campaign import resources
-        s = resources(c, root, stage)
     throttle = f'%{s["concurrency"]}' if s['concurrency'] else ''
     job_name = ''.join(ch if ch.isalnum() or ch in '-_' else '_' for ch in (Path(root).name+'-'+stage))
     command = ['sbatch', '--job-name='+job_name, '--output=slurm-%x-%A_%a.out', '-p', s['partition'], f'--cpus-per-task={s["cpus"]}',
-               f'--mem={s["mem_gb"]}G', f'--time={s["time"]}',
+               f'--mem={s["mem_gb"]}G',
                f'--array=0-{count-1}{throttle}']
+    if s.get('time'):
+        command.append(f'--time={s["time"]}')
     if s.get('account'):
         command += ['--account', s['account']]
     if s.get('gres'):

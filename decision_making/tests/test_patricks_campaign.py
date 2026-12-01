@@ -23,7 +23,7 @@ def test_search_confirmation_and_evaluation_resources(tmp_path):
                     evaluation=dict(validation=dict(seed_start=100, episodes=300),
                                     test=dict(seed_start=1000, episodes=600)),
                     slurm=dict(cpus=8, controller_cpus=8, partition='compsci', mem_gb=16,
-                               time='04:00:00', concurrency=4))
+                               time=None, concurrency=0))
 
     assert len(patricks_campaign.build_tasks(manifest, tmp_path, 'pilot')) == 4
     search = patricks_campaign._search(manifest)
@@ -49,6 +49,7 @@ def test_search_confirmation_and_evaluation_resources(tmp_path):
     for stage in patricks_campaign.STAGES:
         command = campaign.submission_command(tmp_path, stage, 4, manifest)
         assert '--cpus-per-task=8' in command
+        assert '--time=' not in command
 
     wrong = deepcopy(manifest)
     wrong['slurm']['cpus'] = 2

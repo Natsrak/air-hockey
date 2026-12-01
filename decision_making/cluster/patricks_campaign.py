@@ -2,7 +2,6 @@
 import argparse
 from copy import deepcopy
 from itertools import combinations
-from math import ceil
 from pathlib import Path
 from statistics import mean
 
@@ -40,7 +39,7 @@ def configuration(bundle, *, smoke=False):
         evaluation=dict(validation=dict(seed_start=VALIDATION_START, episodes=300),
                         test=dict(seed_start=TEST_START, episodes=600),
                         probe_limit=1, bootstrap_samples=1000),
-        slurm=dict(partition='compsci', cpus=8, controller_cpus=8, mem_gb=16, time='04:00:00', concurrency=4))
+        slurm=dict(partition='compsci', cpus=8, controller_cpus=8, mem_gb=16, time=None, concurrency=0))
 
 
 def resolve(campaign):
@@ -181,27 +180,6 @@ def build_tasks(campaign, root, stage):
         if checksum(winner['checkpoint']) != winner['checkpoint_sha256']:
             raise ValueError('Frozen winner checkpoint changed before test')
     return _evaluation_tasks(campaign, previous['candidates'], stage)
-
-
-def resources(campaign, root, stage):
-    """Size later allocations using the slowest finished pilot of the four modes."""
-    slurm = dict(campaign['slurm'])
-    pilot_path = Path(root) / 'pilot/collected.json'
-    if stage == 'pilot' or not pilot_path.exists():
-        return slurm
-    timing = read(pilot_path)['timing']
-    if stage in ('return-search', 'return-confirm'):
-        steps = SEARCH_STEPS if stage == 'return-search' else CONFIRM_STEPS
-        # The smallest rollout size gives the highest evaluation frequency.
-        evaluations = ceil(steps / (1024 * 32)) + 3
-        estimate = steps * timing['seconds_per_transition'] + evaluations * timing['evaluation_seconds']
-    else:
-        estimate = campaign['evaluation'][stage]['episodes'] / 64 * timing['evaluation_seconds']
-    minutes = max(30, ceil(2 * estimate / 60))
-    slurm['time'] = f'{minutes // 60:02d}:{minutes % 60:02d}:00'
-    if timing['pilot_elapsed_seconds'] >= 600:
-        slurm['concurrency'] = min(slurm['concurrency'], 2)
-    return slurm
 
 
 def evaluate_goal_cover(task, attempt, device):

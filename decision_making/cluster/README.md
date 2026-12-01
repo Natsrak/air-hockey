@@ -271,7 +271,8 @@ python3 "$CONTROLLER_HOME/controller.py" start --name "$name" \
 
 The controller runs pilots, 54 paired search trials, 18 confirmation runs,
 validation, and held-out testing. All jobs, including controller callbacks,
-request eight CPUs. To retry an index, use the stage's printed `sbatch` command
+request eight CPUs. Slurm manages array concurrency and uses the partition's
+default wall time. To retry an index, use the stage's printed `sbatch` command
 with `--array=INDEX` and append `--retry` to the script arguments. Keep
 `--cpus-per-task=8` and check the previous attempt's scheduler state first.
 Use `--smoke` with a separate root for the four short workflow checks.

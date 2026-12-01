@@ -18,6 +18,12 @@ PRINT_DECISIONS="false"
 PADDLE_ONLY="true"  # Show paddle updates, READY, and faults. False restores routine output.
 
 root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+# Older Jetson installs may retain a settings block without newer variables.
+: "${CONTROLLER:=rl}" "${MODEL:=$HOME/models/xy_i05_seed202.npz}"
+: "${PORT=auto}" "${CAMERA=/dev/video0}" "${SECONDS_TO_RUN=0}"
+: "${TRIGGER_MODE=}" "${TRIGGER_Y_MM=}" "${GOAL_DIRECTED_SPEED_M_S=}" "${CAMERA_INTERCEPT_TIMING=}"
+: "${CLAMP_TO_WORKSPACE=false}" "${PREVIEW=false}" "${PRINT_DECISIONS=false}" "${PADDLE_ONLY=true}"
+
 case "$CONTROLLER" in
     rl)
         if [[ "$MODEL" != /* ]]; then

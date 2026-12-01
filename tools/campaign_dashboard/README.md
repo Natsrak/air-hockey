@@ -35,11 +35,14 @@ Run that command in a terminal, complete your normal login/MFA, and retry refres
 It creates a reusable control connection with a one-hour idle lifetime. The control
 socket is in the local cache; SSH credentials are not written to dashboard files.
 
-Refresh reads small artifacts using standard-library Python on the login node and
-queries `squeue`. Nothing is installed or written remotely. A failed refresh keeps
-the previous snapshot. Unavailable scheduler information, unreadable artifacts, and
-partial JSON documents are reported as collection notes. Large artifacts are skipped
-with a warning (5 MB per ordinary file, 24 MB per journal, 180 MB total cap).
+Refresh finds campaigns and queries `squeue` using standard-library Python on the
+login node. It only transfers new or changed artifacts and merges them with the
+local cache, so archived results remain available. A failed refresh keeps the
+previous snapshot. Collection notes report unavailable scheduler information,
+incomplete writes, and files above the size limit. Limits are 128 MB for campaign
+manifests and reports, 24 MB for journals and curves, and 5 MB for other artifacts.
+If a refresh reaches the 512 MB transfer limit, the next refresh picks up the
+deferred artifacts.
 
 Local cache files are ignored by Git under `.campaign-dashboard/`. They include raw
 artifact copies with internal paths; **share the exported HTML, not the raw cache**.
@@ -52,6 +55,8 @@ Without account settings, cached viewing, bundle imports, and exports still work
 
 - **Campaigns:** stage/task progression, captured scheduler status, reasons for stops,
   architecture and simulator labels, CSV learning curves, and run provenance.
+  In **Training curves**, use `mean_return` for evaluation return,
+  `mean_episode_return` for rollout return, and `actor_loss` or `critic_loss` for PPO losses.
 - **Historical results:** separate development, validation, and test records. Scoring
   sensor variants and all seeds remain separate. Missing data is never treated as zero.
 - **Optuna sweep explorer:** existing journals are replayed locally using Optuna public
