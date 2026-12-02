@@ -79,6 +79,34 @@ EfficientNet example, each job activates the project's Python environment
    bundle. Add alternate controller installations to `controller_homes` to
    see their registrations.
 
+### Reuse an authenticated Duke CS connection
+
+From a local terminal, replace `YOUR_NETID` with your NetID and authenticate once
+with Duke Duo. This creates a private SSH control socket on your Mac. SSH keeps
+the connection available for an hour of idle time.
+
+```bash
+ssh -MNf -S ~/.ssh/ece459.sock -o ControlPersist=1h YOUR_NETID@login.cs.duke.edu
+ssh -S ~/.ssh/ece459.sock -O check YOUR_NETID@login.cs.duke.edu
+```
+
+Use the same socket for scripted commands and checkpoint transfers. Batch mode
+makes a command fail quickly if it cannot authenticate. If the control check
+fails, reconnect from your terminal and complete Duo again.
+
+```bash
+ssh -S ~/.ssh/ece459.sock -o BatchMode=yes YOUR_NETID@login.cs.duke.edu 'squeue -u "$USER"'
+scp -o "ControlPath=$HOME/.ssh/ece459.sock" -o BatchMode=yes \
+  YOUR_NETID@login.cs.duke.edu:/absolute/path/to/checkpoint.pt /local/destination/
+ssh -S ~/.ssh/ece459.sock -O exit YOUR_NETID@login.cs.duke.edu
+```
+
+Use the login node for scheduler commands, reports, and transfers. Slurm runs
+training and evaluation on compute nodes. For stages that advance after you
+disconnect, see the [campaign controller](../../tools/campaign_automation/README.md).
+The [dashboard](../../tools/campaign_dashboard/README.md) supports its own
+reusable SSH connection for read-only refreshes.
+
 ## Manual upload with an explicit host and path
 
 Use this path for manual training or a sweep. At Duke, substitute your SSH login

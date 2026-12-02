@@ -100,6 +100,9 @@ class InterceptionEnv(gym.Env):
         return any({c.geom1, c.geom2} == {self.puck_geom, self.mallet_geom}
                    and c.dist <= 0 for c in self.physics.data.contact)
 
+    def _contact_bonus(self, shot_result):
+        return 0.
+
     def _info(self, accepted=True):
         s = self.physics.get_state()
         return {'outcome': self.outcome, 'is_success': self.outcome == 'contact',
@@ -213,14 +216,18 @@ class InterceptionEnv(gym.Env):
                 outcome = ('contact' if self._contact() else
                            'miss' if self._miss(s) else
                            'timeout' if s['time']-self.shot_started >= (
-                               self.shot_seconds if self.continuous else self.episode_seconds)-1e-10
+                               self.shot_seconds if self.continuous else
+                               self.shot_metadata.get('episode_seconds', self.episode_seconds))-1e-10
                            else None)
                 if outcome is not None:
                     self.outcome = outcome
                     self.shot_counts[outcome] += 1
-                    self.shot_results.append({'shot_type': self.shot_metadata['shot_type'],
-                                              'outcome': outcome})
+                    shot_result = {'shot_type': self.shot_metadata['shot_type'],
+                                   'outcome': outcome}
+                    self.shot_results.append(shot_result)
                     reward += {'contact': 1., 'miss': -1., 'timeout': 0.}[outcome]
+                    if outcome == 'contact':
+                        reward += self._contact_bonus(shot_result)
                     if self.continuous:
                         self.mode = 'recover'
                         self.next_shot_at = s['time']+self.np_random.uniform(*self.recovery_delay)

@@ -1,0 +1,23 @@
+{
+  "feeds": 600,
+  "contacts": 579,
+  "contact_rate": 0.965,
+  "unmeasured_contacts": 4,
+  "contacts_after_three_seconds": 0,
+  "timeouts": 10,
+  "opponentward_returns": 365,
+  "opponentward_return_rate": 0.6083333333333333,
+  "strong_returns": 38,
+  "strong_return_rate": 0.06333333333333334,
+  "projected_goal_mouth_hits": 11,
+  "outgoing_vy_m_s": {
+    "p25": 0.34697597337693636,
+    "median": 0.711543958613325,
+    "p75": 1.1430321312185512
+  },
+  "outgoing_speed_m_s": {
+    "p25": 0.8720695557704202,
+    "median": 1.1688399518950812,
+    "p75": 1.5038901809594873
+  }
+}
