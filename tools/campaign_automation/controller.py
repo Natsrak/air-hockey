@@ -85,11 +85,14 @@ def matches(job, config, stage):
 
 def fingerprint(repo):
     files = {}
-    for folder in ('cluster', 'rl', 'physics', 'hardware'):
-        for path in sorted((Path(repo) / 'decision_making' / folder).rglob('*')):
+    folders = ('decision_making/cluster', 'decision_making/rl', 'decision_making/physics',
+               'decision_making/hardware', 'refactor/air_hockey_control')
+    for folder in folders:
+        source = Path(repo) / folder
+        for path in sorted(source.rglob('*')):
             # Match experiments.code_fingerprint: exported staging is generated
             # data, not source, and must not invalidate a running controller.
-            if folder == 'hardware' and 'testable_models' in path.relative_to(Path(repo)/'decision_making'/folder).parts:
+            if folder == 'decision_making/hardware' and 'testable_models' in path.relative_to(source).parts:
                 continue
             if path.is_file() and path.suffix in ('.py', '.xml', '.json', '.stl'):
                 files[str(path.relative_to(repo))] = hashlib.sha256(path.read_bytes()).hexdigest()
