@@ -13,6 +13,7 @@ import numpy as np
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
+sys.path.insert(0, str(ROOT))
 sys.path.extend(str(ROOT / name) for name in ('refactor-vision', 'refactor-movement', 'refactor-homing'))
 
 import homing
@@ -20,6 +21,9 @@ import movement
 from policy import Policy, PuckTracker, PuckCoast
 import vision
 from worker import Controller, MotionFault
+from air_hockey_control.planner import MIN_MOVE_S, PlanningTimeout, clears_puck, predict
+from air_hockey_control.runtime import Deterministic
+from air_hockey_control.scoring import ScoreTrials, open_source
 
 
 class CameraFault(RuntimeError):
@@ -106,11 +110,14 @@ def contact_time(puck, target, radius, horizon):
 
 
 def run_trials(args, policy, execution, camera, profile, settings, controller, emit, deadline,
-               park_timeout):
+               park_timeout, score=None, watchdog_s=.12):
     m = policy.meta
+    play = policy.play(execution) if isinstance(policy, Deterministic) else None
     table = settings['table']
     center = [policy.mid, execution['defense_y']] if policy.is_2d else policy.mid
     min_y_m = 0. if policy.is_2d else m['defense_y'] + .100
+    visible_y_m = min(args.trigger_y_mm, args.visible_return_y_mm) / 1000
+    return_y_m = args.visible_return_y_mm / 1000
     matrix = vision.tracking_matrix(profile['matrix'], args.downsample)
     hsv = vision.detector_settings(settings['hsv'], args.downsample)
     policy_move_options = {}
@@ -124,17 +131,27 @@ def run_trials(args, policy, execution, camera, profile, settings, controller, e
     start = time.monotonic()
     shot_start = hold_until = centering_since = None
     search_until = None
+    trial_horizon = args.trial_seconds if score else m['episode_seconds']
     search_sent = False
     armed = False
     next_decision = start
+    planning_budget = min(.075, .60 * watchdog_s)
+    center_goal_only = False
+    next_planning_notice = start
     while time.monotonic() < deadline:
         if controller:
             controller.heartbeat()
         frame = read_frame(camera, args.downsample)
+        if score:
+            score.tick(time.monotonic())
         now, received = time.monotonic(), camera.received
         if controller:
             controller.check()
             for event in controller.drain_events():
+                if play:
+                    if event['event'] in ('move_rejected', 'camera_timing_skipped'):
+                        play.rejected()
+                    event['controller'] = 'deterministic'
                 emit(**event)
         if now-received > camera.max_age_s:
             raise CameraFault('Camera frame too old')
@@ -149,7 +166,10 @@ def run_trials(args, policy, execution, camera, profile, settings, controller, e
             if controller:
                 # A pending policy MOVE may temporarily prevent queuing center.
                 controller.target(center)
-            if controller is None or controller.settled_at(center, now):
+            if ((controller is None or controller.settled_at(center, now))
+                    and (score is None or score.active is None)):
+                if play:
+                    play.reset()
                 tracker = PuckTracker()
                 coast = PuckCoast(args.tracking_grace_ms/1000.)
                 shot_start = hold_until = centering_since = None
@@ -159,12 +179,16 @@ def run_trials(args, policy, execution, camera, profile, settings, controller, e
                      message=('waiting for reliable visible puck' if args.control_when_visible
                               else 'waiting for incoming puck' if args.start_on_approach
                               else 'return puck beyond trigger'))
+                if not args.continuous:
+                    break
                 continue
             continue
         if hold_until is not None:
             if now >= hold_until:
                 emit(event='trial_complete', outcome='unmeasured', reason='final_target_hold_finished')
-                if not args.continuous:
+                if score:
+                    score.release(now)
+                if not args.continuous and score is None:
                     break
                 centering_since = now
                 shot_start = None
@@ -176,6 +200,8 @@ def run_trials(args, policy, execution, camera, profile, settings, controller, e
             raise CameraFault(str(error)) from error
         puck = tracker.update(received, reading['puck_xy_m'])
         measured_puck = puck
+        if play:
+            play.observe(measured_puck, received)
         estimated, tracking_age = coast.update(received, measured_puck)
         if shot_start is not None and puck is None:
             puck = estimated
@@ -186,7 +212,7 @@ def run_trials(args, policy, execution, camera, profile, settings, controller, e
         if now-received > camera.max_age_s:
             raise CameraFault('Puck observation became stale during processing')
         if shot_start is not None and puck is None:
-            if (args.control_when_visible and policy.is_2d and controller and args.occlusion_search_mm
+            if (not play and args.control_when_visible and policy.is_2d and controller and args.occlusion_search_mm
                     and tracking_age is not None and tracking_age >= args.tracking_grace_ms/1000):
                 if search_until is None:
                     search_until = now + .5  # Wait briefly for the previous MOVE to settle.
@@ -202,7 +228,9 @@ def run_trials(args, policy, execution, camera, profile, settings, controller, e
                     continue
             emit(event='trial_lost', outcome='unmeasured', reason='tracking_unavailable',
                  tracking_age_ms=None if tracking_age is None else tracking_age*1000)
-            if not args.continuous:
+            if score:
+                score.release(now)
+            if not args.continuous and score is None:
                 break
             # Stop policy updates; let the last accepted plan finish or be
             # replaced by the existing bounded return-to-center operation.
@@ -221,29 +249,43 @@ def run_trials(args, policy, execution, camera, profile, settings, controller, e
                 search_until, search_sent = None, False
             if puck[1] >= args.trigger_y_mm/1000+.005:
                 armed = True
-            incoming = measured_puck is not None and puck[3] < -.04
-            eligible_start = (puck[1] <= min(args.trigger_y_mm, args.visible_return_y_mm)/1000
-                              if args.control_when_visible
+            stalled = play is not None and play.is_stalled(received)
+            incoming = measured_puck is not None and puck[3] < -.04 and not stalled
+            # Deterministic visible mode plans on incoming pucks across the rink.
+            # Its stationary-puck staging still starts in the defensive area.
+            visible_eligible = puck[1] <= visible_y_m or (play is not None and incoming)
+            eligible_start = (visible_eligible if args.control_when_visible
                               else incoming and (args.start_on_approach or
                                    (armed and puck[1] <= args.trigger_y_mm/1000)))
             if shot_start is None and measured_puck is not None and eligible_start:
                 shot_start = received
                 centering_since = None
                 next_decision = now
-                emit(event='shot_started', monotonic_s=shot_start)
+                center_goal_only = False
+                if score:
+                    score.start(shot_start)
+                emit(event='shot_started', monotonic_s=shot_start,
+                     **({'initial_puck': measured_puck.tolist()} if play or score else {}))
             if shot_start is not None:
                 elapsed = now-shot_start
                 if (args.control_when_visible and measured_puck is not None
-                        and measured_puck[1] > args.visible_return_y_mm/1000):
+                        and measured_puck[1] > return_y_m
+                        and (play is None or (measured_puck[3] > .04 and not stalled))):
                     emit(event='trial_complete', outcome='unmeasured', reason='puck_past_return_line',
                          return_y_mm=args.visible_return_y_mm)
+                    if score:
+                        score.release(now)
                     centering_since, shot_start = now, None
                     emit(event='returning_to_center', target_x_m=policy.mid)
                     continue
-                if not args.control_when_visible and (elapsed >= m['episode_seconds'] or puck[3] >= 0
-                        or (policy.is_2d and puck[1] < execution['y_min']-m['contact_radius'])):
+                if (((play or score) and elapsed >= trial_horizon) or
+                        (not args.control_when_visible and (elapsed >= trial_horizon
+                         or (not play and puck[3] >= 0)
+                         or (policy.is_2d and puck[1] < execution['y_min']-m['contact_radius'])))):
                     emit(event='trial_complete', outcome='unmeasured', reason=('behind_workspace' if policy.is_2d and puck[1] < execution['y_min']-m['contact_radius'] else 'horizon_or_outgoing_puck'))
-                    if not args.continuous:
+                    if score:
+                        score.release(now)
+                    if not args.continuous and score is None:
                         break
                     centering_since = now
                     shot_start = None
@@ -253,8 +295,7 @@ def run_trials(args, policy, execution, camera, profile, settings, controller, e
                     hold_until = now+min(.5, (puck[1]-m['defense_y'])/max(.04, -puck[3])+.10)
                     emit(event='holding_final_target', until_monotonic_s=hold_until)
                     continue
-                if (args.control_when_visible
-                        and puck[1] > min(args.trigger_y_mm, args.visible_return_y_mm)/1000):
+                if args.control_when_visible and not visible_eligible:
                     # Keep tracking, but wait for a measurement before ending the trial.
                     continue
                 if now >= next_decision:
@@ -267,6 +308,36 @@ def run_trials(args, policy, execution, camera, profile, settings, controller, e
                     else:
                         mallet = (policy.mid, m['defense_y'], 0., 0.)
                         reference = (policy.mid, 0., policy.mid, 0.)
+                    if play:
+                        if measured_puck is not None:
+                            settled = (lambda target: controller.settled_at(target, now)) if controller else lambda _: False
+                            lead = args.camera_timing_lead_ms / 1000 if controller else 0.
+                            planning_reserve = min(.015, m['control_period']/3) if controller else 0.
+                            if controller:
+                                controller.heartbeat()
+                            fresh_until = received + camera.max_age_s
+                            # Leave time for the final collision check and the serial worker.
+                            plan_until = min(now + planning_budget, fresh_until - .010)
+                            try:
+                                decision = play.decide(measured_puck, mallet, received, now,
+                                                       lead + planning_reserve,
+                                                       min(1.5, trial_horizon - elapsed), settled,
+                                                       deadline=plan_until, center_only=center_goal_only)
+                                if time.monotonic() >= plan_until:
+                                    raise PlanningTimeout()
+                            except PlanningTimeout:
+                                finished = time.monotonic()
+                                center_goal_only = True
+                                if finished >= next_planning_notice:
+                                    emit(event='deterministic_plan_skipped', reason='planning_budget_exhausted',
+                                         planning_ms=(finished-now)*1000,
+                                         frame_age_ms=(finished-received)*1000)
+                                    next_planning_notice = finished + 1.
+                                continue
+                            finished = time.monotonic()
+                            log_deterministic_decision(decision, play, controller, args, now, received,
+                                                       finished, measured_puck, emit, fresh_until=fresh_until)
+                        continue
                     observation = policy.observation(puck, mallet, reference, elapsed)
                     inference_start = time.monotonic()
                     action = policy.predict(observation)
@@ -310,12 +381,57 @@ def run_trials(args, policy, execution, camera, profile, settings, controller, e
                     emit(**entry)
 
 
+def log_deterministic_decision(decision, play, controller, args, now, received, finished, puck, emit,
+                               fresh_until=math.inf):
+    fields = dict(event='decision', controller='deterministic', monotonic_s=now,
+                  planning_ms=(finished - now) * 1000, frame_age_ms=(now-received) * 1000,
+                  queued=False, puck_stalled=play.is_stalled(received))
+    if time.monotonic() >= fresh_until:
+        fields['timing_skipped'] = 'stale_observation'
+        emit(**fields)
+        return
+    if decision is not None:
+        candidate, index, contact_at = decision
+        move = candidate.moves[index]
+        lead = args.camera_timing_lead_ms / 1000
+        if contact_at is not None:
+            deadline = contact_at - lead
+            duration = deadline - finished
+            if controller and duration >= MIN_MOVE_S:
+                mallet, _ = controller.snapshot(finished)
+                path = play.planner.preview(mallet, move.target, move.velocity, duration)
+                legs = predict(play.planner.table, puck, candidate.contact_s)
+                if path is not None and clears_puck(path, finished - received + lead, duration,
+                                                     legs, play.planner.table.contact_radius):
+                    if time.monotonic() < fresh_until:
+                        fields['queued'] = controller.target((*move.target, *move.velocity),
+                                                             arrival_deadline=deadline)
+                    else:
+                        fields['timing_skipped'] = 'stale_observation'
+        else:
+            # Pico reserves a few milliseconds to hand off before starting the cubic.
+            duration = move.duration + .005
+            if controller:
+                fields['queued'] = controller.target((*move.target, *move.velocity),
+                                                     arrival_duration=duration)
+        if fields['queued']:
+            play.sent(candidate, index, contact_at, finished, puck, received)
+        move_kind = ('stage' if index < len(candidate.moves) - 1
+                     else 'block' if candidate.family == 'block' else 'goal_strike')
+        fields.update(shot_family=candidate.family, move_kind=move_kind, waypoint=index,
+                      target_x_m=move.target[0],
+                      target_y_m=move.target[1], strike_velocity_m_s=move.velocity,
+                      path_m=candidate.path_m, predicted_contact_monotonic_s=contact_at,
+                      requested_duration_s=max(0., duration))
+    emit(**fields)
+
+
 class Diagnostics:
     PADDLE_ONLY_EVENTS = {
         'ready', 'trial_aborted', 'motion_fault', 'motion_paused', 'stop_failed',
         'waiting_for_pico_usb', 'pico_usb_lost', 'pico_usb_restored', 'session_failed',
         'automatic_rehome', 'automatic_rehome_complete', 'puck_search_started',
-        'puck_search_reacquired',
+        'puck_search_reacquired', 'score_source_error', 'trial_score', 'deterministic_plan_skipped',
     }
 
     def __init__(self, path, print_decisions, paddle_only=False):
@@ -338,7 +454,12 @@ class Diagnostics:
             show = count == 1 or count % 25 == 0
             fields['count_for_reason'] = count
         if self.paddle_only:
-            show = (event in self.PADDLE_ONLY_EVENTS
+            deterministic_motion = fields.get('controller') == 'deterministic' and (
+                (event == 'decision' and fields.get('queued'))
+                or (event == 'accepted' and fields.get('arrival_speed_m_s', 0.) > 0.)
+                or (event == 'move_rejected' and show)
+            )
+            show = (deterministic_motion or event in self.PADDLE_ONLY_EVENTS
                     or (event == 'home_status' and fields['reply'].get('status') == 'ERROR')
                     or (event == 'ready_for_next_trial' and 'recovered_from' in fields))
         if not show and self.log is None:
@@ -350,7 +471,8 @@ class Diagnostics:
                 timing = ' · camera timing' if fields.get('camera_intercept_timing') else ''
                 line = (f'return line {fields["visible_return_y_mm"]:g} mm' if fields['trigger_mode'] == 'visible'
                         else f'trigger {fields["trigger_y_mm"]:g} mm')
-                print(f'READY · {Path(fields["model"]).name} · {fields["trigger_mode"]} '
+                selected = Path(fields['model']).name if fields.get('model') else 'Deterministic'
+                print(f'READY · {selected} · {fields["trigger_mode"]} '
                       f'· {line}{timing}', flush=True)
             else:
                 print(entry, flush=True)
@@ -373,6 +495,11 @@ class Diagnostics:
 def parse_args():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('model', nargs='?', type=Path)
+    parser.add_argument('--controller', choices=('rl', 'deterministic'), default='rl')
+    parser.add_argument('--deterministic-config', type=Path, default=HERE / 'deterministic.json')
+    parser.add_argument('--trial-seconds', default=6., type=float, help='Physical benchmark trial horizon')
+    parser.add_argument('--benchmark', action='store_true', help='Log physical trial scores')
+    parser.add_argument('--score-source', help='Non-blocking scoreboard adapter as module:factory')
     parser.add_argument('--config', type=Path, default=HERE / 'settings.json')
     for section in ('vision', 'homing', 'movement'):
         parser.add_argument(f'--{section}-config', type=Path,
@@ -401,6 +528,8 @@ def parse_args():
 
 def configure(args):
     settings = json.loads(args.config.read_text())
+    if not math.isfinite(args.trial_seconds) or args.trial_seconds <= 0:
+        raise ValueError('Trial seconds must be positive and finite')
     if args.camera_intercept_timing is None:
         args.camera_intercept_timing = settings.get('camera_intercept_timing', False)
     if args.camera_timing_lead_ms is None:
@@ -433,26 +562,37 @@ def configure(args):
         raise ValueError('Tracking grace must be between 0 and 120 ms')
 
     base = args.config.resolve().parent
-    if args.model is None:
-        args.model = base / settings['model']
     if args.log is None and settings['log'] is not None:
         args.log = base / settings['log']
-    policy = Policy(args.model)
-    if policy.observation_size == 16:
-        raise ValueError('Opponent-position inputs are disabled. Select an 8- or 12-input model.')
-    if args.camera_intercept_timing and (args.trigger_mode != 'crossing' or not policy.is_2d
-                                        or policy.timed_mode):
-        raise ValueError('Camera intercept timing requires crossing mode and a 2D model without model timing')
+    camera = vision.load_settings(args.vision_config)
+    if args.controller == 'deterministic':
+        if args.model is not None:
+            raise ValueError('Deterministic mode uses --deterministic-config')
+        args.camera_intercept_timing = False
+        args.goal_directed_speed_m_s = 0.
+        policy = Deterministic(args.deterministic_config, camera['table'], args.execute)
+    else:
+        if args.model is None:
+            args.model = base / settings['model']
+        policy = Policy(args.model)
+        if policy.observation_size == 16:
+            raise ValueError('Opponent-position inputs are disabled. Select an 8- or 12-input model.')
+        if args.camera_intercept_timing and (args.trigger_mode != 'crossing' or not policy.is_2d
+                                            or policy.timed_mode):
+            raise ValueError('Camera intercept timing requires crossing mode and a 2D model without model timing')
     if policy.meta.get('action_size', 1 if not policy.is_2d else 2) != (
         5 if policy.timed_mode else 4 if policy.velocity_mode else 2 if policy.is_2d else 1
     ):
-        raise ValueError('Model action_size does not match its interface')
+        raise ValueError('Action size does not match the controller interface')
     if not 0 <= args.goal_directed_speed_m_s <= policy.meta['max_speed']:
         raise ValueError('Goal-directed speed must be between 0 and the model speed limit')
+    if args.score_source:
+        module, separator, factory = args.score_source.partition(':')
+        if not separator or not module or not factory:
+            raise ValueError('Score source must be module:factory')
     if args.clamp_to_workspace and (not args.execute or not policy.is_2d):
-        raise ValueError('Workspace clamping requires --execute and a 2D policy')
+        raise ValueError('Workspace clamping requires --execute and a 2D controller')
 
-    camera = vision.load_settings(args.vision_config)
     motors = movement.load_settings(args.movement_config)
     home = homing.load_settings(args.homing_config)
     if args.port is not None:
@@ -484,7 +624,8 @@ def configure(args):
     meta = policy.meta
     line_mm = camera['zone_dots']['end_offset_mm']
     # Goal-aware position policies use absolute XY and their own parking line.
-    if meta['interface'] not in Policy.GOAL_POSITION_INTERFACES and abs(line_mm - meta['defense_y'] * 1000) > .1:
+    if (not isinstance(policy, Deterministic) and meta['interface'] not in Policy.GOAL_POSITION_INTERFACES
+            and abs(line_mm - meta['defense_y'] * 1000) > .1):
         raise ValueError(f'Camera defensive line {line_mm:g} mm differs from model {meta["defense_y"]*1000:g} mm')
     if not line_mm + 120 < args.trigger_y_mm < table['length_mm']:
         raise ValueError('Trigger must be ahead of the exclusion zone and inside the rink')
@@ -492,6 +633,8 @@ def configure(args):
         policy.is_2d and not 0 <= meta['y_min'] < meta['y_max'] <= table['length_mm']/1000
     ):
         raise ValueError('Trained workspace exceeds the measured rink')
+    if isinstance(policy, Deterministic):
+        movement.motion_limits(policy.meta)
     return policy, camera, motors, home
 
 
@@ -567,8 +710,11 @@ def run(args, policy, vision_cfg, motors, home_cfg, limits, emit):
     aborted = False
     motion_authorized = False
     execution = dict(policy.meta)
-    model_sha = hashlib.sha256(args.model.read_bytes()).hexdigest()
+    model_sha = hashlib.sha256(args.model.read_bytes()).hexdigest() if args.model else None
+    score = None
     try:
+        if args.benchmark or args.score_source:
+            score = ScoreTrials(open_source(args.score_source) if args.score_source else None, emit)
         camera.open()
         if args.execute:
             client = movement.connect_when_available(motors, emit)
@@ -595,21 +741,26 @@ def run(args, policy, vision_cfg, motors, home_cfg, limits, emit):
             controller = Controller(client, execution, initial, motors['watchdog_ms']/1000,
                                     workspace=workspace, stream_hz=motors['stream_hz'])
             controller.start()
-        emit('ready', model=str(args.model.resolve()), sha256=model_sha, policy=policy.meta,
+        emit('ready', controller=args.controller, model=str(args.model.resolve()) if args.model else None,
+             sha256=model_sha, policy=policy.meta,
              vision_settings=vision_cfg, downsample=args.downsample,
              execute=args.execute, trigger_mode=args.trigger_mode, trigger_y_mm=args.trigger_y_mm,
              execution_limits=execution, clamp_to_workspace=args.clamp_to_workspace,
              goal_directed_speed_m_s=args.goal_directed_speed_m_s,
              camera_intercept_timing=args.camera_intercept_timing,
-             visible_return_y_mm=args.visible_return_y_mm)
+             visible_return_y_mm=args.visible_return_y_mm,
+             **({'deterministic_table': policy.table._asdict()} if isinstance(policy, Deterministic) else {}))
         if args.seconds:
             deadline = time.monotonic() + args.seconds
         while time.monotonic() < deadline:
             try:
                 run_trials(args, policy, execution, camera, profile, vision_cfg, controller, emit,
-                           deadline, motors['park_timeout_s'])
+                           deadline, motors['park_timeout_s'], score=score,
+                           watchdog_s=motors['watchdog_ms']/1000)
                 break
             except (CameraFault, MotionFault) as error:
+                if score:
+                    score.finish(valid=False)
                 emit('trial_aborted', reason=str(error))
                 try:
                     if controller:
@@ -686,6 +837,8 @@ def run(args, policy, vision_cfg, motors, home_cfg, limits, emit):
             camera.close()
             if args.preview:
                 cv2.destroyAllWindows()
+            if score:
+                score.close()
 
 
 def main():
@@ -695,7 +848,8 @@ def main():
         policy, camera, motors, home = configure(args)
         limits = movement.motion_limits(policy.meta) if args.execute else None
         if args.validate:
-            print(json.dumps(dict(event='validated', execute=args.execute, model=str(args.model.resolve()),
+            print(json.dumps(dict(event='validated', execute=args.execute, controller=args.controller,
+                                  model=str(args.model.resolve()) if args.model else None,
                                   interface=policy.meta['interface'])), flush=True)
             return 0
         diagnostics = Diagnostics(args.log, args.print_decisions, args.paddle_only)

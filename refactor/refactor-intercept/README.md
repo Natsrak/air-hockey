@@ -33,3 +33,75 @@ Set `GOAL_DIRECTED_SPEED_M_S="0.2"` in the launcher to aim policy moves at the o
 Tracking grace and planner rejections follow the legacy trial behavior. Camera or motion faults discard the interrupted trial. Recovery checks fresh camera data and valid idle, switch-homed telemetry before parking and rearming. A camera reopen requires recalibration. Limit HOME belongs to the Pico. A failed recovery leaves the process paused with the reason in diagnostics. Ctrl+C exits and requests STOP for a live motion session.
 
 Keep the gantry travel clear during a live session. If the same Pico reconnects in a clean, idle, unhomed state after an apparent reset, the runner reports and sends HOME automatically. After successful HOME and switch verification, it reapplies the model limits, parks, and resumes with a fresh trial. Active or failed firmware limit recovery follows its separate recovery path.
+
+## Deterministic controller
+
+The deterministic controller searches direct and single-bank goal shots using the
+observed puck and gantry state. It times incoming strikes to contact and stages
+behind stalled pucks. It chooses the shortest feasible mallet path, with a bank
+preferred within 1 mm. The planner uses a fixed search grid and an approximate
+puck and rail model. The GPIO scoreboard supplies actual outcomes for a benchmark.
+
+From the deployed `refactor/` folder, validate without opening devices or run
+camera-only to inspect the predicted shots.
+
+```sh
+CONTROLLER=deterministic bash run_continuous.sh validate --no-execute
+CONTROLLER=deterministic bash run_continuous.sh --no-execute --log deterministic-camera.jsonl
+```
+
+The supplied `refactor-intercept/deterministic.json` has provisional hardware
+geometry. Measure the puck and mallet radii and the clear goal opening, confirm
+the rail keepout and allowed gantry workspace, then set `geometry_verified` to
+`true` in the deployed configuration. Use `DETERMINISTIC_CONFIG=/path/to/file.json`
+to select a separate verified file. Camera-only validation leaves serial closed.
+After checking timed decisions on the Jetson, start a powered session with
+`CONTROLLER=deterministic bash run_continuous.sh`. For Deterministic, visible mode starts planning on a reliably tracked incoming
+puck anywhere in view. It also stages and strikes stalled pucks in the
+defensive area. The touchscreen selects this mode when launching Deterministic.
+Deterministic parks at Y = 100 mm by default. Set `defense_y_mm` in an existing
+hardware configuration to update its parking position. Stalled-puck detection
+uses 200 ms of position stability to tolerate camera velocity jitter.
+The Jetson terminal labels queued decisions as `stage`, `goal_strike`, or
+`block`. An `accepted` message with a positive arrival speed confirms that the
+Pico accepted a strike trajectory.
+
+If planning runs out of time for a camera frame, the runner logs
+`deterministic_plan_skipped` and tries the next fresh observation in the same
+trial. For the rest of that trial it aims at the center of the goal opening
+while continuing to consider direct and bank shots.
+
+Set `CONTROLLER=rl MODEL=/path/to/model.npz` to select an RL model. The touchscreen
+launcher can pass those same environment variables. See the
+[touchscreen instructions](../../touchscreen/README.md).
+
+### Paired comparison
+
+From the repository root, run the same seeded straight, banked, and stationary
+feeds against the deterministic controller and one or more exported models.
+
+```sh
+.venv/bin/python -m decision_making.rl.benchmark_deterministic \
+  --model decision_making/hardware/models/good/xy_i05_seed202.npz \
+  --seeds 10 --output comparison.json
+```
+
+The report includes the initial state and per-feed outcomes. It uses common
+simulation geometry, gantry limits, and starting positions. Each actor uses its
+exported action mapping and decision cadence.
+
+For matched Jetson feeds, start either controller with
+`--benchmark --log unique-trials.jsonl`. The benchmark defaults to a six-second
+active trial horizon. After the control trial ends, an attached scoreboard has
+2.5 seconds to report the goal before the next trial can arm. Use the same trigger
+settings and physical feed order for both controllers. Read `trial_score`
+records for the measured outcome and `shot_started` records for the initial puck state.
+
+Pass `--score-source package.module:factory` to use the Pico GPIO reader. The
+factory returns an object with a non-blocking `poll()` that drains buffered events
+and a `close()` method. Events expose `monotonic_s` in the Jetson's monotonic clock
+and `kind` as one of `connected`, `disconnected`, `reset`, `robot_goal` (robot
+scored), or `opponent_goal` (robot conceded). Emit `connected` once the initial
+score state is known, preserve timestamp order, and emit `reset` for a scoreboard
+reset. Missing or ambiguous scoreboard data produces an `unmeasured` result.
+The controller reads the feed without issuing scoreboard resets.

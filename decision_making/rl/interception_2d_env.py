@@ -1,4 +1,6 @@
 """Single-mallet XY interception, optionally with repeated shots and recovery."""
+import math
+
 import numpy as np
 from gymnasium import spaces
 
@@ -8,9 +10,23 @@ from decision_making.rl.interception_env import InterceptionEnv
 from .rejection import account_step, validate_rate
 
 
+FIRST_CONTACT_FIELDS = ('opponentward_hit', 'projected_goal_mouth_hit',
+                        'projected_goal_x_m', 'first_contact_bonus')
+FIRST_CONTACT_SPEED_FIELDS = ('outgoing_vx', 'outgoing_vy', 'forward_speed_bonus',
+                              'first_contact_seconds')
+FIRST_CONTACT_METRICS = ('opponentward_hit_rate', 'projected_goal_mouth_hit_rate',
+                         'mean_first_contact_bonus')
+
+
+def first_contact_metrics(records):
+    return {metric: float(np.mean([row.get(field, 0.) for row in records]))
+            for metric, field in zip(FIRST_CONTACT_METRICS,
+                                     (*FIRST_CONTACT_FIELDS[:2], 'first_contact_bonus'))}
+
+
 class Interception2DEnv(InterceptionEnv):
     """XY targets passed through a coordinated CoreXY cubic planner."""
-    def __init__(self, *, workspace=None, scenario_mixture=None, action_mode="xy", arrival_time_range_s=None, possession_stationary_probability=.5, rejection_penalty_per_second=0., **kwargs):
+    def __init__(self, *, workspace=None, scenario_mixture=None, action_mode="xy", arrival_time_range_s=None, possession_stationary_probability=.5, rejection_penalty_per_second=0., first_contact_shaping=None, slow_feed_seconds=None, **kwargs):
         self.rejection_penalty_per_second = validate_rate(rejection_penalty_per_second)
         self._reset_accounting()
         from dataclasses import replace
@@ -25,14 +41,28 @@ class Interception2DEnv(InterceptionEnv):
         self.possession_stationary_probability = possession_stationary_probability
         self.supports_possession = True
         self.scenario_mixture = scenario_mixture
+        self.slow_feed_seconds = slow_feed_seconds
         self.scenario_launch_y = kwargs.get('launch_y_range', (.75, 1.15))
         self.scenario_stats = None
         self._preparing = False
         if scenario_mixture is not None:
-            validate_mixture(scenario_mixture)
+            validate_mixture(scenario_mixture, slow_feeds=slow_feed_seconds is not None)
             if kwargs.get('continuous', False) or any(kwargs.get('initial_recovery_seconds', (0, 0))):
                 raise ValueError('Scenarios require single episodes without recovery warmup')
         super().__init__(**kwargs)
+        if slow_feed_seconds is not None and (not self.shot_sampler or action_mode != 'xy'
+                or not np.isfinite(slow_feed_seconds) or slow_feed_seconds <= self.episode_seconds):
+            raise ValueError('Slow feeds require an XY shot sampler and an extended horizon')
+        self.first_contact_shaping = first_contact_shaping
+        if first_contact_shaping is not None:
+            if self.continuous:
+                raise ValueError('First-contact shaping requires single-shot episodes')
+            model = self.physics.model
+            table = model.geom('table')
+            self.opponent_goal_y = float(table.pos[1] + table.size[1])
+            self.opponent_goal_mouth = self.physics.goal_puck_center_bounds('rail_end_pos')
+            self.wall_geoms = {i for i in range(model.ngeom)
+                               if (model.geom(i).name or '').startswith(('rail_', 'corner_', 'nub_'))}
         if scenario_mixture is not None:
             from .shot_sampler import interval
             lo, hi = interval(self.scenario_launch_y, 'launch_y_range', positive=True)
@@ -101,6 +131,46 @@ class Interception2DEnv(InterceptionEnv):
 
     def _observation(self):
         return encode_observation(*self._sensor_values())
+
+    def _contact_bonus(self, shot_result):
+        if self.first_contact_shaping is None:
+            return 0.
+        shot_result.update(opponentward_hit=False, projected_goal_mouth_hit=False,
+                           projected_goal_x_m=None, first_contact_bonus=0.,
+                           outgoing_vx=None, outgoing_vy=None, forward_speed_bonus=0.,
+                           first_contact_seconds=float(self.physics.data.time))
+        contacts = self.physics.data.contact
+        if any(contact.dist <= 0 and self.puck_geom in (contact.geom1, contact.geom2)
+               and (contact.geom1 in self.wall_geoms or contact.geom2 in self.wall_geoms)
+               for contact in contacts):
+            return 0.
+        # Contact detection follows mj_forward. Integrate its impulse using
+        # the current command, with no additional policy action.
+        outgoing = self._advance()
+        vy = outgoing['puck_vy']
+        shot_result.update(outgoing_vx=outgoing['puck_vx'], outgoing_vy=vy)
+        if vy <= 0.:
+            return 0.
+        shot_result['opponentward_hit'] = True
+        direction = self.first_contact_shaping['direction_bonus']
+        curve = self.first_contact_shaping.get('forward_speed_curve')
+        speed_bonus = float(np.interp(vy, *zip(*curve))) if curve else 0.
+        shot_result['forward_speed_bonus'] = speed_bonus
+        direction += speed_bonus
+        projected = outgoing['puck_x'] + (self.opponent_goal_y - outgoing['puck_y']) * outgoing['puck_vx'] / vy
+        if not math.isfinite(projected):
+            shot_result['first_contact_bonus'] = direction
+            return direction
+        left, right = self.opponent_goal_mouth
+        widths_from_center = abs(projected - (left + right) / 2.) / ((right - left) / 2.)
+        # Beyond 40 half-widths the Gaussian underflows to zero.
+        placement = self.first_contact_shaping['placement_bonus'] * math.exp(
+            -math.log(2.) * min(widths_from_center, 40.) ** 2)
+        bonus = direction + placement
+        shot_result.update(projected_goal_x_m=projected,
+                           projected_goal_mouth_hit=left <= projected <= right,
+                           first_contact_bonus=bonus)
+        return bonus
 
     def _info(self, accepted=True):
         info = super()._info(accepted)

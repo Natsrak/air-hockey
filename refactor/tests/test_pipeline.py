@@ -389,6 +389,148 @@ class PipelineTests(unittest.TestCase):
                 self.assertAlmostEqual(fields['arrival_angle_rad'], requests[fields['id']]['angle_rad'])
                 self.assertAlmostEqual(fields['arrival_speed_m_s'], .2)
 
+    def test_deterministic_stages_and_strikes_through_existing_worker(self):
+        original = ROOT / 'refactor-intercept/deterministic.json'
+        config = json.loads(original.read_text())
+        config['geometry_verified'] = True  # Synthetic rink and Pico only.
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'deterministic.json'
+            path.write_text(json.dumps(config))
+            with patch.object(sys, 'argv', [
+                'intercept.py', '--controller', 'deterministic', '--execute',
+                '--deterministic-config', str(path), '--seconds', '.85',
+            ]):
+                args = intercept.parse_args()
+            policy, vision, motors, homing = intercept.configure(args)
+        self.assertIsNone(args.model)
+        peer = SerialPeer()
+        client = client_with(peer)
+        events = []
+        with patch.object(intercept.movement, 'connect', return_value=client), \
+                patch.object(intercept, 'new_camera', return_value=SyntheticCamera()):
+            intercept.run(args, policy, vision, motors, homing,
+                          intercept.movement.motion_limits(policy.meta),
+                          lambda event, **fields: events.append((event, fields)))
+        commands = [packet for packet in peer.sent if packet['cmd'] == 'MOVE']
+        self.assertGreaterEqual(len(commands), 3)  # Park, stage, strike.
+        self.assertAlmostEqual(commands[0]['y_mm'], 100.)
+        self.assertEqual(commands[1]['v_mm_ms'], 0)
+        self.assertGreater(commands[2]['v_mm_ms'], 0)
+        self.assertGreaterEqual(commands[1]['t_ms'], 20)
+        self.assertGreaterEqual(commands[2]['t_ms'], 20)
+        self.assertEqual(peer.sent[-1]['cmd'], 'STOP')
+        moves = [entry for name, entry in events if name == 'decision' and entry['queued']]
+        self.assertEqual([entry['move_kind'] for entry in moves[:2]], ['stage', 'goal_strike'])
+        self.assertTrue(all(entry['puck_stalled'] for entry in moves[:2]))
+
+    def test_deterministic_visible_plans_before_midfield_and_releases_outgoing_puck(self):
+        with patch.object(sys, 'argv', [
+            'intercept.py', '--controller', 'deterministic',
+            '--trigger-mode', 'crossing', '--trigger-mode', 'visible',
+        ]):
+            args = intercept.parse_args()
+        policy, settings, _, _ = intercept.configure(args)
+
+        clock = [10.]
+        camera = SimpleNamespace(received=clock[0], max_age_s=.12)
+
+        def read(divisor):
+            clock[0] += .04
+            camera.received = clock[0]
+            return None
+
+        camera.read = read
+        controller = unittest.mock.Mock()
+        controller.drain_events.return_value = []
+        controller.snapshot.return_value = ((policy.mid, policy.meta['defense_y'], 0., 0.), None)
+        controller.target.return_value = True
+        measured = np.array([
+            (.12, .91, 0., -1.3),
+            (.12, .858, 0., -1.3),
+            (.20, .71, 0., .65),
+        ])
+        with patch.object(intercept.time, 'monotonic', side_effect=lambda: clock[0]), \
+                patch.object(intercept.PuckTracker, 'update', side_effect=measured), \
+                patch.object(intercept.vision, 'observe', return_value={'puck_xy_m': [.12, .91]}):
+            events = []
+            intercept.run_trials(args, policy, policy.meta, camera, {'matrix': np.eye(3)},
+                                 settings, controller, lambda **event: events.append(event), 10.115, 10.)
+        started = next(event for event in events if event['event'] == 'shot_started')
+        self.assertGreater(started['initial_puck'][1], args.visible_return_y_mm / 1000)
+        strike = next(event for event in events if event.get('queued'))
+        self.assertEqual(strike['shot_family'], 'left_bank')
+        controller.target.assert_called_once()
+        self.assertIn('arrival_deadline', controller.target.call_args.kwargs)
+        completed = [event for event in events if event['event'] == 'trial_complete']
+        self.assertEqual([event['reason'] for event in completed], ['puck_past_return_line'])
+        self.assertEqual(events[-1]['event'], 'returning_to_center')
+
+    def test_deterministic_overrun_skips_old_plan_and_retries_same_trial(self):
+        with patch.object(sys, 'argv', ['intercept.py', '--controller', 'deterministic']):
+            args = intercept.parse_args()
+        policy, settings, _, _ = intercept.configure(args)
+        play = policy.play(policy.meta)
+        decide = play.decide
+        clock = [10.]
+        camera = SimpleNamespace(received=clock[0], max_age_s=.12)
+
+        def read(divisor):
+            clock[0] += .04
+            camera.received = clock[0]
+            return None
+
+        camera.read = read
+        controller = unittest.mock.Mock()
+        controller.drain_events.return_value = []
+        controller.snapshot.return_value = ((policy.mid, policy.meta['defense_y'], 0., 0.), None)
+        controller.target.return_value = True
+
+        def delayed_once(*args, **options):
+            if not options['center_only']:
+                # Simulate an unexpectedly slow calculation returning a valid but stale shot.
+                result = decide(*args, center_only=False)
+                self.assertIsNotNone(result)
+                clock[0] += .13
+                return result
+            return decide(*args, **options)
+
+        measured = np.array([(.12, .91, 0., -1.3), (.12, .858, 0., -1.3)])
+        with patch.object(intercept.time, 'monotonic', side_effect=lambda: clock[0]), \
+                patch.object(policy, 'play', return_value=play), \
+                patch.object(play, 'decide', side_effect=delayed_once), \
+                patch.object(intercept.PuckTracker, 'update', side_effect=measured), \
+                patch.object(intercept.vision, 'observe', return_value={'puck_xy_m': [.12, .91]}):
+            events = []
+            intercept.run_trials(args, policy, policy.meta, camera, {'matrix': np.eye(3)},
+                                 settings, controller, lambda **event: events.append(event), 10.20, 10.)
+        self.assertEqual([event['event'] for event in events],
+                         ['shot_started', 'deterministic_plan_skipped', 'decision'])
+        self.assertTrue(events[-1]['queued'])
+        controller.target.assert_called_once()
+
+    def test_deterministic_incoming_dispatch_respects_contact_deadline(self):
+        with patch.object(sys, 'argv', ['intercept.py', '--controller', 'deterministic']):
+            args = intercept.parse_args()
+        policy, _, _, _ = intercept.configure(args)
+        play = policy.play(policy.meta)
+        puck, mallet = (.33, .55, 0., -.7), (.33, .207, 0., 0.)
+        stamp = 10.
+        plan = play.decide(puck, mallet, stamp, stamp, .02, 1.5, lambda _: True)
+        candidate, _, contact = plan
+        self.assertIsNotNone(contact)
+        controller = unittest.mock.Mock()
+        controller.snapshot.return_value = mallet, None
+        emit = unittest.mock.Mock()
+        intercept.log_deterministic_decision(plan, play, controller, args, stamp, stamp,
+                                             stamp + .003, puck, emit)
+        command = controller.target.call_args
+        self.assertAlmostEqual(command.kwargs['arrival_deadline'], contact - .005)
+        self.assertEqual(command.args[0][2:], candidate.moves[0].velocity)
+        controller.target.reset_mock()
+        intercept.log_deterministic_decision(plan, play, controller, args, stamp, stamp,
+                                             contact, puck, emit)
+        controller.target.assert_not_called()
+
     def test_camera_stall_recalibrates_and_rearms_full_pipeline(self):
         args = ['intercept.py', '--execute', '--control-when-visible', '--seconds', '.65']
         with patch.object(sys, 'argv', args):

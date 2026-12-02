@@ -136,6 +136,29 @@ compatible 2D interception checkpoint, adapt its inputs, and evaluate the baseli
 before fine-tuning with a fresh critic and optimizer. Interception contact-based rewards remain unchanged; interception uses
 interface version 3 and return uses version 4. Older return checkpoints require retraining.
 
+### Patrick's return and defense drill
+
+`patricks_env` uses the same eight SI sensor observations and two normalized XY
+targets as `interception_2d`. It ends on a goal, an opponent back-wall hit, or a
+stall, with a ten-second limit. The stall timer arms after the puck first reaches
+0.02 m/s, so stationary starts have a chance to move. The curriculum introduces
+direct feeds at 0.10–0.65 m/s, then banks, then robot-side possession and fast
+goal-directed feeds.
+
+The learned mode gives PPO every decision. The enforced mode covers the goal
+when the feasibility search finds no viable intercept and hands control back
+when it finds one. The search checks candidate CoreXY trajectories against
+an isolated puck forecast at the decision cadence. Both modes apply the same
+task rewards and charge rejected policy commands by simulated duration.
+
+```sh
+.venv/bin/python -m decision_making.rl.train_ppo --config decision_making/rl/configs/patricks_env.json
+.venv/bin/python -m decision_making.rl.evaluate CHECKPOINT --shot-type crawl_direct
+```
+
+See the [cluster campaign](../cluster/README.md#patricks-return-and-defense-campaign)
+for matched scratch and transfer runs.
+
 ## 4. Two-mallet match
 
 ```python

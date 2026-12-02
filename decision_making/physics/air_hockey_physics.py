@@ -181,18 +181,18 @@ class AirHockeyPhysics:
         Read table and goal-mouth geometry from the model, in world coordinates.
         'robot' is the low-Y goal; this names the goal, not the scoring player.
         """
-        state = self.get_state()
+        puck_x, puck_y = self.data.xpos[self._puck_body, :2]
         radius = float(self.model.geom('puck_geom').size[0])
         table = self.model.geom('table')
         low_y, high_y = table.pos[1]-table.size[1], table.pos[1]+table.size[1]
         for side, prefix, crossed in (
-            ('robot', 'rail_end_neg', state['puck_y'] + radius < low_y),
-            ('opponent', 'rail_end_pos', state['puck_y'] - radius > high_y),
+            ('robot', 'rail_end_neg', puck_y + radius < low_y),
+            ('opponent', 'rail_end_pos', puck_y - radius > high_y),
         ):
             if not crossed:
                 continue
             opening_min, opening_max = self.goal_puck_center_bounds(prefix)
-            if opening_min <= state['puck_x'] <= opening_max:
+            if opening_min <= puck_x <= opening_max:
                 return side
         return None
 

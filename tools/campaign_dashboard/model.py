@@ -7,7 +7,7 @@ import posixpath
 import shlex
 from pathlib import PurePosixPath as Path
 import tempfile
-from .collect import INCOMING_METRIC
+from .collect import INCOMING_METRIC, PATRICKS_METRIC, TRAINING_METRICS
 
 METRICS = ('success_rate', 'mean_return', 'successful_return_rate', 'win_rate',
            'goal_scored_rate', 'goal_conceded_rate', 'command_rejection_rate',
@@ -18,17 +18,17 @@ METRICS = ('success_rate', 'mean_return', 'successful_return_rate', 'win_rate',
            'post_refire_concession_rate', 'post_refire_timeout_rate', 'post_refire_wall_rate',
            'mean_score_difference', 'draw_rate', 'loss_rate', 'scoreless_draw_rate', 'timeout_rate', 'raw_std_min', 'raw_std_max',
            'training_mean_task_reward_total', 'training_mean_rejection_penalty_total',
-           'mean_path_length_m', 'mean_stationary_seconds', 'mean_contact_count') + tuple(
+           'mean_path_length_m', 'mean_stationary_seconds', 'mean_contact_count') + TRAINING_METRICS + tuple(
                label + '_duration_' + metric for label in ('requested', 'accepted')
                for metric in ('count', 'min_s', 'p50_s', 'p95_s', 'max_s'))
 STAGES = ['pilot', 'interception-search', 'interception-confirm', 'parents',
           'return-search', 'return-confirm', 'pool', 'test', 'match-pilot',
           'match-search', 'match-confirm', 'match-pool', 'match-test',
           'bridge-train', 'bridge-evaluation', 'experiment-match',
-          'experiment-validation', 'experiment-test']
+          'experiment-validation', 'experiment-test', 'extension']
 
 def is_metric(key):
-    return key in METRICS or INCOMING_METRIC.match(key) is not None
+    return key in METRICS or INCOMING_METRIC.match(key) is not None or PATRICKS_METRIC.match(key) is not None
 
 
 def job_root(job):
@@ -64,6 +64,16 @@ def verified_task_suite(campaign, context, condition):
     context['source_fingerprint'] = campaign['code_fingerprint']
     identity = hashlib.sha256(json.dumps(context, sort_keys=True).encode()).hexdigest()
     return identity if identity in contract.get('task_suite_ids', {}).values() else None
+
+
+def paired_patricks_suite(campaign, context):
+    if campaign.get('workflow', {}).get('type') != 'patricks-env' or not context:
+        return None
+    fields = dict(context.get('environment_kwargs', {}))
+    if fields.pop('defense_mode', None) not in ('learned', 'enforced') or not context.get('schedule'):
+        return None
+    shared = dict(context, environment_kwargs=fields)
+    return suite_identity({}, shared, campaign.get('code_fingerprint'))
 
 
 def verified_candidate_suite(campaign, report, candidate):
@@ -270,8 +280,9 @@ def normalize(bundle):
                 if per_actor and parts == ['match-test', 'collected.json']:
                     candidates = []
                 for candidate in candidates:
+                    patricks = config.get('workflow', {}).get('type') == 'patricks-env'
                     held_out_return = (config.get('workflow', {}).get('type') in (
-                        'return-back-wall', 'return-goal-aim', 'return-scoring-curriculum', 'return-near-miss', 'return-refire')
+                        'return-back-wall', 'return-goal-aim', 'return-scoring-curriculum', 'return-near-miss', 'return-refire', 'patricks-env')
                                        and parts == ['test', 'collected.json'])
                     for split, key in [('development', 'metrics'),
                                        ('test' if held_out_return or parts[-1] == 'test_report.json'
@@ -280,12 +291,17 @@ def normalize(bundle):
                                 or held_out_return or per_actor and parts[0] == 'match-pool'):
                             continue
                         metrics = {k: v for k, v in candidate.get(key, {}).items() if is_metric(k)}
+                        if patricks:
+                            metrics.update({f'{group}_{name}': value
+                                            for group, values in candidate.get(key, {}).get('by_shot', {}).items()
+                                            for name, value in values.items() if is_metric(f'{group}_{name}')})
                         if metrics:
                             scores.append(dict(stage=parts[0], policy=candidate.get('id', '?'),
                                                split='development' if parts[0]=='baseline-evaluation' else split, metrics=metrics,
                                                phase=candidate.get('role','evaluation'),condition=candidate.get('condition'),seed=candidate.get('seed'),
                                                native_suite_id=candidate.get('evaluation_suite_id'),
-                                               suite_id=verified_candidate_suite(config, report, candidate) or candidate.get('evaluation_suite_id',report.get('suite_id','unverified:'+p))))
+                                               suite_id=(report.get('paired_suite_id') if patricks else None)
+                                               or verified_candidate_suite(config, report, candidate) or candidate.get('evaluation_suite_id',report.get('suite_id','unverified:'+p))))
                 if parts[-1] == 'report.json':
                     for variant, evaluation in report.get('evaluations', {}).items():
                         for candidate in evaluation.get('candidates', []):
@@ -300,6 +316,8 @@ def normalize(bundle):
                 run_config = read(directory + '/config.json')
                 metadata = read(directory + '/metadata.json')
                 training_result = result_by_run.get(directory, {})
+                context = read(directory+'/evaluation_context.json')
+                paired_suite = paired_patricks_suite(config, context)
                 rows = []
                 for row in csv.DictReader(io.StringIO(paths[p])):
                     try:
@@ -321,12 +339,13 @@ def normalize(bundle):
                     initialization=training_result.get('initialization', metadata.get('initialization', run_config.get('initialization'))),
                     revision=metadata.get('revision') or config.get('code_fingerprint'),
                     rows=sampled, config=run_config,condition=training_result.get('condition'),
+                    selected_from=training_result.get('selected_from'),
                     recipe_id=training_result.get('recipe_id'),parent_recipe_id=training_result.get('parent_recipe_id'),
                     pipeline_id=training_result.get('pipeline_id'),seed_role=training_result.get('seed_role'),
                     comparison_views=training_result.get('comparison_views',[]),
                     native_suite_id=training_result.get('evaluation_suite_id'),
-                    suite_id=verified_task_suite(config,read(directory+'/evaluation_context.json'),training_result.get('condition')) or training_result.get('evaluation_suite_id') or suite_identity(run_config,read(directory+'/evaluation_context.json') or None,config.get('code_fingerprint')),
-                    evaluation_note='Recorded common suite' if read(directory+'/evaluation_context.json') else 'Legacy evaluation settings'))
+                    suite_id=paired_suite or verified_task_suite(config,context,training_result.get('condition')) or training_result.get('evaluation_suite_id') or suite_identity(run_config,context or None,config.get('code_fingerprint')),
+                    evaluation_note='Paired defense suite' if paired_suite else 'Recorded common suite' if context else 'Legacy evaluation settings'))
             if p.endswith('/journal.log'):
                 try:
                     studies.extend(load_journal(paths[p], rel))
@@ -349,9 +368,10 @@ def normalize(bundle):
         for model in models:
             model['test'] = [s for s in scores if s['policy'] == model['policy'] and s['split'] == 'test']
         architectures = {'×'.join(map(str, r['architecture'])) for r in runs if r['architecture']}
+        patricks_workflow = config.get('workflow', {}).get('type') == 'patricks-env'
         return_workflow = config.get('workflow', {}).get('type') in (
             'return-back-wall', 'return-goal-aim', 'return-scoring-curriculum', 'return-near-miss', 'return-refire')
-        if return_workflow:
+        if return_workflow or patricks_workflow:
             architectures.update('×'.join(map(str, p['hidden_sizes'])) for p in config['parents'])
         for kind in ('interception', 'return', 'match'):
             section = config.get(kind, {})
@@ -369,12 +389,28 @@ def normalize(bundle):
             elif any(s['failed'] for s in stages):status='failed'
             elif stages and all(s['collected'] for s in stages) and len(stages)==len(config['workflow']['stages']):status='complete'
             else:status='prepared'
+        if config.get('workflow', {}).get('type') == 'extension' and not related_jobs and not state:
+            extension = next((s for s in stages if s['name'] == 'extension'), {})
+            status = ('complete' if extension.get('collected') else 'failed' if extension.get('failed')
+                      else 'prepared')
         from datetime import datetime
         started = registration.get('registered_at')
         elapsed = max(0, datetime.fromisoformat(bundle['collected_at']).timestamp() - started) if isinstance(started, (int, float)) else None
         order=config.get('workflow',{}).get('stages',STAGES)
         stages.sort(key=lambda s: order.index(s['name']) if s['name'] in order else len(order))
         comparisons = read(prefix+'comparison.json').get('comparison_views')
+        if patricks_workflow:
+            validation = read(prefix+'validation/collected.json')
+            held_out = read(prefix+'test/collected.json')
+            comparisons = dict(
+                frozen_winner=validation.get('winner'),
+                qualification=[dict(policy=row['id'], passed=row['qualified'],
+                                    failures=row['qualification_failures'])
+                               for row in validation.get('candidates', [])],
+                matched_search_transfer_minus_scratch=read(prefix+'return-search/collected.json').get(
+                    'paired_transfer_minus_scratch', []),
+                held_out_enforced_minus_learned=held_out.get('paired_enforced_minus_learned', []),
+                held_out_transfer_minus_scratch=held_out.get('paired_transfer_minus_scratch', []))
         if return_workflow:
             validation = read(prefix+'validation/collected.json')
             held_out = read(prefix+'test/collected.json')
@@ -419,7 +455,7 @@ def normalize(bundle):
             updated=state.get('updated'), stages=stages, runs=runs, studies=studies,
             scores=scores, jobs=related_jobs, scheduler_known=not any('Scheduler unavailable' in w for w in warnings),
             revision='corrected' if 'corrected' in root or 'recovery_20261117' in root else 'original / unspecified',
-            family='return' if return_workflow else 'fixed comparison' if config.get('workflow',{}).get('type')=='fixed-comparison' else 'scoring' if 'scoring' in root else 'timed' if 'time_' in root else 'hardware' if 'hardware' in root else 'velocity',
+            family='patricks_env' if patricks_workflow else 'return' if return_workflow else 'fixed comparison' if config.get('workflow',{}).get('type')=='fixed-comparison' else 'scoring' if 'scoring' in root else 'timed' if 'time_' in root else 'hardware' if 'hardware' in root else 'velocity',
             architectures=sorted(architectures),
             config=config, models=models,source_format='campaign',comparison_contract=config.get('comparison_contract'),
             comparison_results=comparisons,

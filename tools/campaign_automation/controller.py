@@ -85,11 +85,14 @@ def matches(job, config, stage):
 
 def fingerprint(repo):
     files = {}
-    for folder in ('cluster', 'rl', 'physics', 'hardware'):
-        for path in sorted((Path(repo) / 'decision_making' / folder).rglob('*')):
+    folders = ('decision_making/cluster', 'decision_making/rl', 'decision_making/physics',
+               'decision_making/hardware', 'refactor/air_hockey_control')
+    for folder in folders:
+        source = Path(repo) / folder
+        for path in sorted(source.rglob('*')):
             # Match experiments.code_fingerprint: exported staging is generated
             # data, not source, and must not invalidate a running controller.
-            if folder == 'hardware' and 'testable_models' in path.relative_to(Path(repo)/'decision_making'/folder).parts:
+            if folder == 'decision_making/hardware' and 'testable_models' in path.relative_to(source).parts:
                 continue
             if path.is_file() and path.suffix in ('.py', '.xml', '.json', '.stl'):
                 files[str(path.relative_to(repo))] = hashlib.sha256(path.read_bytes()).hexdigest()
@@ -163,11 +166,13 @@ class Controller:
         command = shlex.join([sys.executable, str(self.callback_script), '--home',
                               str(self.directory.parent.parent), 'tick', '--name', self.config['name']])
         args = ['--job-name=auto-' + self.config['name'], '-p', self.config['partition'],
-                '--nodes=1', '--ntasks=1', '--cpus-per-task=1', '--mem=2G',
-                '--time=00:30:00', '--no-requeue', '--export=ALL',
+                '--nodes=1', '--ntasks=1', f'--cpus-per-task={self.config.get("controller_cpus", 1)}', '--mem=2G',
+                '--no-requeue', '--export=ALL',
                 '--mail-type=FAIL', '--mail-user=' + self.config['email'],
                 '--output=' + str(self.directory / 'controller-%j.out'),
                 '--error=' + str(self.directory / 'controller-%j.err')]
+        if not self.config.get('use_slurm_default_time'):
+            args.append('--time=00:30:00')
         if dependencies:
             args += ['--dependency=afterany:' + ':'.join(sorted(set(dependencies))),
                      '--kill-on-invalid-dep=yes']
@@ -295,7 +300,13 @@ class Controller:
                 raise RuntimeError(f'Expected one preparation command: {output[-2000:]}')
             argv = commands[0][1:]
             script_index = next(i for i, value in enumerate(argv) if value.endswith('campaign.sbatch'))
-            argv[script_index:script_index] = ['--export=ALL', '--no-requeue']
+            options = argv[:script_index]
+            if self.config.get('use_slurm_default_time'):
+                options = [option for option in options if not option.startswith('--time=')]
+            if self.config.get('unthrottled_arrays'):
+                options = [option.split('%', 1)[0] if option.startswith('--array=') else option
+                           for option in options]
+            argv = options + ['--export=ALL', '--no-requeue'] + argv[script_index:]
             identifier = self.submit(argv, 'training', stage)
             self.callback([identifier], jobs)
             return
@@ -350,6 +361,10 @@ def main(*, controller_type=Controller, configure_parser=None, registration_opti
                     parser.error(f'This campaign is already registered at {existing.parent}')
             campaign = read(root / 'campaign.json')
             extras = registration_options(parser, args) if registration_options else {}
+            if 'controller_cpus' in campaign['slurm']:
+                extras['controller_cpus'] = campaign['slurm']['controller_cpus']
+            if 'time' in campaign['slurm'] and campaign['slurm']['time'] is None:
+                extras['use_slurm_default_time'] = True
             write(path, dict(name=args.name, repo=str(repo), root=str(root), email=args.email,
                              campaign_sha256=hashlib.sha256((root / 'campaign.json').read_bytes()).hexdigest(),
                              partition=campaign['slurm']['partition'], registered_at=time.time(), **extras))

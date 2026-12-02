@@ -1,6 +1,6 @@
 """Local dashboard. Run: python -m tools.campaign_dashboard.app"""
 import argparse
-from datetime import datetime, timezone
+from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 from pathlib import Path
@@ -18,8 +18,32 @@ HERE = Path(__file__).resolve().parent
 
 def atomic(path, value):
     temp = path.with_suffix('.tmp')
-    temp.write_text(json.dumps(value, allow_nan=False))
+    with temp.open('w') as stream:
+        json.dump(value, stream, allow_nan=False, separators=(',', ':'))
     temp.replace(path)
+
+
+def collection_time_ns(bundle):
+    if bundle.get('collected_at'):
+        collected = datetime.fromisoformat(bundle['collected_at'])
+        return int(collected.timestamp() * 1_000_000_000)
+    return 0
+
+
+def artifact_index(bundle):
+    fingerprints = bundle.get('fingerprints', {})
+    return dict(files={path: fingerprints.get(path) for path in bundle.get('files', {})},
+                legacy_before_ns=bundle.get('legacy_before_ns', collection_time_ns(bundle)))
+
+
+def merge_artifacts(previous, delta):
+    files = {**previous.get('files', {}), **delta['files']}
+    sampling = {path: info for path, info in previous.get('curve_sampling', {}).items()
+                if path not in delta['files']}
+    sampling.update(delta.get('curve_sampling', {}))
+    return dict(delta, files=files, roots=sorted(set(previous.get('roots', ())) | set(delta['roots'])),
+                curve_sampling=sampling, fingerprints={**previous.get('fingerprints', {}), **delta.get('fingerprints', {})},
+                legacy_before_ns=previous.get('legacy_before_ns', collection_time_ns(previous)))
 
 
 def export_data(snapshot):
@@ -61,21 +85,29 @@ class Dashboard:
         self.progress = dict(running=True, message='Reading cluster artifacts over SSH…', error=None)
         def work():
             try:
+                cache_file = self.cache / 'artifacts.json'
+                previous = json.loads(cache_file.read_bytes()) if cache_file.exists() else {}
                 command = ['ssh', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=15']
                 # Honor the user's existing SSH connection before requesting another login.
                 if Path(self.control).exists(): command += ['-o', 'ControlPath=' + self.control]
                 command += [self.config['ssh_host'], 'python3 - ' + shlex.quote(json.dumps(self.config))]
-                result = subprocess.run(command, input=(HERE / 'collect.py').read_text(),
+                index = repr(artifact_index(previous))
+                script = 'CACHE_INDEX = ' + index + '\n' + (HERE / 'collect.py').read_text()
+                result = subprocess.run(command, input=script,
                     text=True, capture_output=True, timeout=240)
                 if result.returncode:
                     raise RuntimeError(result.stderr.strip()[-2000:])
-                bundle = json.loads(result.stdout)
+                delta = json.loads(result.stdout)
+                downloaded = len(delta['files'])
+                reused = len(delta.get('fingerprints', {})) - downloaded
+                bundle = merge_artifacts(previous, delta)
                 self.progress['message'] = 'Preparing studies and learning curves…'
                 snapshot = normalize(bundle)
-                atomic(self.cache / 'artifacts.json', bundle)
+                atomic(cache_file, bundle)
                 atomic(self.cache / 'snapshot.json', snapshot)
                 self.snapshot = snapshot
-                self.progress = dict(running=False, message='Refresh complete', error=None)
+                self.progress = dict(running=False, message=f'Refresh complete · {downloaded} downloaded, {reused} reused',
+                                     error=None)
             except Exception as e:
                 self.progress = dict(running=False, message='Refresh failed; previous snapshot retained', error=str(e))
             finally: self.lock.release()
@@ -146,7 +178,9 @@ def main():
         p.error(NETID_ERROR)
     app = Dashboard(config, (a.cache or default_cache(config)).resolve())
     if a.import_bundle:
-        app.snapshot = normalize(json.loads(a.import_bundle.read_text()))
+        bundle = json.loads(a.import_bundle.read_text())
+        app.snapshot = normalize(bundle)
+        atomic(app.cache / 'artifacts.json', bundle)
         atomic(app.cache / 'snapshot.json', app.snapshot)
     if a.refresh_once:
         import time

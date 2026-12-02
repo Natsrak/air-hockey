@@ -24,5 +24,25 @@ decision_making/runs/
 decision_making/hardware/testable_models/
 decision_making/hardware/testable_ready/
 
+# Generated local campaign outputs. Keep the authored configs beside these folders.
+/training/campaign2/local-smoke/
+/training/campaign2/production/
+/training/campaign2/smoke-check/
+/training/campaign2/verified-smoke/
+/training/**/runs/
+/training/**/task_[0-9][0-9][0-9][0-9]*/
+/training/**/tasks.json
+/training/**/collected.json
+/training/**/.prepare.lock
+/training/**/.collect.lock
+
+# Slurm logs
+campaign_[0-9]*.out
+campaign_[0-9]*.err
+train_[0-9]*.out
+train_[0-9]*.err
+slurm-*.out
+slurm-*.err
+
 # Local campaign dashboard cache, SSH control socket, and exports
 .campaign-dashboard/

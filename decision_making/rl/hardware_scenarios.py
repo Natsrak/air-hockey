@@ -3,6 +3,10 @@ import numpy as np
 from decision_making.hardware.observations import PositionHistory
 
 SCENARIOS = {'ordinary', 'fast', 'possession', 'recovery'}
+SLOW_FEEDS = {
+    'very_slow': ((.12, .30), (.34, .68)),
+    'slow': ((.30, .60), (.48, .75)),
+}
 FAST_BANDS = ((1.4, 2.933333333333333), (2.933333333333333, 4.466666666666667),
               (4.466666666666667, 6.0))
 
@@ -16,12 +20,15 @@ def scenario_schedule(mixture, count, shot_mixture=None):
         for i in np.argsort(-(raw-counts), kind='stable')[:n-int(counts.sum())]:
             counts[i] += 1
         return counts
-    validate_mixture(mixture)
+    validate_mixture(mixture, slow_feeds=True)
     shots = shot_mixture or {'direct': .4, 'left_bank': .3, 'right_bank': .3}
     result = []
     for kind, n in zip(mixture, allocate(list(mixture.values()), count)):
         if kind in ('possession', 'recovery'):
             result.extend([dict(scenario=kind) for _ in range(n)])
+            continue
+        if kind in SLOW_FEEDS:
+            result.extend([dict(scenario=kind, shot_type='direct') for _ in range(n)])
             continue
         bands = allocate([1, 1, 1], n) if kind == 'fast' else [n]
         for band, band_count in enumerate(bands):
@@ -35,8 +42,9 @@ def scenario_schedule(mixture, count, shot_mixture=None):
     return result
 
 
-def validate_mixture(mixture):
-    if (not isinstance(mixture, dict) or not mixture or set(mixture) - SCENARIOS
+def validate_mixture(mixture, *, slow_feeds=False):
+    allowed = SCENARIOS | SLOW_FEEDS.keys() if slow_feeds else SCENARIOS
+    if (not isinstance(mixture, dict) or not mixture or set(mixture) - allowed
             or not all(np.isfinite(v) and v >= 0 for v in mixture.values())
             or sum(mixture.values()) <= 0):
         raise ValueError('Invalid scenario_mixture')
@@ -56,6 +64,34 @@ def operating_bounds(workspace):
     return result
 
 
+def sample_slow_feed(env, rng, kind, mallet, speed):
+    speed_range, launch_y = SLOW_FEEDS[kind]
+    speed = rng.uniform(*speed_range) if speed is None else float(speed)
+    if not speed_range[0] <= speed < speed_range[1]:
+        raise ValueError('Launch speed must fit the slow feed band')
+    sampler = env.shot_sampler
+    lead_time = env.frame_skip * env.dt
+    for rejected in range(sampler.max_attempts):
+        position = np.array([rng.uniform(sampler.radius+.01, sampler.width-sampler.radius-.01),
+                             rng.uniform(*launch_y)])
+        target = rng.uniform(*env.bounds[0])
+        direction = np.array([target-position[0], env.defense_y-position[1]])
+        velocity = speed * direction / np.linalg.norm(direction)
+        if not .5 <= (env.defense_y-position[1]) / velocity[1] <= env.slow_feed_seconds - 1.:
+            continue
+        trace = sampler.trace(position, velocity, defense_y=env.defense_y,
+                              seconds=env.slow_feed_seconds - 1.)
+        if (trace is None or trace['shot_type'] != 'direct' or trace['arrival_seconds'] < .5
+                or not env.bounds[0, 0] <= trace['crossing_x'] <= env.bounds[0, 1]):
+            continue
+        env.xy_motion.reset(mallet)
+        if (env.xy_motion.command((trace['crossing_x'], env.defense_y))
+                and env.xy_motion.duration + lead_time <= trace['arrival_seconds']):
+            return position, velocity, speed, dict(trace, proposal_rejections=rejected,
+                gantry_travel_seconds=env.xy_motion.duration, episode_seconds=env.slow_feed_seconds)
+    raise ValueError(f'Could not sample a playable {kind} shot at {speed:.3f} m/s')
+
+
 def reset_scenario(env, seed, options):
     """Initialize a physical drill without the legacy incoming-only reset checks."""
     import gymnasium as gym
@@ -67,7 +103,8 @@ def reset_scenario(env, seed, options):
     kinds = list(env.scenario_mixture)
     weights = np.array(list(env.scenario_mixture.values()), dtype=float)
     kind = options.get('scenario') or rng.choice(kinds, p=weights/weights.sum())
-    if kind not in SCENARIOS:
+    slow = kind in SLOW_FEEDS and env.slow_feed_seconds is not None
+    if kind not in SCENARIOS and not slow:
         raise ValueError('Unknown scenario')
     if kind == 'possession' and not getattr(env, 'supports_possession', False):
         raise ValueError('Possession requires a supported 2D environment')
@@ -82,7 +119,16 @@ def reset_scenario(env, seed, options):
     env._preparing = True
     mallet = np.array([rng.uniform(*env.bounds[0]), env.defense_y])
     band = None
-    if kind in ('ordinary', 'fast'):
+    metadata = {}
+    if slow:
+        if options.get('shot_type', 'direct') != 'direct' or 'fast_band' in options:
+            raise ValueError('Slow feeds support direct shots only')
+        position, velocity, speed, metadata = sample_slow_feed(
+            env, rng, kind, mallet, options.get('launch_speed'))
+        shot = 'direct'
+        env.physics.reset(puck_position=position, puck_velocity=velocity, mallet_position=mallet)
+        env.xy_motion.reset(mallet)
+    elif kind in ('ordinary', 'fast'):
         band = int(options.get('fast_band', rng.integers(3))) if kind == 'fast' else None
         if band is not None and band not in range(3):
             raise ValueError('fast_band must be 0, 1 or 2')
@@ -162,7 +208,7 @@ def reset_scenario(env, seed, options):
     env.shot_started = env.next_shot_at = 0.
     env.shot_counts = {'contact': 0, 'miss': 0, 'timeout': 0}
     env.shot_results = []
-    env.shot_metadata = dict(scenario=kind, shot_type=shot, launch_speed=float(speed), fast_band=band)
+    env.shot_metadata = dict(metadata, scenario=kind, shot_type=shot, launch_speed=float(speed), fast_band=band)
     if kind == 'possession':
         env.shot_metadata['possession_mode'] = 'stationary' if speed == 0 else 'drifting'
     if hasattr(env, 'curriculum_phase'):

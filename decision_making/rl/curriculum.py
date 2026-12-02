@@ -4,6 +4,10 @@ import math
 
 
 def preset(environment, reference_steps):
+    if environment == 'patricks_env':
+        from .patricks_env import PHASES
+        return dict(reference_steps=reference_steps, phases=[
+            dict(end_fraction=end, mixture=dict(mixture)) for end, mixture in PHASES])
     if environment == 'match_2d':
         return dict(reference_steps=reference_steps, phases=[dict(end_fraction=end,
             opponent_speed_multiplier=scale, opponent_acceleration_multiplier=scale)
@@ -28,6 +32,12 @@ def scoring_curriculum(curriculum):
 
 def validate(value, environment):
     from .hardware_scenarios import validate_mixture
+    if environment == 'patricks_env':
+        if (not isinstance(value, dict) or type(value.get('reference_steps')) is not int
+                or value['reference_steps'] < 1
+                or value != preset(environment, value['reference_steps'])):
+            raise ValueError('Invalid patricks_env curriculum')
+        return
     if environment == 'match_2d':
         return validate_match(value)
     if environment not in ('interception_2d','return_2d'):
@@ -80,6 +90,9 @@ def phase_at(curriculum, completed_steps):
 
 def apply(env, curriculum, completed_steps):
     index, phase = phase_at(curriculum, completed_steps)
+    if 'mixture' in phase and 'stationary_probability' not in phase:
+        env.set_curriculum_phase(index, phase)
+        return index, phase
     if 'easy_feed_probability' in phase:
         env.set_scoring_curriculum(curriculum, completed_steps)
         return index, phase

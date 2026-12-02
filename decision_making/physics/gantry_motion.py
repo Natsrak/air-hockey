@@ -7,15 +7,7 @@ from dataclasses import dataclass
 import math
 import numpy as np
 
-
-def _exceeds_motion_limit(value, limit):
-    """Ignore double-precision roundoff at an otherwise valid physical limit.
-
-    Cubic extrema can round above the configured speed or acceleration cap.
-    This is much tighter than firmware tolerance and does not admit meaningful
-    overspeed or acceleration violations.
-    """
-    return value > limit and not math.isclose(value, limit, rel_tol=1e-12, abs_tol=1e-12)
+from refactor.air_hockey_control.motion import brake_time, cubic, exceeds_limit as _exceeds_motion_limit
 
 
 @dataclass(frozen=True)
@@ -266,10 +258,8 @@ class VelocityGantry2D(CubicGantry2D):
             return True
         p, velocity = request[:2], request[2:]
         lim = self.limits
-        brake = max(abs(velocity.sum())/lim.max_acceleration,
-                    abs(velocity[0]-velocity[1])/lim.max_acceleration,
-                    abs(velocity[0])/lim.max_acceleration_x,
-                    abs(velocity[1])/lim.max_acceleration_y)
+        brake = brake_time(velocity, (lim.max_acceleration, lim.max_acceleration_x,
+                                      lim.max_acceleration_y))
         end = p + velocity*brake/2
         if (np.any(p < self.bounds[:,0]) or np.any(p > self.bounds[:,1]) or
                 np.any(end < self.bounds[:,0]) or np.any(end > self.bounds[:,1])):
@@ -287,40 +277,17 @@ class VelocityGantry2D(CubicGantry2D):
         return True
 
     def _checked_candidate(self, x, v, target, duration):
-        d, t = target-x, duration
-        w = self._proposed_velocity
-        c = np.array([x, v, (3*d-(2*v+w)*t)/t**2, (-2*d+(v+w)*t)/t**3])
-        for m in (c[:, 0]+c[:, 1], c[:, 0]-c[:, 1]):
-            times = [0., t]
-            if m[3] != 0:
-                vertex = -m[2]/(3*m[3])
-                if 0 < vertex < t:
-                    times.append(vertex)
-            if _exceeds_motion_limit(max(abs(m[1]+s*(2*m[2]+3*s*m[3])) for s in times), self.limits.max_speed):
-                return None
-            if _exceeds_motion_limit(max(abs(2*m[2]), abs(2*m[2]+6*t*m[3])), self.limits.max_acceleration):
-                return None
-        for axis in range(2):
-            a = c[:, axis]
-            axis_limit = (self.limits.max_acceleration_x, self.limits.max_acceleration_y)[axis]
-            if _exceeds_motion_limit(max(abs(2*a[2]), abs(2*a[2]+6*t*a[3])), axis_limit):
-                return None
-            times = [0., t]
-            for root in np.roots([3*a[3], 2*a[2], a[1]]):
-                if abs(root.imag) < 1e-10 and 0 < root.real < t:
-                    times.append(float(root.real))
-            positions = [a[0]+s*(a[1]+s*(a[2]+s*a[3])) for s in times]
-            if (min(positions) < self.bounds[axis, 0]-1e-10
-                    or max(positions) > self.bounds[axis, 1]+1e-10):
-                return None
-        return c
+        limits = self.limits
+        return cubic(x, v, target, self._proposed_velocity, duration, self.bounds,
+                     limits.max_speed, (limits.max_acceleration, limits.max_acceleration_x,
+                                        limits.max_acceleration_y))
 
 
 class TimedVelocityGantry2D(VelocityGantry2D):
     """Explicit arrival duration; internal XY commands retain automatic timing."""
     def command(self, target):
         request = np.asarray(target, dtype=float)
-        if request.shape == (2,):
+        if request.shape in ((2,), (4,)):
             # The automatic planner's duplicate cache contains four values.
             previous_request = self.request
             if previous_request is not None and previous_request.shape == (5,):
@@ -333,10 +300,8 @@ class TimedVelocityGantry2D(VelocityGantry2D):
             return False
         p, velocity, duration = request[:2], request[2:4], float(request[4])
         lim = self.limits
-        brake = max(abs(velocity.sum())/lim.max_acceleration,
-                    abs(velocity[0]-velocity[1])/lim.max_acceleration,
-                    abs(velocity[0])/lim.max_acceleration_x,
-                    abs(velocity[1])/lim.max_acceleration_y)
+        brake = brake_time(velocity, (lim.max_acceleration, lim.max_acceleration_x,
+                                      lim.max_acceleration_y))
         end = p + velocity*brake/2
         if (np.any(p < self.bounds[:,0]) or np.any(p > self.bounds[:,1]) or
                 np.any(end < self.bounds[:,0]) or np.any(end > self.bounds[:,1])):

@@ -1,0 +1,75 @@
+{
+  "interface_version": 3,
+  "environment": "patricks_env",
+  "seed": 0,
+  "environment_kwargs": {
+    "defense_mode": "learned"
+  },
+  "network": {
+    "hidden_sizes": [
+      32,
+      32
+    ]
+  },
+  "ppo": {
+    "learning_rate": 0.0003,
+    "gamma": 0.99,
+    "gae_lambda": 0.95,
+    "clip_epsilon": 0.2,
+    "rollout_steps": 2048,
+    "update_epochs": 10,
+    "batch_size": 64,
+    "value_loss_coefficient": 0.5,
+    "max_grad_norm": 0.5
+  },
+  "training": {
+    "total_steps": 1048576,
+    "evaluate_every_updates": 32,
+    "evaluation_seed_start": 104000000,
+    "evaluation_episodes": 64,
+    "checkpoint_every_updates": 25
+  },
+  "early_stopping": {
+    "enabled": false,
+    "target_success_rate": 0.98,
+    "consecutive_evaluations": 5,
+    "minimum_steps": 40000
+  },
+  "execution": {
+    "rollout_workers": 7,
+    "evaluation_workers": 7
+  },
+  "curriculum": {
+    "reference_steps": 1048576,
+    "phases": [
+      {
+        "end_fraction": 0.25,
+        "mixture": {
+          "crawl_direct": 0.3,
+          "direct": 0.7
+        }
+      },
+      {
+        "end_fraction": 0.625,
+        "mixture": {
+          "crawl_direct": 0.15,
+          "direct": 0.25,
+          "left_bank": 0.3,
+          "right_bank": 0.3
+        }
+      },
+      {
+        "end_fraction": 1.0,
+        "mixture": {
+          "crawl_direct": 0.15,
+          "direct": 0.15,
+          "left_bank": 0.1,
+          "right_bank": 0.1,
+          "stationary": 0.15,
+          "drifting": 0.15,
+          "fast": 0.2
+        }
+      }
+    ]
+  }
+}

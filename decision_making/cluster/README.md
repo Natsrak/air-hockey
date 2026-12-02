@@ -79,6 +79,34 @@ EfficientNet example, each job activates the project's Python environment
    bundle. Add alternate controller installations to `controller_homes` to
    see their registrations.
 
+### Reuse an authenticated Duke CS connection
+
+From a local terminal, replace `YOUR_NETID` with your NetID and authenticate once
+with Duke Duo. This creates a private SSH control socket on your Mac. SSH keeps
+the connection available for an hour of idle time.
+
+```bash
+ssh -MNf -S ~/.ssh/ece459.sock -o ControlPersist=1h YOUR_NETID@login.cs.duke.edu
+ssh -S ~/.ssh/ece459.sock -O check YOUR_NETID@login.cs.duke.edu
+```
+
+Use the same socket for scripted commands and checkpoint transfers. Batch mode
+makes a command fail quickly if it cannot authenticate. If the control check
+fails, reconnect from your terminal and complete Duo again.
+
+```bash
+ssh -S ~/.ssh/ece459.sock -o BatchMode=yes YOUR_NETID@login.cs.duke.edu 'squeue -u "$USER"'
+scp -o "ControlPath=$HOME/.ssh/ece459.sock" -o BatchMode=yes \
+  YOUR_NETID@login.cs.duke.edu:/absolute/path/to/checkpoint.pt /local/destination/
+ssh -S ~/.ssh/ece459.sock -O exit YOUR_NETID@login.cs.duke.edu
+```
+
+Use the login node for scheduler commands, reports, and transfers. Slurm runs
+training and evaluation on compute nodes. For stages that advance after you
+disconnect, see the [campaign controller](../../tools/campaign_automation/README.md).
+The [dashboard](../../tools/campaign_dashboard/README.md) supports its own
+reusable SSH connection for read-only refreshes.
+
 ## Manual upload with an explicit host and path
 
 Use this path for manual training or a sweep. At Duke, substitute your SSH login
@@ -252,6 +280,38 @@ export. Start with `campaign prepare --stage pilot`; preparation only prints the
 submission command. Optional dashboard dependencies are in
 `requirements-dashboard.txt`.
 
+## Patrick's return and defense campaign
+
+Use a fresh cluster checkout with `decision_making/cluster/requirements.txt`
+installed in its `.venv` and the verified `interception_top5_xy_vs_velocity_20261118`
+bundle staged in `decision_making/hardware/testable_models/`. From that checkout,
+prepare the manifest and register the campaign using the current controller:
+
+```sh
+name=patricks_env
+root="$PWD/decision_making/runs/$name"
+.venv/bin/python -m decision_making.cluster.patricks_campaign --output "$root/input.json"
+.venv/bin/python -m decision_making.cluster.campaign prepare \
+  --config "$root/input.json" --root "$root" --stage pilot
+python3 "$CONTROLLER_HOME/controller.py" start --name "$name" \
+  --repo "$PWD" --root "$root" --email "$NETID@duke.edu"
+```
+
+The controller runs pilots, 54 paired search trials, 18 confirmation runs,
+validation, and held-out testing. All jobs, including controller callbacks,
+request eight CPUs. Slurm manages array concurrency and uses the partition's
+default wall time. To retry an index, use the stage's printed `sbatch` command
+with `--array=INDEX` and append `--retry` to the script arguments. Keep
+`--cpus-per-task=8` and check the previous attempt's scheduler state first.
+Use `--smoke` with a separate root for the four short workflow checks.
+
+The dashboard shows curriculum phase, return and defense outcomes, and separate
+results for crawl-speed feeds below and above 0.20 m/s. The validation report
+freezes the winner and exports its checkpoint if a policy qualifies. The test
+report contains matched defense-mode comparisons and reports whether each
+scratch/transfer comparison used the same recipe. The search report contains
+the scratch/transfer comparisons matched on PPO settings and architecture.
+
 ## Back-wall return sweep
 
 The `return-back-wall` workflow uses indexed Slurm tasks and the existing
@@ -354,6 +414,52 @@ Post-refire outcome rates are conditional on at least one relaunch.
 
 The Duke registration is `return_refire_20261124_01`. Smoke array `13926174`
 passed, and production array `13926181` contains the 84 training tasks.
+
+Replay the corrected-physics top five on fresh mirrored openings with
+`python -m decision_making.cluster.return_shot_diagnostic --bundle BUNDLE --output RUN_DIR`.
+The bundle is the downloaded corrected-refire export with its checkpoint manifest.
+Use `--archive` to pass a frozen campaign root when the collected Duke files are
+available. By default the command uses the local dashboard artifact cache.
+The output contains the frozen suite, per-actor episode records, paired
+differences, and a report of weak opening groups on both drills.
+
+The `return_refire_focus` generator prepares a matched follow-up from the frozen
+corrected `:27` checkpoint. Run it with `--audit-only --audit DASHBOARD_CACHE
+--output SEED_AUDIT` to check the proposed seed blocks. Generate the smoke and
+production configurations with `--archive-config`, `--checkpoint`, `--audit
+SEED_AUDIT`, and `--output`. Add `--smoke` for the two-task pilot. The production
+stages are `return-confirm` and `test`. Both arms use the original development
+mixture. Held-out evaluation uses the explicit opening states frozen at
+generation and writes `paired-opening-comparison.md` and the companion JSON.
+
+Use `return_opening_goal` for the follow-up from control seed `20261232`.
+It uses the same seed-audit and pilot workflow, with `--checkpoint`, `--audit`,
+and `--output` for generation. Production trains, selects on validation, and
+evaluates on held-out openings. It writes `paired-opening-goal.md` and JSON
+reports and exports the validation-selected actor on Duke if the held-out
+opening scoring and rejection checks pass.
+
+Use `return_near_miss_diagnostic` to replay the frozen control and selected
+opening-goal actor on 300 fresh shared openings. Run its `audit`, `prepare`,
+four indexed `run`, and `collect` commands in order. It records the first
+opponent end-wall impact before any relaunch and breaks results down by drill
+and shot type. The training gate is 20% near misses among the frozen control's
+unconverted refire returns.
+After a passing report, use `return_opening_goal --near-miss` with a separate
+seed audit and `--diagnostic-report`. This variant pays the opening near-miss
+bonus before the refire and writes the paired opening near-miss reports.
+
+Use `return_opening_goal --opening-only` to compare normal refire training
+with training that terminates at the first would-be relaunch. Both arms use
+half the parent learning rate and the same rejection cost. Development,
+validation, and test use the normal drills. The paired report includes opening
+opportunities per million training transitions.
+
+Use `return_refire_benchmark` to compare the eleven frozen exports on shared
+openings. Its `inventory` command verifies checkpoint and NPZ provenance and
+audits seeds. Then `prepare` freezes the openings, the indexed `run` tasks
+replay each actor and condition, and `collect` writes the ranking and paired
+intervals. Prepare a separate `--smoke` run before the full replay.
 
 ## Matched position / arrival-velocity comparison
 

@@ -1,5 +1,32 @@
 # Watching trained policies
 
+## Grab and throw the puck
+
+Open a continuous MuJoCo session with a saved policy. Run this from the
+repository root and replace `YOUR_RUN_DIRECTORY` with your run.
+
+```bash
+.venv/bin/python -m decision_making.visualization.view_policy \
+  decision_making/runs/YOUR_RUN_DIRECTORY --interactive --checkpoint latest
+```
+
+Use regular Python for interactive mode on macOS as well as Linux and Windows.
+It opens its own window on the main thread. Omit `--checkpoint latest` to load
+`best.pt`, or pass a specific checkpoint file.
+
+Press on the puck and hold the trackpad down. The puck follows the pointer
+until you release. Move slowly to test tracking, flick to send a faster shot,
+or stop before lifting your finger to set the puck down. You can pick it up
+again while it is moving, against a rail, or in the goal. The policy keeps
+controlling the mallet throughout. The table stays live until you close the
+window. Use `--speed 0.25` to watch the physics at quarter speed.
+
+Interactive mode supports 1D and 2D interception, continuous recovery,
+2D return, and the PPO match environment. Match checkpoints retain their
+configured opponent. The session has no automatic serves or episode resets.
+
+## Seeded playback
+
 From the repository root, list your saved runs:
 
 ```bash
@@ -20,9 +47,8 @@ If best has not been saved yet, select latest or an existing step checkpoint.
 
 The checkpoint's embedded config selects the environment, network, shot mixture,
 controller settings, and observation/action dimensions. This supports all current
-PPO configs: 1D/2D interception, bank shots, continuous recovery, and 2D returns.
-No separate JSON is needed. The two-player joint-action match environment is not
-currently a PPO training config and is not supported by the checkpoint loader.
+PPO configs: 1D/2D interception, bank shots, continuous recovery, 2D returns,
+and single-policy matches. No separate JSON is needed.
 
 ```bash
 # Watch the latest saved policy at quarter speed, looping until closed:

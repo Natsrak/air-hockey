@@ -33,6 +33,15 @@ EXTRA_STAGES = ('extension', 'validation', 'selection', 'baseline-evaluation',
 def resolve_campaign(path):
     from decision_making.rl.train_ppo import load_config, _resolve_config
     c = read(path)
+    if c.get('workflow', {}).get('type') == 'patricks-env':
+        from .patricks_campaign import resolve
+        return resolve(c)
+    if c.get('workflow', {}).get('type') == 'first-contact-speed-sweep':
+        from .first_contact_speed_campaign import resolve
+        return resolve(c)
+    if c.get('workflow', {}).get('type') == 'first-contact-placement':
+        from .first_contact_campaign import resolve
+        return resolve(c)
     if c.get('workflow', {}).get('type') == 'fixed-comparison':
         from .feasible_comparison import resolve
         return resolve(c)
@@ -47,6 +56,12 @@ def resolve_campaign(path):
         return resolve(c)
     if c.get('workflow', {}).get('type') == 'return-refire':
         from .return_refire_campaign import resolve
+        return resolve(c)
+    if c.get('workflow', {}).get('type') == 'return-refire-focus':
+        from .return_refire_focus import resolve
+        return resolve(c)
+    if c.get('workflow', {}).get('type') in ('return-opening-goal', 'return-opening-near-miss', 'return-opening-only'):
+        from .return_opening_goal import resolve
         return resolve(c)
     scratch_match = c.get('workflow', {}).get('type') == 'match-scratch'
     for key in (() if scratch_match else ('interception', 'return')):
@@ -133,6 +148,15 @@ def stage_result(root, stage):
 
 
 def build_tasks(c, root, stage):
+    if c.get('workflow', {}).get('type') == 'patricks-env':
+        from .patricks_campaign import build_tasks as build_patricks_tasks
+        return build_patricks_tasks(c, root, stage)
+    if c.get('workflow', {}).get('type') == 'first-contact-speed-sweep':
+        from .first_contact_speed_campaign import build_tasks as build_speed_tasks
+        return build_speed_tasks(c, root, stage)
+    if c.get('workflow', {}).get('type') == 'first-contact-placement':
+        from .first_contact_campaign import build_tasks as build_first_contact_tasks
+        return build_first_contact_tasks(c, root, stage)
     if c.get('workflow', {}).get('type') == 'return-back-wall':
         from .return_campaign import build_tasks as build_return_tasks
         return build_return_tasks(c, root, stage)
@@ -145,6 +169,12 @@ def build_tasks(c, root, stage):
     if c.get('workflow', {}).get('type') == 'return-refire':
         from .return_refire_campaign import build_tasks as build_refire_tasks
         return build_refire_tasks(c, root, stage)
+    if c.get('workflow', {}).get('type') == 'return-refire-focus':
+        from .return_refire_focus import build_tasks as build_focus_tasks
+        return build_focus_tasks(c, root, stage)
+    if c.get('workflow', {}).get('type') in ('return-opening-goal', 'return-opening-near-miss', 'return-opening-only'):
+        from .return_opening_goal import build_tasks as build_opening_tasks
+        return build_opening_tasks(c, root, stage)
     if c.get('workflow', {}).get('type') == 'match-scratch' and stage not in MATCH_STAGES:
         raise ValueError('Scratch match workflows support match stages only')
     if c.get('workflow', {}).get('type') == 'fixed-comparison':
@@ -252,8 +282,10 @@ def submission_command(root, stage, count, c):
     throttle = f'%{s["concurrency"]}' if s['concurrency'] else ''
     job_name = ''.join(ch if ch.isalnum() or ch in '-_' else '_' for ch in (Path(root).name+'-'+stage))
     command = ['sbatch', '--job-name='+job_name, '--output=slurm-%x-%A_%a.out', '-p', s['partition'], f'--cpus-per-task={s["cpus"]}',
-               f'--mem={s["mem_gb"]}G', f'--time={s["time"]}',
+               f'--mem={s["mem_gb"]}G',
                f'--array=0-{count-1}{throttle}']
+    if s.get('time'):
+        command.append(f'--time={s["time"]}')
     if s.get('account'):
         command += ['--account', s['account']]
     if s.get('gres'):
@@ -314,6 +346,9 @@ def task_status(root, stage, index):
 def run_task(root, stage, index, *, retry=False):
     root = Path(root).resolve()
     c = read(root / 'campaign.json')
+    if (c.get('workflow', {}).get('type') == 'patricks-env' and os.environ.get('SLURM_JOB_ID')
+            and os.environ.get('SLURM_CPUS_PER_TASK') != '8'):
+        raise ValueError('patricks-env Slurm tasks require --cpus-per-task=8')
     if code_fingerprint() != c['code_fingerprint']:
         raise ValueError('Code changed since campaign preparation')
     manifest = read(root / stage / 'tasks.json')
@@ -358,7 +393,19 @@ def run_task(root, stage, index, *, retry=False):
                 if environment == 'match_2d':
                     metric = c.get('match', {}).get('ranking_metric', 'success_rate')
                 result['score'] = result['metrics'][metric]
+                if c.get('workflow', {}).get('type') == 'first-contact-speed-sweep':
+                    from .first_contact_speed_campaign import evaluate_candidate
+                    result = evaluate_candidate(c, stage, result, attempt / 'evaluation')
                 output = dict(candidates=[result])
+                if task.get('verify_focus'):
+                    from .return_refire_focus import verify_smoke
+                    output['smoke'] = verify_smoke(c, task, result)
+                if task.get('verify_opening_goal'):
+                    from .return_opening_goal import verify_smoke
+                    output['smoke'] = verify_smoke(c, task, result)
+            elif task['kind'] == 'first-contact-speed-test':
+                from .first_contact_speed_campaign import evaluate_candidate
+                output = dict(candidates=[evaluate_candidate(c, stage, task['candidate'], attempt / 'evaluation')])
             elif task['kind'] in ('teacher-qualification', 'demonstrations', 'supervised-initialization'):
                 from .feasible_learning import qualify, collect as collect_demonstrations
                 config = task['config']
@@ -401,6 +448,12 @@ def run_task(root, stage, index, *, retry=False):
             elif task['kind'] == 'near-miss-comparison':
                 from .return_near_miss_campaign import compare
                 output = dict(comparison=compare(c, root))
+            elif task['kind'] == 'refire-focus-evaluation':
+                from .return_refire_focus import evaluate_task
+                output = evaluate_task(task, attempt)
+            elif task['kind'] == 'patricks-goal-cover':
+                from .patricks_campaign import evaluate_goal_cover
+                output = evaluate_goal_cover(task, attempt, c['device'])
             else:
                 from .pool import evaluate_candidates
                 if task.get('evaluation_proxy'):
@@ -437,9 +490,18 @@ def collect(root, stage):
                 raise ValueError(f'Task {i} is {state["state"]}; all tasks must complete before collection')
             outputs.append(read(Path(state['attempt']) / 'result.json'))
         result = dict(format_version=1, stage=stage)
-        if c.get('workflow', {}).get('type') == 'fixed-comparison':
+        if c.get('workflow', {}).get('type') == 'first-contact-speed-sweep':
+            from .first_contact_speed_campaign import collect as collect_speed
+            result = collect_speed(c, root, stage, outputs)
+        elif c.get('workflow', {}).get('type') == 'first-contact-placement':
+            from .first_contact_campaign import collect as collect_first_contact
+            result = collect_first_contact(c, root, stage, outputs)
+        elif c.get('workflow', {}).get('type') == 'fixed-comparison':
             from .feasible_comparison import collect as collect_comparison
             result = collect_comparison(c, root, stage, outputs)
+        elif c.get('workflow', {}).get('type') == 'patricks-env':
+            from .patricks_campaign import collect as collect_patricks
+            result = collect_patricks(c, root, stage, outputs)
         elif c.get('workflow', {}).get('type') == 'return-back-wall':
             from .return_campaign import collect as collect_return
             result = collect_return(c, stage, outputs)
@@ -452,6 +514,12 @@ def collect(root, stage):
         elif c.get('workflow', {}).get('type') == 'return-refire':
             from .return_refire_campaign import collect as collect_refire
             result = collect_refire(c, root, stage, outputs)
+        elif c.get('workflow', {}).get('type') == 'return-refire-focus':
+            from .return_refire_focus import collect as collect_focus
+            result = collect_focus(c, root, stage, tasks, outputs)
+        elif c.get('workflow', {}).get('type') in ('return-opening-goal', 'return-opening-near-miss', 'return-opening-only'):
+            from .return_opening_goal import collect as collect_opening
+            result = collect_opening(c, root, stage, tasks, outputs)
         elif c.get('workflow', {}).get('type') == 'scoring-comparison':
             from .scoring_campaigns import collect as collect_scoring
             result = collect_scoring(c, root, stage, outputs)

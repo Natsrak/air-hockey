@@ -12,6 +12,12 @@ spec.loader.exec_module(m)
 
 
 class ControllerTests(unittest.TestCase):
+    def test_patricks_callback_uses_eight_cpus(self):
+        self.c.config['controller_cpus'] = 8
+        m.Controller.callback(self.c, [], [])
+        args = self.submit.call_args.args[0]
+        self.assertIn('--cpus-per-task=8', args)
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
@@ -94,6 +100,28 @@ class ControllerTests(unittest.TestCase):
         self.assertLess(argv.index('--export=ALL'), argv.index('decision_making/cluster/campaign.sbatch'))
         self.assertIn('--cpus-per-task=8', argv)
         self.callback.assert_called_once_with(['123'], [])
+
+    def test_unthrottled_arrays_override_only_the_array_concurrency(self):
+        self.collected('pilot')
+        self.c.config['unthrottled_arrays'] = True
+        self.c.campaign.side_effect = lambda *args: (
+            'sbatch --cpus-per-task=8 --array=0-17%4 decision_making/cluster/campaign.sbatch')
+        self.c.tick()
+        argv, kind, stage = self.submit.call_args.args
+        self.assertIn('--array=0-17', argv)
+        self.assertNotIn('--array=0-17%4', argv)
+        self.assertIn('--cpus-per-task=8', argv)
+
+    def test_slurm_default_time_keeps_cpu_count_and_array_size(self):
+        self.collected('pilot')
+        self.c.config['use_slurm_default_time'] = True
+        self.c.campaign.side_effect = lambda *args: (
+            'sbatch --cpus-per-task=8 --time=08:00:00 --array=0-17 decision_making/cluster/campaign.sbatch')
+        self.c.tick()
+        argv, _, _ = self.submit.call_args.args
+        self.assertNotIn('--time=08:00:00', argv)
+        self.assertIn('--cpus-per-task=8', argv)
+        self.assertIn('--array=0-17', argv)
 
     def test_adopts_partial_active_array_without_resubmission(self):
         self.manifest('pilot', ['complete', 'running'])

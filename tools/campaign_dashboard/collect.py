@@ -15,30 +15,59 @@ NAMES = {'campaign.json', 'config.json', 'metadata.json', 'summary.json',
          'qualification.json', 'supervised.json', 'dataset.json', 'collection.json',
          'evaluation_context.json', 'evaluation_config.json', 'comparison_contract.json', 'jobs.txt'}
 SKIP = {'source', 'checkpoints', '.git', '.venv', '__pycache__', 'evaluation'}
+BULK_JSON = {'tasks.json', 'collected.json', 'comparison.json', 'campaign.json',
+             'comparison_contract.json', 'result.json', 'test_report.json', 'report.json'}
+TRAINING_METRICS = ('actor_loss', 'critic_loss', 'mean_episode_return')
 INCOMING_METRIC = re.compile(
     r'^(?:incoming_|(?:training_)?mean_(?:goal_reward|approach_reward|slow_approach_penalty|'
     r'behind_penalty|collision_reward|puck_still_penalty|rejection_penalty|parking_penalty)_total$)')
+PATRICKS_METRIC = re.compile(
+    r'^(?:(?:(?:crawl_direct|crawl_low|crawl_high|direct|left_bank|right_bank|stationary|drifting|fast)_)?'
+    r'(?:feasible_return_rate|initially_feasible_episodes|feasible_contacts|feasible_misses|fallback_rate|'
+    r'fallback_failures|stall_rate|mean_launch_speed|mean_incoming_speed)|'
+    r'(?:crawl_direct|crawl_low|crawl_high|direct|left_bank|right_bank|stationary|drifting|fast)_'
+    r'(?:successful_return_rate|goal_scored_rate|goal_conceded_rate|opponent_back_wall_rate|timeout_rate|'
+    r'command_rejection_rate)|curriculum_phase|defensive_(?:infeasible_)?concession_rate|'
+    r'defensive_(?:baseline|infeasible)_save_episodes)$')
 
 
-def collect(config):
+def collect(config, cache=None):
     files, warnings, roots, registrations = {}, [], set(), []
+    fingerprints = {}
+    cache = cache or {}
+    cached_files = cache.get('files', {})
+    legacy_before_ns = cache.get('legacy_before_ns', 0)
     total = 0
-    total_limit = 180_000_000
+    total_limit = 512_000_000
     curve_sampling = {}
+    visited = set()
+    deferred = 0
 
     def read(path, *, large_search=False):
-        nonlocal total
+        nonlocal total, deferred
         key = str(path)
-        if key in files:
+        if key in visited:
             return
-        bulk = large_search and path.name in ('tasks.json','collected.json','comparison.json','campaign.json','comparison_contract.json')
-        limit = 128_000_000 if bulk else 24_000_000 if path.name == 'journal.log' else 5_000_000
+        visited.add(key)
+        bulk = path.name in BULK_JSON
+        limit = 128_000_000 if bulk else 24_000_000 if path.name in ('journal.log', 'metrics.csv') else 5_000_000
         try:
-            if path.stat().st_size > limit:
+            stat = path.stat()
+            fingerprint = [stat.st_mtime_ns, stat.st_ctime_ns, stat.st_size]
+            if key in cached_files and (cached_files[key] == fingerprint or
+                    cached_files[key] is None and stat.st_mtime_ns <= legacy_before_ns):
+                fingerprints[key] = fingerprint
+                return
+            if stat.st_size > limit:
                 warnings.append('Artifact too large: ' + key)
                 return
             data = path.read_text()
-            if large_search and path.name == 'metrics.csv':
+            current = path.stat()
+            if [current.st_mtime_ns, current.st_ctime_ns, current.st_size] != fingerprint:
+                warnings.append('Artifact changed during refresh; will retry: ' + key)
+                return
+            sampling = None
+            if path.name == 'metrics.csv' and (large_search or stat.st_size > 5_000_000):
                 rows=list(csv.DictReader(io.StringIO(data)))
                 if rows:
                     # Preserve every development evaluation, endpoints, and at
@@ -50,18 +79,25 @@ def collect(config):
                         'goal_conceded_rate','command_rejection_rate','mean_score_difference','timeout_rate',
                         'contact_rate','opponent_back_wall_rate',
                         'raw_std_min','raw_std_max','training_mean_task_reward_total','training_mean_rejection_penalty_total',
-                        'mean_path_length_m','mean_stationary_seconds','mean_contact_count')
-                        or INCOMING_METRIC.match(k)]
+                        'mean_path_length_m','mean_stationary_seconds','mean_contact_count',*TRAINING_METRICS)
+                        or INCOMING_METRIC.match(k) or PATRICKS_METRIC.match(k)]
                     stream=io.StringIO();writer=csv.DictWriter(stream,fieldnames=fields,extrasaction='ignore')
                     writer.writeheader();writer.writerows(rows[i] for i in sorted(keep));data=stream.getvalue()
-                    curve_sampling[key]=dict(source_rows=len(rows),retained_rows=len(keep),
+                    sampling=dict(source_rows=len(rows),retained_rows=len(keep),
                         note='All development evaluations plus endpoints and up to 64 training samples; full CSV remains on source.')
-            if bulk:
-                data=json.dumps(json.loads(data),separators=(',',':'))
-            total += len(data.encode())
-            if total > total_limit:
-                raise RuntimeError(f'Snapshot exceeds {total_limit//1000000} MB collection limit')
+            if path.suffix == '.json':
+                document = json.loads(data)
+                if bulk:
+                    data = json.dumps(document, separators=(',', ':'))
+            size = len(data.encode())
+            if total + size > total_limit:
+                deferred += 1
+                return
+            total += size
             files[key] = data
+            fingerprints[key] = fingerprint
+            if sampling:
+                curve_sampling[key] = sampling
         except (OSError, UnicodeError, ValueError) as e:
             warnings.append(key + ': ' + str(e))
 
@@ -97,7 +133,13 @@ def collect(config):
         for p in candidates:
             if recognized(p):
                 roots.add(str(p))
-    for root in sorted(roots):
+    def latest_run(root):
+        try:
+            return Path(root).stat().st_mtime_ns
+        except OSError:
+            return 0
+
+    for root in sorted(roots, key=lambda key: (-latest_run(key), key)):
         if not Path(root).is_dir():
             warnings.append('Missing campaign directory: ' + root)
             continue
@@ -105,8 +147,6 @@ def collect(config):
             large_search = bool(json.loads((Path(root)/'campaign.json').read_text()).get('workflow',{}).get('search'))
         except (OSError,ValueError):
             large_search = False
-        if large_search:
-            total_limit = 512_000_000
         for directory, dirs, names in os.walk(root):
             dirs[:] = [d for d in dirs if d not in SKIP and not Path(directory, d).is_symlink()]
             for name in names:
@@ -124,10 +164,13 @@ def collect(config):
         jobs = response.get('jobs', [])
     except (OSError, ValueError, subprocess.TimeoutExpired) as e:
         warnings.append('Scheduler unavailable: ' + str(e))
+    if deferred:
+        warnings.append(f'{deferred} artifacts deferred at the {total_limit//1000000} MB transfer limit. Refresh again to continue.')
     return dict(collected_at=datetime.now(timezone.utc).isoformat(), files=files,
-                roots=sorted(roots), registrations=registrations, jobs=jobs, warnings=warnings,curve_sampling=curve_sampling)
+                roots=sorted(roots), registrations=registrations, jobs=jobs, warnings=warnings,
+                curve_sampling=curve_sampling, fingerprints=fingerprints)
 
 
 if __name__ == '__main__':
     import sys
-    print(json.dumps(collect(json.loads(sys.argv[1]))))
+    print(json.dumps(collect(json.loads(sys.argv[1]), globals().get('CACHE_INDEX'))))

@@ -23,7 +23,9 @@ def export(checkpoint_path, output_path):
     xy_goal = (version == 4 and environment + '_v4' in XY_GOAL_INTERFACES
                and kw.get('action_mode', 'xy') == 'xy'
                and config.get('observation_schema', 'goal_v1') == 'goal_v1')
-    supported = xy_goal or (version in (3, 5, 6)
+    patricks_xy = (environment == 'patricks_env' and version == 3
+                   and kw['defense_mode'] == 'learned')
+    supported = xy_goal or patricks_xy or (version in (3, 5, 6)
                             and environment in ('interception_1d', 'interception_2d', 'return_2d', 'match_2d'))
     if (checkpoint.get('format_version') != 1 or not supported or kw.get('continuous', False)
             or any(kw.get('initial_recovery_seconds', [0, 0]))):
@@ -33,10 +35,12 @@ def export(checkpoint_path, output_path):
         action_size = env.action_space.shape[0]
         observation_size = env.observation_space.shape[0]
         if (observation_size not in (8, 12, 16) or env.action_space.shape != (action_size,)
-                or (xy_goal and (observation_size, action_size) != (12, 2))):
+                or (xy_goal and (observation_size, action_size) != (12, 2))
+                or (patricks_xy and (observation_size, action_size) != (8, 2))):
             raise ValueError('Unexpected environment interface')
         suffix = {3: '_v3', 4: '_v4', 5: '_velocity_v5', 6: '_velocity_time_v6'}
-        interface = environment + suffix[version]
+        # Learned Patrick policies share the existing eight-sensor XY wire format.
+        interface = 'interception_2d_v3' if patricks_xy else environment + suffix[version]
         meta = dict(format_version=1, interface=interface,
                     observation_size=observation_size, action_size=action_size,
                     observation_schema=config.get('observation_schema', 'goal_v1' if observation_size == 12 else 'sensor_v1'),
@@ -47,6 +51,8 @@ def export(checkpoint_path, output_path):
                     hidden_sizes=config['network']['hidden_sizes'],
                     defense_y=getattr(env, 'defense_y', .207645), episode_seconds=env.episode_seconds,
                     control_period=env.dt*env.frame_skip, **vars(env.limits))
+        if patricks_xy:
+            meta.update(training_environment=environment, defense_mode=kw['defense_mode'])
         if checkpoint.get('transfer_provenance') is not None:
             meta['initialization_provenance'] = checkpoint['transfer_provenance']
         if config['interface_version'] == 6:

@@ -16,6 +16,9 @@ def schedule(suite, config=None):
     count, start = suite['episodes'], suite['seed_start']
     if type(count) is not int or count < 1 or type(start) is not int or start < 0:
         raise ValueError('Invalid evaluation seed range')
+    if (config or {}).get('environment') == 'patricks_env':
+        from decision_making.rl.patricks_env import schedule as patricks_schedule
+        return [dict(seed=start+i, **options) for i, options in enumerate(patricks_schedule(count))]
     if (config or {}).get('environment') == 'match_2d':
         incoming = config.get('environment_kwargs', {}).get('incoming_shots')
         if incoming:
@@ -69,6 +72,9 @@ def aggregate(records):
     if 'aimed_shot' in records[0]:
         from decision_making.rl.return_2d_env import aim_metrics
         result.update(aim_metrics(records))
+    if 'opponentward_hit' in records[0]:
+        from decision_making.rl.interception_2d_env import first_contact_metrics
+        result.update(first_contact_metrics(records))
     if 'refire_count' in records[0]:
         from decision_making.rl.return_2d_env import refire_metrics
         result.update(refire_metrics(records))
@@ -119,6 +125,9 @@ def summarize(records, bootstrap_samples=1000):
     groups = [[r for r in records if strata(r) == key] for key in dict.fromkeys(map(strata, records))]
     keys = dict(mean_return='episode_return', success_rate='success',
                 goal_conceded_rate='goals_conceded')
+    if 'opponentward_hit' in records[0]:
+        keys.update(contact_rate='contacted', opponentward_hit_rate='opponentward_hit',
+                    projected_goal_mouth_hit_rate='projected_goal_mouth_hit')
     if 'initial_server' in records[0]:
         keys.update(win_rate='success', mean_score_difference='score_difference')
     intervals = {}
@@ -209,6 +218,9 @@ def evaluate_candidates(candidates, common, suite, root, *, device='cpu',
         write(record_path, records)
         summary = summarize(records, bootstrap_samples)
         summary.update({k: v for k, v in evaluation_metrics.items() if '_duration_' in k})
+        if common['environment'] == 'patricks_env':
+            from decision_making.rl.patricks_env import by_feed, summarize as summarize_patricks
+            summary.update(summarize_patricks(records), by_shot=by_feed(records))
         report.append(dict(candidate, policy_sha256=policy_hash(agent), evaluation_suite_id=suite_id,
                            validation=summary,
                            episode_records=str(record_path.resolve())))
@@ -302,7 +314,8 @@ def export_pool(evaluation, rules, root):
         candidate['checkpoint'] = str(target.resolve())
     result = dict(format_version=1, label=(
         'scripted-match candidates for future self-play' if evaluation['config']['environment'] == 'match_2d' else
-        'return-drill candidates for future self-play' if evaluation['config']['environment'] == 'return_2d'
+        'return-drill candidates for future self-play' if evaluation['config']['environment'] == 'return_2d' else
+        'patricks_env selected return policy' if evaluation['config']['environment'] == 'patricks_env'
         else 'interception transfer parents'),
         evaluation_sha256=digest(evaluation), **selection)
     write(staging / 'pool.json', result)

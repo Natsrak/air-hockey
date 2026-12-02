@@ -3,7 +3,6 @@
 #SBATCH --partition=compsci
 #SBATCH --output=campaign_%A_%a.out
 #SBATCH --error=campaign_%A_%a.err
-#SBATCH --time=1-00:00:00
 #SBATCH --nodes=1
 #SBATCH --ntasks=1
 #SBATCH --cpus-per-task=2
