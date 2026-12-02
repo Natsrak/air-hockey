@@ -33,6 +33,12 @@ EXTRA_STAGES = ('extension', 'validation', 'selection', 'baseline-evaluation',
 def resolve_campaign(path):
     from decision_making.rl.train_ppo import load_config, _resolve_config
     c = read(path)
+    if c.get('workflow', {}).get('type') == 'first-contact-speed-sweep':
+        from .first_contact_speed_campaign import resolve
+        return resolve(c)
+    if c.get('workflow', {}).get('type') == 'first-contact-placement':
+        from .first_contact_campaign import resolve
+        return resolve(c)
     if c.get('workflow', {}).get('type') == 'fixed-comparison':
         from .feasible_comparison import resolve
         return resolve(c)
@@ -133,6 +139,12 @@ def stage_result(root, stage):
 
 
 def build_tasks(c, root, stage):
+    if c.get('workflow', {}).get('type') == 'first-contact-speed-sweep':
+        from .first_contact_speed_campaign import build_tasks as build_speed_tasks
+        return build_speed_tasks(c, root, stage)
+    if c.get('workflow', {}).get('type') == 'first-contact-placement':
+        from .first_contact_campaign import build_tasks as build_first_contact_tasks
+        return build_first_contact_tasks(c, root, stage)
     if c.get('workflow', {}).get('type') == 'return-back-wall':
         from .return_campaign import build_tasks as build_return_tasks
         return build_return_tasks(c, root, stage)
@@ -358,7 +370,13 @@ def run_task(root, stage, index, *, retry=False):
                 if environment == 'match_2d':
                     metric = c.get('match', {}).get('ranking_metric', 'success_rate')
                 result['score'] = result['metrics'][metric]
+                if c.get('workflow', {}).get('type') == 'first-contact-speed-sweep':
+                    from .first_contact_speed_campaign import evaluate_candidate
+                    result = evaluate_candidate(c, stage, result, attempt / 'evaluation')
                 output = dict(candidates=[result])
+            elif task['kind'] == 'first-contact-speed-test':
+                from .first_contact_speed_campaign import evaluate_candidate
+                output = dict(candidates=[evaluate_candidate(c, stage, task['candidate'], attempt / 'evaluation')])
             elif task['kind'] in ('teacher-qualification', 'demonstrations', 'supervised-initialization'):
                 from .feasible_learning import qualify, collect as collect_demonstrations
                 config = task['config']
@@ -437,7 +455,13 @@ def collect(root, stage):
                 raise ValueError(f'Task {i} is {state["state"]}; all tasks must complete before collection')
             outputs.append(read(Path(state['attempt']) / 'result.json'))
         result = dict(format_version=1, stage=stage)
-        if c.get('workflow', {}).get('type') == 'fixed-comparison':
+        if c.get('workflow', {}).get('type') == 'first-contact-speed-sweep':
+            from .first_contact_speed_campaign import collect as collect_speed
+            result = collect_speed(c, root, stage, outputs)
+        elif c.get('workflow', {}).get('type') == 'first-contact-placement':
+            from .first_contact_campaign import collect as collect_first_contact
+            result = collect_first_contact(c, root, stage, outputs)
+        elif c.get('workflow', {}).get('type') == 'fixed-comparison':
             from .feasible_comparison import collect as collect_comparison
             result = collect_comparison(c, root, stage, outputs)
         elif c.get('workflow', {}).get('type') == 'return-back-wall':

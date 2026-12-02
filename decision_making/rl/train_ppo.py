@@ -75,6 +75,13 @@ def metric_fields(config):
         fields += TIMING_METRIC_FIELDS
     if settings.get('scenario_mixture'):
         fields += SCENARIO_METRIC_FIELDS
+        if settings.get('slow_feed_seconds') is not None:
+            from .hardware_scenarios import SLOW_FEEDS
+            fields += tuple(f'{kind}_scenario_{metric}' for kind in SLOW_FEEDS
+                            for metric in ('success_rate', 'mean_return', 'command_rejection_rate'))
+    if 'first_contact_shaping' in settings:
+        from .interception_2d_env import FIRST_CONTACT_METRICS
+        fields += FIRST_CONTACT_METRICS
     if diagnostics:
         fields += DIAGNOSTIC_FIELDS
     if settings.get('reward_profile') or settings.get('incoming_shots'):
@@ -353,12 +360,30 @@ def _resolve_config(config: dict[str, Any], *, checkpoint=False) -> dict[str, An
                 raise ValueError('near_miss_bonus requires back_wall_v1')
             defaults['near_miss_bonus'] = 0.
     kwargs = config.get('environment_kwargs', {})
+    if isinstance(kwargs, dict) and 'first_contact_shaping' in kwargs and config['environment'] == 'interception_2d':
+        shaping = kwargs['first_contact_shaping']
+        required = {'direction_bonus', 'placement_bonus'}
+        if (not isinstance(shaping, dict) or not required <= set(shaping) <= required | {'forward_speed_curve'}
+                or kwargs.get('continuous', False)):
+            raise ValueError('First-contact shaping requires both bonus amounts and a single-shot drill')
+        for key in required:
+            number(shaping[key], 'first_contact_shaping.' + key)
+        if 'forward_speed_curve' in shaping:
+            curve = np.asarray(shaping['forward_speed_curve'], dtype=float)
+            if (curve.ndim != 2 or curve.shape[0] < 2 or curve.shape[1] != 2
+                    or not np.isfinite(curve).all() or np.any(curve[0] != 0.)
+                    or np.any(np.diff(curve[:, 0]) <= 0.) or np.any(np.diff(curve[:, 1]) < 0.)):
+                raise ValueError('Forward speed curve must start at zero and increase to a finite cap')
+        defaults['first_contact_shaping'] = shaping
     # Opt-in keys must not alter resolved legacy checkpoint configurations.
     if not isinstance(kwargs, dict):
         raise ValueError('Invalid environment_kwargs')
     for key in ('workspace', 'scenario_mixture', 'action_mode', 'arrival_time_range_s', 'possession_stationary_probability', 'rejection_penalty_per_second'):
         if key in kwargs and config['environment'] in ('interception_2d', 'return_2d'):
             defaults[key] = None
+    if 'slow_feed_seconds' in kwargs and config['environment'] == 'interception_2d':
+        defaults['slow_feed_seconds'] = kwargs['slow_feed_seconds']
+        number(defaults['slow_feed_seconds'], 'slow_feed_seconds', strict=True)
     if not isinstance(kwargs, dict) or set(kwargs) - set(defaults):
         raise ValueError('Invalid environment_kwargs')
     if 'limits' in kwargs:
@@ -373,9 +398,11 @@ def _resolve_config(config: dict[str, Any], *, checkpoint=False) -> dict[str, An
         bounds = operating_bounds(defaults['workspace'])
         defaults['limits'].update(x_min=float(bounds[0, 0]), x_max=float(bounds[0, 1]))
     if defaults.get('scenario_mixture') is not None:
-        from .hardware_scenarios import validate_mixture
-        validate_mixture(defaults['scenario_mixture'])
-        if config['environment'] == 'interception_2d' and set(defaults['scenario_mixture']) - {'ordinary', 'fast', 'possession'}:
+        from .hardware_scenarios import SLOW_FEEDS, validate_mixture
+        slow_feeds = 'slow_feed_seconds' in defaults
+        validate_mixture(defaults['scenario_mixture'], slow_feeds=slow_feeds)
+        interception_scenarios = {'ordinary', 'fast', 'possession'} | (SLOW_FEEDS.keys() if slow_feeds else set())
+        if config['environment'] == 'interception_2d' and set(defaults['scenario_mixture']) - interception_scenarios:
             raise ValueError('Interception scenarios support incoming shots and possession')
     if 'rejection_penalty_per_second' in defaults:
         number(defaults['rejection_penalty_per_second'], 'rejection_penalty_per_second')

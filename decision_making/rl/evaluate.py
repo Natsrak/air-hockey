@@ -100,6 +100,7 @@ def evaluate(agent, env, seeds: Sequence[int], *, reset_options=None,
              episode_records=None, observation_callback=None, options_schedule=None) -> dict[str, float]:
     """Measure deterministic actions on fixed seeds, without buffer writes."""
     from .match_2d_env import INCOMING_REWARD_TOTALS, incoming_shot_metrics
+    from .interception_2d_env import FIRST_CONTACT_FIELDS, FIRST_CONTACT_SPEED_FIELDS, first_contact_metrics
     if len(seeds) == 0:
         raise ValueError('At least one evaluation seed is required')
     returns, lengths, successes, timeouts = [], [], [], []
@@ -108,6 +109,7 @@ def evaluate(agent, env, seeds: Sequence[int], *, reset_options=None,
     match_results = []
     movement_results = []
     scenario_results = []
+    first_contacts = []
     command_count = rejected_commands = 0
     requested_times, accepted_times = [], []
     was_training = agent.network.training
@@ -164,6 +166,8 @@ def evaluate(agent, env, seeds: Sequence[int], *, reset_options=None,
             lengths.append(length)
             successes.append(bool(info.get('is_success', False)))
             shots.extend(info.get('shot_results', []))
+            if getattr(env, 'first_contact_shaping', None) is not None:
+                first_contacts.append(info['shot_results'][0] if info['shot_results'] else {})
             if 'successful_return' in info:
                 return_results.append(info)
             timeouts.append(bool(truncated and not terminated))
@@ -197,6 +201,11 @@ def evaluate(agent, env, seeds: Sequence[int], *, reset_options=None,
                 if 'aimed_shot' in info:
                     from .return_2d_env import AIM_EPISODE_FIELDS
                     episode_records[-1].update({key: info[key] for key in AIM_EPISODE_FIELDS})
+                if first_contacts:
+                    episode_records[-1].update({key: first_contacts[-1].get(key, default)
+                        for key, default in zip(FIRST_CONTACT_FIELDS, (False, False, None, 0.))})
+                    episode_records[-1].update({key: first_contacts[-1].get(key)
+                                                for key in FIRST_CONTACT_SPEED_FIELDS})
                 for key in ('path_length_m', 'stationary_seconds', 'contact_count',
                             'task_reward_total', 'rejection_penalty_total', 'command_count',
                             'rejected_commands', 'rejection_reasons', *INCOMING_REWARD_TOTALS):
@@ -229,6 +238,8 @@ def evaluate(agent, env, seeds: Sequence[int], *, reset_options=None,
         metrics['success_rate'] = sum(s['outcome'] == 'contact' for s in shots)/max(1, len(shots))
         metrics['timeout_rate'] = sum(s['outcome'] == 'timeout' for s in shots)/max(1, len(shots))
     metrics['evaluated_shots'] = len(shots)
+    if first_contacts:
+        metrics.update(first_contact_metrics(first_contacts), contact_rate=metrics['success_rate'])
     if return_results:
         metrics.update(
             contact_rate=sum(r['contacted'] for r in return_results) / count,

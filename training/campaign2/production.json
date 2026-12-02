@@ -1,0 +1,43 @@
+{
+  "workflow": {
+    "type": "first-contact-speed-sweep",
+    "stages": [
+      "interception-search",
+      "interception-confirm",
+      "test"
+    ],
+    "smoke_only": false
+  },
+  "source": {
+    "mode": "transfer",
+    "source": "/Users/jonahwolf/Documents/Cool Projects/ECE459/decision_making/hardware/models/good_pt/xy_first_contact_placement_seed103.pt",
+    "source_sha256": "cdd182e70eafdfc293247035d081af79e464c985e421282a17283812e4fb1b2e",
+    "reset_exploration": true
+  },
+  "evaluation": {
+    "development": {
+      "seed_start": 10000,
+      "episodes": 100
+    },
+    "validation": {
+      "seed_start": 20000,
+      "episodes": 300
+    },
+    "test": {
+      "seed_start": 30000,
+      "episodes": 600
+    },
+    "probe_limit": 1024,
+    "bootstrap_samples": 1000
+  },
+  "device": "cpu",
+  "slurm": {
+    "partition": "compsci",
+    "cpus": 2,
+    "mem_gb": 8,
+    "time": "1-00:00:00",
+    "concurrency": 12,
+    "account": null,
+    "gres": null
+  }
+}

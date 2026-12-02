@@ -69,6 +69,9 @@ def aggregate(records):
     if 'aimed_shot' in records[0]:
         from decision_making.rl.return_2d_env import aim_metrics
         result.update(aim_metrics(records))
+    if 'opponentward_hit' in records[0]:
+        from decision_making.rl.interception_2d_env import first_contact_metrics
+        result.update(first_contact_metrics(records))
     if 'refire_count' in records[0]:
         from decision_making.rl.return_2d_env import refire_metrics
         result.update(refire_metrics(records))
@@ -119,6 +122,9 @@ def summarize(records, bootstrap_samples=1000):
     groups = [[r for r in records if strata(r) == key] for key in dict.fromkeys(map(strata, records))]
     keys = dict(mean_return='episode_return', success_rate='success',
                 goal_conceded_rate='goals_conceded')
+    if 'opponentward_hit' in records[0]:
+        keys.update(contact_rate='contacted', opponentward_hit_rate='opponentward_hit',
+                    projected_goal_mouth_hit_rate='projected_goal_mouth_hit')
     if 'initial_server' in records[0]:
         keys.update(win_rate='success', mean_score_difference='score_difference')
     intervals = {}

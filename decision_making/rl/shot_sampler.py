@@ -70,7 +70,10 @@ class ShotSampler:
                             'multi_bank' if len(hits) >= 2 and
                             set(hits) <= {'rail_left_straight', 'rail_right_straight'} else 'other')
                 return {'shot_type': category, 'wall_hits': hits,
-                        'crossing_x': s['puck_x'], 'arrival_seconds': s['time']}
+                        'crossing_x': s['puck_x'], 'arrival_seconds': s['time'],
+                        'arrival_speed': float(np.hypot(
+                            self.physics.data.qvel[self.physics._dof['puck_x']],
+                            self.physics.data.qvel[self.physics._dof['puck_y']]))}
         return None
 
     def sample(self, rng, *, defense_y, x_limits, seconds, shot_type=None, speed=None,
