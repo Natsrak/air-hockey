@@ -20,6 +20,7 @@ sys.path.extend(str(ROOT / name) for name in ('refactor-vision', 'refactor-movem
 import homing
 import movement
 from policy import Policy, PuckTracker, PuckCoast
+from trajectory_video import VideoRecorder
 import vision
 from worker import Controller, MotionFault
 from air_hockey_control.planner import MIN_MOVE_S, PlanningTimeout, clears_puck, predict
@@ -116,7 +117,7 @@ def require_trajectory_trace(config):
 
 
 def run_trials(args, policy, execution, camera, profile, settings, controller, emit, deadline,
-               park_timeout, score=None, watchdog_s=.12, decision_ids=None):
+               park_timeout, score=None, watchdog_s=.12, decision_ids=None, video_segment=None):
     m = policy.meta
     play = policy.play(execution) if isinstance(policy, Deterministic) else None
     table = settings['table']
@@ -144,6 +145,12 @@ def run_trials(args, policy, execution, camera, profile, settings, controller, e
     planning_budget = min(.075, .60 * watchdog_s)
     center_goal_only = False
     next_planning_notice = start
+
+    def video_source():
+        if video_segment is None:
+            return {}
+        return dict(video_segment=video_segment, video_frame=camera.consumed)
+
     while time.monotonic() < deadline:
         if controller:
             controller.heartbeat()
@@ -191,7 +198,8 @@ def run_trials(args, policy, execution, camera, profile, settings, controller, e
             continue
         if hold_until is not None:
             if now >= hold_until:
-                emit(event='trial_complete', outcome='unmeasured', reason='final_target_hold_finished')
+                emit(event='trial_complete', outcome='unmeasured', reason='final_target_hold_finished',
+                     **video_source())
                 if score:
                     score.release(now)
                 if not args.continuous and score is None:
@@ -233,7 +241,7 @@ def run_trials(args, policy, execution, camera, profile, settings, controller, e
                                  duration_s=args.occlusion_search_s)
                     continue
             emit(event='trial_lost', outcome='unmeasured', reason='tracking_unavailable',
-                 tracking_age_ms=None if tracking_age is None else tracking_age*1000)
+                 tracking_age_ms=None if tracking_age is None else tracking_age*1000, **video_source())
             if score:
                 score.release(now)
             if not args.continuous and score is None:
@@ -278,7 +286,7 @@ def run_trials(args, policy, execution, camera, profile, settings, controller, e
                         and measured_puck[1] > return_y_m
                         and (play is None or (measured_puck[3] > .04 and not stalled))):
                     emit(event='trial_complete', outcome='unmeasured', reason='puck_past_return_line',
-                         return_y_mm=args.visible_return_y_mm)
+                         return_y_mm=args.visible_return_y_mm, **video_source())
                     if score:
                         score.release(now)
                     centering_since, shot_start = now, None
@@ -288,7 +296,9 @@ def run_trials(args, policy, execution, camera, profile, settings, controller, e
                         (not args.control_when_visible and (elapsed >= trial_horizon
                          or (not play and puck[3] >= 0)
                          or (policy.is_2d and puck[1] < execution['y_min']-m['contact_radius'])))):
-                    emit(event='trial_complete', outcome='unmeasured', reason=('behind_workspace' if policy.is_2d and puck[1] < execution['y_min']-m['contact_radius'] else 'horizon_or_outgoing_puck'))
+                    emit(event='trial_complete', outcome='unmeasured',
+                         reason=('behind_workspace' if policy.is_2d and puck[1] < execution['y_min']-m['contact_radius']
+                                 else 'horizon_or_outgoing_puck'), **video_source())
                     if score:
                         score.release(now)
                     if not args.continuous and score is None:
@@ -355,7 +365,8 @@ def run_trials(args, policy, execution, camera, profile, settings, controller, e
                         trace = dict(decision_id=next(decision_ids),
                                      model_xy_m=target[:2] if policy.is_2d else [target, m['defense_y']],
                                      model_velocity_m_s=target[2:4] if policy.velocity_mode else None,
-                                     model_duration_s=target[4] if policy.timed_mode else None)
+                                     model_duration_s=target[4] if policy.timed_mode else None,
+                                     **video_source())
                     if args.clamp_to_workspace or 'min_motion_y_mm' in execution:
                         target = constrain_target(target, execution)
                     if time.monotonic()-received > camera.max_age_s:
@@ -531,6 +542,8 @@ def parse_args():
     parser.add_argument('--log', type=Path)
     parser.add_argument('--trace-trajectories', action='store_true',
                         help='Record live RL decisions and committed Pico trajectories in --log')
+    parser.add_argument('--record-video', type=Path, metavar='DIR',
+                        help='Record native rink camera footage for offline overlays in a new directory')
     parser.add_argument('--validate', action='store_true', help='Validate JSON and model without opening devices')
     for name in ('execute', 'continuous', 'preview', 'clamp-to-workspace', 'print-decisions',
                  'paddle-only', 'camera-intercept-timing'):
@@ -585,6 +598,8 @@ def configure(args):
         raise ValueError('Tracking grace must be between 0 and 120 ms')
 
     base = args.config.resolve().parent
+    if args.record_video is not None and not args.trace_trajectories:
+        raise ValueError('--record-video requires --trace-trajectories')
     if args.trace_trajectories:
         if args.log is None:
             raise ValueError('--trace-trajectories requires an explicit --log path')
@@ -740,11 +755,17 @@ def run(args, policy, vision_cfg, motors, home_cfg, limits, emit):
     execution = dict(policy.meta)
     model_sha = hashlib.sha256(args.model.read_bytes()).hexdigest() if args.model else None
     score = None
+    recorder = None
     decision_ids = count(1) if args.trace_trajectories else None
     generations = count(1)
+    video_segments = count(1)
     try:
         if decision_ids is not None:
             emit('trajectory_trace_started', version=1)
+        if args.record_video is not None:
+            mode = vision_cfg['camera']
+            recorder = VideoRecorder(args.record_video, mode['width'], mode['height'], mode['fps'])
+            emit('trajectory_video_started', capture_id=recorder.capture_id)
         if args.benchmark or args.score_source:
             score = ScoreTrials(open_source(args.score_source) if args.score_source else None, emit)
         camera.open()
@@ -789,9 +810,21 @@ def run(args, policy, vision_cfg, motors, home_cfg, limits, emit):
             deadline = time.monotonic() + args.seconds
         while time.monotonic() < deadline:
             try:
-                run_trials(args, policy, execution, camera, profile, vision_cfg, controller, emit,
-                           deadline, motors['park_timeout_s'], score=score,
-                           watchdog_s=motors['watchdog_ms']/1000, decision_ids=decision_ids)
+                segment = None
+                if recorder is not None:
+                    segment = next(video_segments)
+                    emit('trajectory_video_segment', video_segment=segment,
+                         pixel_to_table_mm=np.asarray(profile['matrix']).tolist())
+                    camera.set_packet_sink(lambda frame, received, packet:
+                                           recorder.offer(segment, frame, received, packet))
+                try:
+                    run_trials(args, policy, execution, camera, profile, vision_cfg, controller, emit,
+                               deadline, motors['park_timeout_s'], score=score,
+                               watchdog_s=motors['watchdog_ms']/1000, decision_ids=decision_ids,
+                               video_segment=segment)
+                finally:
+                    if recorder is not None:
+                        camera.set_packet_sink(None)
                 break
             except (CameraFault, MotionFault) as error:
                 if score:
@@ -870,13 +903,22 @@ def run(args, policy, vision_cfg, motors, home_cfg, limits, emit):
                 except Exception as error:
                     emit('stop_failed', reason=str(error))
         finally:
-            if client:
-                client.close()
-            camera.close()
-            if args.preview:
-                cv2.destroyAllWindows()
-            if score:
-                score.close()
+            try:
+                if client:
+                    client.close()
+                camera.close()
+                if args.preview:
+                    cv2.destroyAllWindows()
+                if score:
+                    score.close()
+            finally:
+                if recorder is not None:
+                    status = recorder.close()
+                    emit('trajectory_video_finished', **status)
+                    if status['error'] or status['dropped_frames']:
+                        detail = status['error'] or 'recording queue was full'
+                        print(f"Video recording reported {status['dropped_frames']} dropped frames ({detail})",
+                              file=sys.stderr, flush=True)
 
 
 def main():

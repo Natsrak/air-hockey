@@ -197,6 +197,11 @@ class LatestCamera:
         self.decode_strategy = None
         self.paddle_calibration = None
         self.paddle_tracking = {}
+        self.packet_sink = None
+
+    def set_packet_sink(self, sink):
+        with self.condition:
+            self.packet_sink = sink
 
     def open(self):
         source = int(self.source) if str(self.source).isdigit() else self.source
@@ -253,6 +258,8 @@ class LatestCamera:
                 with self.condition:
                     self.latest = (frame, received)
                     self.sequence += 1
+                    if self.packet_sink is not None:
+                        self.packet_sink(self.sequence, received, frame)
                     self.condition.notify_all()
         except Exception as error:
             with self.condition:
