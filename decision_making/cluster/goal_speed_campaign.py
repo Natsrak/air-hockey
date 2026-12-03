@@ -5,7 +5,7 @@ from copy import deepcopy
 from pathlib import Path
 from statistics import median
 
-from .experiments import REPO, code_fingerprint, initialization, read, source_config, write
+from .experiments import REPO, checksum, code_fingerprint, initialization, read, source_config, write
 
 
 WORKFLOW = 'goal-speed-fine-tune'
@@ -15,19 +15,27 @@ PARENT_HASHES = {
     401: 'f7c0618fdfddc075ff839d6bdd2cf68768efb59542c162bf2f4f023b655161cb',
     402: '6ec49d7df31579b2ac44e4f7bb140dd8ceb1ec3792fba9e3d370aef2473fd237',
 }
+PREVIOUS_SPEED_HASHES = {
+    401: '54f6edec127a00a608bd897ad3b719d5723f1cca3b8d8756cd1414c29276c03a',
+    402: 'aa9d92cb4196534ff131284f6a016b19a3765573e71c65dc6e1c624feb317f03',
+}
 SPEED_CURVE = [[0., 0.], [.5, .05], [1., .10], [1.5, .25],
                [2., .30], [2.5, .35], [3., .40]]
 DEFENSE_Y_M = .100
 
 
-def configuration(*, smoke=False, aim_focused=False):
+def configuration(*, smoke=False, aim_focused=False, low_contact=False, previous_checkpoints=()):
     stage = 'pilot' if smoke else 'interception-search'
-    return dict(
+    config = dict(
         workflow=dict(type=WORKFLOW, stages=[stage], smoke_only=smoke, aim_focused=aim_focused),
         device='cpu',
         slurm=dict(partition='compsci', cpus=2, mem_gb=8, concurrency=2,
                    time='00:15:00' if smoke else '1-00:00:00'),
     )
+    if low_contact:
+        config['workflow']['low_contact'] = True
+        config['previous_checkpoints'] = [str(path) for path in previous_checkpoints]
+    return config
 
 
 def resolve(campaign):
@@ -36,6 +44,11 @@ def resolve(campaign):
     workflow = campaign['workflow']
     smoke = workflow['smoke_only']
     aim_focused = workflow.get('aim_focused', False)
+    low_contact = workflow.get('low_contact', False)
+    previous_paths = campaign.get('previous_checkpoints', ())
+    if low_contact and (aim_focused or len(previous_paths) != len(PARENT_HASHES)):
+        raise ValueError('Low-contact training requires both previous speed checkpoints in seed order')
+    previous_by_seed = dict(zip(PARENT_HASHES, previous_paths))
     seeds = (401,) if aim_focused else PARENT_HASHES
     speed_curve = [[speed, bonus / 2.] for speed, bonus in SPEED_CURVE] if aim_focused else SPEED_CURVE
     tasks = []
@@ -54,12 +67,22 @@ def resolve(campaign):
         shaping.update(forward_speed_curve=deepcopy(speed_curve), weight_speed_by_goal_aim=True)
         if aim_focused:
             shaping['placement_bonus'] = 1.20
+        if low_contact:
+            target['environment_kwargs']['contact_reward'] = .25
         target['training']['total_steps'] = 128 if smoke else 250_000
         if smoke:
             target['training']['evaluation_episodes'] = 8
             evaluation['training']['evaluation_episodes'] = 8
-        tasks.append(dict(kind='train', seed=seed, config=_resolve_config(target),
-                          evaluation_config=evaluation, initialization=parent))
+        task = dict(kind='train', seed=seed, config=_resolve_config(target),
+                    evaluation_config=evaluation, initialization=parent)
+        if low_contact:
+            previous = Path(previous_by_seed[seed]).expanduser().resolve()
+            expected_hash = PREVIOUS_SPEED_HASHES[seed]
+            if checksum(previous) != expected_hash:
+                raise ValueError(f'Unexpected previous speed checkpoint for seed {seed}')
+            task['previous_speed_candidate'] = dict(
+                id='previous_speed', checkpoint=str(previous), checkpoint_sha256=expected_hash)
+        tasks.append(task)
     suite = dict(seed_start=92_050_000, episodes=8 if smoke else 600)
     return dict(campaign, tasks=tasks, comparison_suite=suite, code_fingerprint=code_fingerprint())
 
@@ -82,7 +105,7 @@ def shot_metrics(records):
     )
 
 
-def evaluate_pair(campaign, task, trained, destination):
+def evaluate_comparison(campaign, task, trained, destination):
     from .pool import evaluate_candidates
 
     parent = task['initialization']
@@ -91,6 +114,8 @@ def evaluate_pair(campaign, task, trained, destination):
         dict(id='fine_tuned', checkpoint=trained['checkpoint'],
              checkpoint_sha256=trained['checkpoint_sha256']),
     ]
+    if 'previous_speed_candidate' in task:
+        candidates.append(task['previous_speed_candidate'])
     report = evaluate_candidates(candidates, task['evaluation_config'], campaign['comparison_suite'],
                                  destination, device=campaign['device'], probes=False)
     comparison = {}
@@ -108,10 +133,19 @@ def main():
     parser = ArgumentParser(description=__doc__)
     parser.add_argument('--output', required=True, type=Path)
     parser.add_argument('--smoke', action='store_true')
-    parser.add_argument('--aim-focused', action='store_true',
+    recipe = parser.add_mutually_exclusive_group()
+    recipe.add_argument('--aim-focused', action='store_true',
                         help='train seed 401 with a 1.20 placement bonus and 0.20 speed cap')
+    recipe.add_argument('--low-contact', action='store_true',
+                        help='train both seeds with a 0.25 base contact reward')
+    parser.add_argument('--previous-checkpoints', type=Path, nargs=2, metavar=('SEED401', 'SEED402'),
+                        help='paths to the earlier speed-trained checkpoints for --low-contact comparisons')
     args = parser.parse_args()
-    write(args.output, configuration(smoke=args.smoke, aim_focused=args.aim_focused))
+    if args.low_contact != bool(args.previous_checkpoints):
+        parser.error('--low-contact and --previous-checkpoints must be used together')
+    write(args.output, configuration(smoke=args.smoke, aim_focused=args.aim_focused,
+                                     low_contact=args.low_contact,
+                                     previous_checkpoints=args.previous_checkpoints or ()))
 
 
 if __name__ == '__main__':

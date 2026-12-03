@@ -403,8 +403,8 @@ def run_task(root, stage, index, *, retry=False):
                     from .first_contact_speed_campaign import evaluate_candidate
                     result = evaluate_candidate(c, stage, result, attempt / 'evaluation')
                 elif c.get('workflow', {}).get('type') == 'goal-speed-fine-tune':
-                    from .goal_speed_campaign import evaluate_pair
-                    result['goal_speed_comparison'] = evaluate_pair(c, task, result, attempt / 'evaluation')
+                    from .goal_speed_campaign import evaluate_comparison
+                    result['goal_speed_comparison'] = evaluate_comparison(c, task, result, attempt / 'evaluation')
                 output = dict(candidates=[result])
                 if task.get('verify_focus'):
                     from .return_refire_focus import verify_smoke

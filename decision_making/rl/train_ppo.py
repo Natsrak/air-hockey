@@ -413,6 +413,9 @@ def _resolve_config(config: dict[str, Any], *, checkpoint=False) -> dict[str, An
     if 'slow_feed_seconds' in kwargs and config['environment'] == 'interception_2d':
         defaults['slow_feed_seconds'] = kwargs['slow_feed_seconds']
         number(defaults['slow_feed_seconds'], 'slow_feed_seconds', strict=True)
+    if 'contact_reward' in kwargs and config['environment'] == 'interception_2d':
+        number(kwargs['contact_reward'], 'contact_reward')
+        defaults['contact_reward'] = kwargs['contact_reward']
     if not isinstance(kwargs, dict) or set(kwargs) - set(defaults):
         raise ValueError('Invalid environment_kwargs')
     if 'limits' in kwargs:

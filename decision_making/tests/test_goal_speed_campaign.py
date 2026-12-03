@@ -1,9 +1,10 @@
 from types import SimpleNamespace
 
+import numpy as np
 import pytest
 
 from decision_making.cluster import goal_speed_campaign
-from decision_making.cluster.experiments import source_config
+from decision_making.cluster.experiments import checksum, source_config
 from decision_making.rl.interception_2d_env import Interception2DEnv
 from decision_making.rl.train_ppo import _resolve_config, make_env
 
@@ -85,3 +86,58 @@ def test_aim_focused_retry_keeps_seed_401_parent_and_evaluation():
     assert shaping['weight_speed_by_goal_aim'] is True
     assert shaping['forward_speed_curve'] == [
         [speed, bonus / 2.] for speed, bonus in goal_speed_campaign.SPEED_CURVE]
+
+
+@pytest.mark.parametrize('outcome, mallet_x, horizon', [
+    ('contact', .33147, 3.), ('miss', .12, 3.), ('timeout', .33147, .04),
+])
+def test_low_contact_reward_preserves_shaping_and_other_outcomes(outcome, mallet_x, horizon):
+    shaping = dict(direction_bonus=.20, placement_bonus=.80, weight_speed_by_goal_aim=True,
+                   forward_speed_curve=goal_speed_campaign.SPEED_CURVE)
+    observed = []
+    for kwargs in ({}, {'contact_reward': .25}):
+        env = Interception2DEnv(defense_y=.100, episode_seconds=horizon,
+                                first_contact_shaping=shaping, **kwargs)
+        try:
+            env.reset(seed=401, options=dict(puck_position=(.33147, .4),
+                                            puck_velocity=(0., -.5), mallet_x=mallet_x))
+            lower, upper = env.bounds.T
+            action = 2. * (np.array([mallet_x, .100]) - lower) / (upper - lower) - 1.
+            while True:
+                _, reward, terminated, truncated, info = env.step(action)
+                if terminated or truncated:
+                    break
+            assert info['outcome'] == outcome
+            observed.append((reward, info['shot_results'][0]))
+        finally:
+            env.close()
+    (original, original_shot), (low, low_shot) = observed
+    assert low_shot == original_shot
+    if outcome == 'contact':
+        assert low_shot['forward_speed_bonus'] > 0.
+        assert low_shot['projected_goal_mouth_hit']
+        assert low == pytest.approx(.25 + low_shot['first_contact_bonus'])
+        assert original - low == pytest.approx(.75)
+    else:
+        assert low == original == {'miss': -1., 'timeout': 0.}[outcome]
+
+
+def test_low_contact_keeps_the_paired_speed_recipe_and_adds_a_comparison(tmp_path, monkeypatch):
+    baseline = goal_speed_campaign.resolve(goal_speed_campaign.configuration())
+    previous_paths = [tmp_path / f'seed{seed}.pt' for seed in (401, 402)]
+    for path in previous_paths:
+        path.write_text(path.name)
+    monkeypatch.setattr(goal_speed_campaign, 'PREVIOUS_SPEED_HASHES',
+                        {seed: checksum(path) for seed, path in zip((401, 402), previous_paths)})
+    retry = goal_speed_campaign.resolve(goal_speed_campaign.configuration(
+        low_contact=True, previous_checkpoints=previous_paths))
+    assert retry['comparison_suite'] == baseline['comparison_suite']
+    assert [task['seed'] for task in retry['tasks']] == [401, 402]
+    for task, original, previous in zip(retry['tasks'], baseline['tasks'], previous_paths):
+        expected = dict(original['config'])
+        expected['environment_kwargs'] = dict(expected['environment_kwargs'], contact_reward=.25)
+        assert task['config'] == expected
+        assert task['evaluation_config'] == original['evaluation_config']
+        assert task['initialization'] == original['initialization']
+        assert task['previous_speed_candidate'] == dict(
+            id='previous_speed', checkpoint=str(previous), checkpoint_sha256=checksum(previous))

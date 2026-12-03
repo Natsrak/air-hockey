@@ -26,7 +26,13 @@ def first_contact_metrics(records):
 
 class Interception2DEnv(InterceptionEnv):
     """XY targets passed through a coordinated CoreXY cubic planner."""
-    def __init__(self, *, workspace=None, scenario_mixture=None, action_mode="xy", arrival_time_range_s=None, possession_stationary_probability=.5, rejection_penalty_per_second=0., first_contact_shaping=None, slow_feed_seconds=None, **kwargs):
+    def __init__(self, *, workspace=None, scenario_mixture=None, action_mode="xy",
+                 arrival_time_range_s=None, possession_stationary_probability=.5,
+                 rejection_penalty_per_second=0., first_contact_shaping=None, slow_feed_seconds=None,
+                 contact_reward=1., **kwargs):
+        if type(contact_reward) not in (int, float) or not np.isfinite(contact_reward) or contact_reward < 0.:
+            raise ValueError('contact_reward must be a finite nonnegative number')
+        self.contact_reward = float(contact_reward)
         self.rejection_penalty_per_second = validate_rate(rejection_penalty_per_second)
         self._reset_accounting()
         from dataclasses import replace
