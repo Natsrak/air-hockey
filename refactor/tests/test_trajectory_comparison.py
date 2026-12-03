@@ -138,3 +138,111 @@ def test_empty_capture_has_csv_header_and_no_plot(tmp_path):
         assert 'decision_id' in reader.fieldnames
         assert list(reader) == []
     assert sorted(path.name for path in output.iterdir()) == ['decisions.csv']
+
+
+def test_overlay_geometry_projects_targets_and_braking(pico_plan):
+    pytest.importorskip('cv2')
+    import numpy as np
+    from tools.compare_trajectories import Comparison
+    from tools.trajectory_video_overlay import APPROACH, BRAKE, MODEL, geometry
+
+    trace, _ = pico_plan
+    item = Comparison(decision(1), plan=Plan.decode(trace))
+    table_to_pixel = np.array([[0., .5, 10.], [.5, 0., 20.], [0., 0., 1.]])
+    paths, markers = geometry(item, table_to_pixel)
+    approach, brake = paths
+    assert approach[1] == APPROACH
+    assert brake[1] == BRAKE
+    assert approach[0][0].tolist() == [135, 70]
+    assert approach[0][-1].tolist() == brake[0][0].tolist() == [170, 130]
+    model = next(pixel for pixel, color, _ in markers if color == MODEL)
+    assert model.tolist() == [170, 130]
+
+
+def test_video_playback_keeps_source_frames_despite_capture_jitter():
+    pytest.importorskip('cv2')
+    from tools.trajectory_video_overlay import Frame, playback
+
+    frames = [Frame(1, number, stamp, 0, 4)
+              for number, stamp in ((1, 10.), (2, 10.024), (3, 10.026), (5, 10.1))]
+    assert list(playback(frames, 40)) == [*frames[:3], None, frames[3]]
+
+
+def test_export_camera_video_with_clear_gap_and_segment_restart(tmp_path, pico_plan, capsys):
+    cv2 = pytest.importorskip('cv2')
+    pytest.importorskip('matplotlib')
+    import numpy as np
+
+    from tools.trajectory_video_overlay import PANEL_HEIGHT, align, read_index
+
+    trace, _ = pico_plan
+    camera = tmp_path / 'footage'
+    camera.mkdir()
+    metadata = dict(version=1, capture_id='sample-rink', width=320, height=240, fps=8)
+    (camera / 'metadata.json').write_text(json.dumps(metadata))
+    image = np.full((240, 320, 3), 40, dtype=np.uint8)
+    success, jpeg = cv2.imencode('.jpg', image)
+    assert success
+    payload = jpeg.tobytes()
+    with (camera / 'frames.mjpg').open('wb') as raw, (camera / 'frames.csv').open('w', newline='') as index:
+        writer = csv.writer(index)
+        writer.writerow(('segment', 'frame', 'monotonic_s', 'offset', 'nbytes'))
+        for segment, frame, stamp in ((1, 1, 10.), (1, 2, 10.125), (2, 1, 10.5), (2, 2, 10.625)):
+            writer.writerow((segment, frame, stamp, raw.tell(), len(payload)))
+            raw.write(payload)
+
+    def segment(ident, offset):
+        return dict(event='trajectory_video_segment', video_segment=ident,
+                    pixel_to_table_mm=[[2, 0, offset], [0, 2, 0], [0, 0, 1]])
+
+    packet = dict(id=7, cmd='MOVE', x_mm=220., y_mm=320., v_mm_ms=.123693, angle_rad=.244978, t_ms=504.)
+    events = [
+        dict(event='trajectory_video_started', capture_id='sample-rink'),
+        segment(1, 0),
+        decision(1, video_segment=1, video_frame=1),
+        lifecycle('trajectory_dispatch', 1, monotonic_s=10.005, packet=packet),
+        lifecycle('trajectory_reply', 1, reply=dict(id=7, status='ACCEPTED', t_ms=504., trajectory=trace)),
+        lifecycle('trajectory_reply', 1, reply=dict(id=7, status='PREEMPTED')),
+        dict(event='trial_complete', video_segment=1, video_frame=2),
+        decision(2, video_segment=1, video_frame=3, timing_skipped='contact_too_soon'),
+        segment(2, -80),
+        decision(3, video_segment=2, video_frame=1, timing_skipped='contact_too_soon'),
+    ]
+    capture = make_capture(tmp_path, events)
+    output = tmp_path / 'report'
+    assert main([str(capture), '--output-dir', str(output), '--video-capture', str(camera),
+                 '--video-speed', '0.25']) == 0
+    assert '1 missing decision source frames' in capsys.readouterr().out
+    video = cv2.VideoCapture(str(output / 'overlays.mp4'))
+    assert video.isOpened()
+    assert video.get(cv2.CAP_PROP_FPS) == pytest.approx(2.)
+    decoded = []
+    while True:
+        ok, frame = video.read()
+        if not ok:
+            break
+        decoded.append(frame)
+    video.release()
+    assert len(decoded) == 6
+    assert decoded[0].shape == (240 + PANEL_HEIGHT, 320, 3)
+    # The first calibrated model marker is orange. Recalibration moves it 40 pixels right.
+    assert decoded[0][149:171, 100:120, 2].max() > 160
+    assert decoded[1][:240].max() < 55
+    assert decoded[3][:240].max() < 10
+    assert decoded[4][149:171, 140:160, 2].max() > 160
+    assert decoded[4][149:171, 100:120, 2].max() < 55
+    with pytest.raises(ValueError, match='does not belong'):
+        align(camera, events, compare(capture), read_index(camera), 'another-run')
+
+    # An interrupted recorder can leave an incomplete index row or final JPEG.
+    with (camera / 'frames.csv').open('a') as index:
+        index.write('2,3,')
+    assert len(read_index(camera)) == 4
+    with (camera / 'frames.mjpg').open('r+b') as raw:
+        raw.truncate(3 * len(payload) + 4)
+    events.append(decision(4, video_segment=2, video_frame=2, timing_skipped='contact_too_soon'))
+    capture = make_capture(tmp_path, events)
+    interrupted = tmp_path / 'interrupted'
+    assert main([str(capture), '--output-dir', str(interrupted), '--video-capture', str(camera)]) == 0
+    assert '2 missing decision source frames' in capsys.readouterr().out
+    assert (interrupted / 'overlays.mp4').is_file()

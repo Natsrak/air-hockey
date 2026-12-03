@@ -166,10 +166,10 @@ def read_events(path):
             yield event
 
 
-def compare(path):
+def compare(path, events=None):
     decisions, moves, replies = {}, {}, []
     version = None
-    for event in read_events(path):
+    for event in read_events(path) if events is None else events:
         name = event.get('event')
         if name == 'trajectory_trace_started':
             version = event.get('version')
@@ -276,9 +276,16 @@ def main(argv=None):
     parser.add_argument('capture', type=Path)
     parser.add_argument('--output-dir', type=Path, required=True)
     parser.add_argument('--plot-decision', type=int, action='append', metavar='ID')
+    parser.add_argument('--video-capture', type=Path, metavar='DIR',
+                        help='Export overlays.mp4 using the matching Jetson video capture')
+    parser.add_argument('--video-speed', type=float, metavar='RATE',
+                        help='Playback rate from 0 to 1, e.g. 0.25 for quarter speed (default 1)')
     args = parser.parse_args(argv)
+    if args.video_speed is not None and (not args.video_capture or not 0 < args.video_speed <= 1):
+        parser.error('--video-speed requires --video-capture and a playback rate above 0 and at most 1')
     try:
-        comparisons = compare(args.capture)
+        events = list(read_events(args.capture)) if args.video_capture else None
+        comparisons = compare(args.capture, events)
         by_id = {item.decision['decision_id']: item for item in comparisons}
         if args.plot_decision:
             selected = []
@@ -297,6 +304,16 @@ def main(argv=None):
             writer.writerows(item.row() for item in comparisons)
         for item in selected:
             plot(item, args.output_dir / f"decision-{item.decision['decision_id']}.png")
+        if args.video_capture:
+            if __package__:
+                from .trajectory_video_overlay import render
+            else:
+                from trajectory_video_overlay import render
+
+            missing_frames, gaps = render(args.video_capture, args.output_dir / 'overlays.mp4',
+                                          args.video_speed or 1., events, comparisons)
+            print(f'Wrote overlays.mp4 with {missing_frames} missing decision source frames and '
+                  f'{gaps} gap frames')
     except (OSError, ValueError, KeyError, ImportError) as error:
         parser.exit(1, f'Cannot compare trajectories: {error}\n')
 

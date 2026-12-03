@@ -1,5 +1,6 @@
 """Exercise the portable runtime with synthetic frames and a scripted Pico."""
 from collections import deque
+import csv
 import errno
 import json
 import math
@@ -7,6 +8,7 @@ from pathlib import Path
 import struct
 import sys
 import tempfile
+from threading import Event
 import time
 from types import SimpleNamespace
 import unittest
@@ -112,6 +114,8 @@ class SyntheticCamera:
     def __init__(self):
         self.max_age_s = .12
         self.cap = None
+        self.consumed = 0
+        self.packet_sink = None
         image = np.zeros((720, 1280, 3), np.uint8)
         for point in [(275, 195), (1005, 195), (275, 525), (1005, 525), (640, 360)]:
             cv2.circle(image, point, 19, (255, 0, 0), -1)
@@ -124,7 +128,13 @@ class SyntheticCamera:
     def read(self, divisor=1):
         time.sleep(.01)
         self.received = time.monotonic()
+        self.consumed += 1
+        if self.packet_sink is not None:
+            self.packet_sink(self.consumed, self.received, self.packet)
         return intercept.vision.decode_packet(self.packet, divisor)[0]
+
+    def set_packet_sink(self, sink):
+        self.packet_sink = sink
 
     def close(self):
         self.cap = None
@@ -411,6 +421,7 @@ class PipelineTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             log = root / 'trace.jsonl'
+            recording = root / 'footage'
             settings = json.loads((ROOT / 'refactor-intercept/settings.json').read_text())
             settings['model'] = str(ROOT.parent / 'decision_making/hardware/models/good/xy_i05_seed202.npz')
             settings['min_motion_y_mm'] = 200.
@@ -418,7 +429,7 @@ class PipelineTests(unittest.TestCase):
             settings_file.write_text(json.dumps(settings))
             args = ['intercept.py', '--execute', '--control-when-visible', '--seconds', '.32',
                     '--clamp-to-workspace', '--trace-trajectories', '--log', str(log),
-                    '--config', str(settings_file), '--paddle-only']
+                    '--record-video', str(recording), '--config', str(settings_file), '--paddle-only']
             with patch.object(sys, 'argv', args):
                 args = intercept.parse_args()
             policy, vision, motors, homing = intercept.configure(args)
@@ -435,6 +446,19 @@ class PipelineTests(unittest.TestCase):
             finally:
                 diagnostics.close()
             comparisons = compare(log)
+            events = [json.loads(line) for line in log.read_text().splitlines()]
+            with (recording / 'frames.csv').open() as stream:
+                frames = {(int(row['segment']), int(row['frame'])) for row in csv.DictReader(stream)}
+            self.assertTrue(frames)
+            self.assertTrue((recording / 'frames.mjpg').read_bytes().startswith(b'\xff\xd8'))
+            metadata = json.loads((recording / 'metadata.json').read_text())
+            self.assertIn(metadata['capture_id'], {event.get('capture_id') for event in events})
+            status = next(event for event in events if event['event'] == 'trajectory_video_finished')
+            self.assertEqual(status['written_frames'], len(frames))
+            self.assertEqual(status['dropped_frames'], 0)
+            for item in comparisons:
+                decision = item.decision
+                self.assertIn((decision['video_segment'], decision['video_frame']), frames)
         accepted = next(item for item in comparisons if item.outcome == 'accepted')
         row = accepted.row()
         self.assertLess(row['model_y_mm'], 200)
@@ -460,6 +484,31 @@ class PipelineTests(unittest.TestCase):
                     intercept.run(args, policy, vision, motors, homing,
                                   intercept.movement.motion_limits(policy.meta), lambda *args, **kwargs: None)
         self.assertFalse(any(packet['cmd'] in ('HOME', 'MOVE') for packet in peer.sent))
+
+    def test_video_recorder_drops_frames_when_writer_cannot_keep_up(self):
+        writing, release = Event(), Event()
+
+        class WaitingPacket:
+            def tobytes(self):
+                writing.set()
+                release.wait(timeout=2)
+                return b'\xff\xd8\xff\xd9'
+
+        with tempfile.TemporaryDirectory() as directory:
+            capture = Path(directory) / 'recording'
+            recorder = intercept.VideoRecorder(capture, 320, 240, 120, queue_size=1)
+            packet = WaitingPacket()
+            try:
+                recorder.offer(1, 1, 1., packet)
+                self.assertTrue(writing.wait(timeout=1))
+                recorder.offer(1, 2, 1.01, packet)
+                recorder.offer(1, 3, 1.02, packet)
+            finally:
+                release.set()
+                status = recorder.close()
+            self.assertEqual(status, dict(written_frames=2, dropped_frames=1, pending_frames=0, error=None))
+            with (capture / 'frames.csv').open() as stream:
+                self.assertEqual([int(row['frame']) for row in csv.DictReader(stream)], [1, 2])
 
     def test_trace_preserves_velocity_and_timing_and_matches_replies_after_reconnect(self):
         meta = intercept.Policy(ROOT.parent / 'decision_making/hardware/models/good/xy_i05_seed202.npz').meta

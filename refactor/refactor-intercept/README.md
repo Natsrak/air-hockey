@@ -75,6 +75,29 @@ coefficients for each polynomial term from constant through cubic. Piece
 times are in seconds since handoff and positions evaluate to millimeters.
 The approach ends at arrival and the hold starts at the stop time.
 
+### Export camera overlays
+
+Add a new recording directory to the same Jetson command.
+
+```sh
+bash run_continuous.sh --trace-trajectories --log trajectory-run.jsonl --record-video rink-video
+```
+
+Copy both the JSONL and the entire recording directory to the analysis machine.
+With OpenCV and Matplotlib installed, run this from the repository root.
+
+```sh
+python3 tools/compare_trajectories.py trajectory-run.jsonl --output-dir trajectory-report \
+  --video-capture rink-video --video-speed 0.25
+```
+
+Open `trajectory-report/overlays.mp4` in a video player. Omit `--video-speed`
+for real-time playback. The replay puts the eventual planner response on the
+camera frame that produced the decision, so you can compare it with the
+visible paddle. Preempted paths show the full committed plan. Return
+to center and camera recovery clear the previous overlays. The exporter
+reports missing source frames and shows gaps in the recording.
+
 ## Deterministic controller
 
 The deterministic controller searches direct and single-bank goal shots using the
