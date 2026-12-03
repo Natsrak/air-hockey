@@ -1,4 +1,4 @@
-"""Fine-tune the two Campaign 2 placement policies for faster shots on goal."""
+"""Fine-tune Campaign 2 placement policies for better shots on goal."""
 
 from argparse import ArgumentParser
 from copy import deepcopy
@@ -20,10 +20,10 @@ SPEED_CURVE = [[0., 0.], [.5, .05], [1., .10], [1.5, .25],
 DEFENSE_Y_M = .100
 
 
-def configuration(*, smoke=False):
+def configuration(*, smoke=False, aim_focused=False):
     stage = 'pilot' if smoke else 'interception-search'
     return dict(
-        workflow=dict(type=WORKFLOW, stages=[stage], smoke_only=smoke),
+        workflow=dict(type=WORKFLOW, stages=[stage], smoke_only=smoke, aim_focused=aim_focused),
         device='cpu',
         slurm=dict(partition='compsci', cpus=2, mem_gb=8, concurrency=2,
                    time='00:15:00' if smoke else '1-00:00:00'),
@@ -33,11 +33,15 @@ def configuration(*, smoke=False):
 def resolve(campaign):
     from decision_making.rl.train_ppo import _resolve_config
 
-    smoke = campaign['workflow']['smoke_only']
+    workflow = campaign['workflow']
+    smoke = workflow['smoke_only']
+    aim_focused = workflow.get('aim_focused', False)
+    seeds = (401,) if aim_focused else PARENT_HASHES
+    speed_curve = [[speed, bonus / 2.] for speed, bonus in SPEED_CURVE] if aim_focused else SPEED_CURVE
     tasks = []
-    for seed, expected_hash in PARENT_HASHES.items():
+    for seed in seeds:
         parent = initialization(PARENT_DIRECTORY / PARENT_TEMPLATE.format(seed=seed))
-        if parent['source_sha256'] != expected_hash:
+        if parent['source_sha256'] != PARENT_HASHES[seed]:
             raise ValueError(f'Unexpected Campaign 2 checkpoint for seed {seed}')
         parent['diagnostic_seed_start'] = 92_055_000
         original = _resolve_config(source_config(parent), checkpoint=True)
@@ -46,8 +50,10 @@ def resolve(campaign):
         evaluation = deepcopy(original)
         evaluation['environment_kwargs']['defense_y'] = DEFENSE_Y_M
         target = deepcopy(evaluation)
-        target['environment_kwargs']['first_contact_shaping'].update(
-            forward_speed_curve=deepcopy(SPEED_CURVE), weight_speed_by_goal_aim=True)
+        shaping = target['environment_kwargs']['first_contact_shaping']
+        shaping.update(forward_speed_curve=deepcopy(speed_curve), weight_speed_by_goal_aim=True)
+        if aim_focused:
+            shaping['placement_bonus'] = 1.20
         target['training']['total_steps'] = 128 if smoke else 250_000
         if smoke:
             target['training']['evaluation_episodes'] = 8
@@ -69,6 +75,7 @@ def shot_metrics(records):
     return dict(
         feeds=len(records),
         contact_rate=sum(row['contacted'] for row in records) / len(records),
+        projected_goal_mouth_hits=len(on_target),
         projected_goal_mouth_hit_rate=len(on_target) / len(records),
         median_outward_speed_on_target_m_s=median(on_target) if on_target else None,
         on_target_above_2_m_s=sum(speed > 2. for speed in on_target),
@@ -86,11 +93,13 @@ def evaluate_pair(campaign, task, trained, destination):
     ]
     report = evaluate_candidates(candidates, task['evaluation_config'], campaign['comparison_suite'],
                                  destination, device=campaign['device'], probes=False)
-    comparison = {
-        candidate['id']: dict(checkpoint=candidate['checkpoint'],
-                              **shot_metrics(read(candidate['episode_records'])))
-        for candidate in report['candidates']
-    }
+    comparison = {}
+    for candidate in report['candidates']:
+        records = read(candidate['episode_records'])
+        very_slow = [row for row in records if row['scenario'] == 'very_slow']
+        comparison[candidate['id']] = dict(checkpoint=candidate['checkpoint'],
+                                           very_slow=shot_metrics(very_slow),
+                                           **shot_metrics(records))
     write(destination / 'comparison.json', comparison)
     return comparison
 
@@ -99,8 +108,10 @@ def main():
     parser = ArgumentParser(description=__doc__)
     parser.add_argument('--output', required=True, type=Path)
     parser.add_argument('--smoke', action='store_true')
+    parser.add_argument('--aim-focused', action='store_true',
+                        help='train seed 401 with a 1.20 placement bonus and 0.20 speed cap')
     args = parser.parse_args()
-    write(args.output, configuration(smoke=args.smoke))
+    write(args.output, configuration(smoke=args.smoke, aim_focused=args.aim_focused))
 
 
 if __name__ == '__main__':

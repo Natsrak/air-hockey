@@ -68,3 +68,20 @@ def test_production_uses_both_parents_at_the_new_defensive_line():
         target['environment_kwargs']['first_contact_shaping']['weight_speed_by_goal_aim'] = 'true'
         with pytest.raises(ValueError, match='must be a boolean'):
             _resolve_config(target)
+
+
+def test_aim_focused_retry_keeps_seed_401_parent_and_evaluation():
+    baseline = goal_speed_campaign.resolve(goal_speed_campaign.configuration())
+    retry = goal_speed_campaign.resolve(goal_speed_campaign.configuration(aim_focused=True))
+    task, = goal_speed_campaign.build_tasks(retry, 'interception-search')
+    original_task = baseline['tasks'][0]
+    assert task['seed'] == 401
+    assert task['initialization'] == original_task['initialization']
+    assert task['evaluation_config'] == original_task['evaluation_config']
+    assert retry['comparison_suite'] == baseline['comparison_suite']
+    shaping = task['config']['environment_kwargs']['first_contact_shaping']
+    assert shaping['placement_bonus'] == 1.20
+    assert shaping['direction_bonus'] == .20
+    assert shaping['weight_speed_by_goal_aim'] is True
+    assert shaping['forward_speed_curve'] == [
+        [speed, bonus / 2.] for speed, bonus in goal_speed_campaign.SPEED_CURVE]
