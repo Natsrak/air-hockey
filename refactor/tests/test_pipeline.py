@@ -433,6 +433,7 @@ class PipelineTests(unittest.TestCase):
             with patch.object(sys, 'argv', args):
                 args = intercept.parse_args()
             policy, vision, motors, homing = intercept.configure(args)
+            policy.meta['best_success_rate'] = -math.inf
             limits = intercept.movement.motion_limits(policy.meta)
             peer = SerialPeer(trace=True)
             peer.config['move_y_floor'] = True
@@ -447,6 +448,10 @@ class PipelineTests(unittest.TestCase):
                 diagnostics.close()
             comparisons = compare(log)
             events = [json.loads(line) for line in log.read_text().splitlines()]
+            ready = next(event for event in events if event['event'] == 'ready')
+            self.assertIsNone(ready['policy']['best_success_rate'])
+            self.assertIsNone(ready['execution_limits']['best_success_rate'])
+            self.assertEqual(policy.meta['best_success_rate'], -math.inf)
             with (recording / 'frames.csv').open() as stream:
                 frames = {(int(row['segment']), int(row['frame'])) for row in csv.DictReader(stream)}
             self.assertTrue(frames)

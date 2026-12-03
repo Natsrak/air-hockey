@@ -456,6 +456,17 @@ def log_deterministic_decision(decision, play, controller, args, now, received, 
     emit(**fields)
 
 
+def diagnostic_metadata(value):
+    """Represent missing training metrics as null in startup diagnostics."""
+    if isinstance(value, dict):
+        return {key: diagnostic_metadata(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [diagnostic_metadata(item) for item in value]
+    if isinstance(value, float) and not math.isfinite(value):
+        return None
+    return value
+
+
 class Diagnostics:
     PADDLE_ONLY_EVENTS = {
         'ready', 'trial_aborted', 'motion_fault', 'motion_paused', 'stop_failed',
@@ -798,10 +809,10 @@ def run(args, policy, vision_cfg, motors, home_cfg, limits, emit):
                                     connection_generation=next(generations))
             controller.start()
         emit('ready', controller=args.controller, model=str(args.model.resolve()) if args.model else None,
-             sha256=model_sha, policy=policy.meta,
+             sha256=model_sha, policy=diagnostic_metadata(policy.meta),
              vision_settings=vision_cfg, downsample=args.downsample,
              execute=args.execute, trigger_mode=args.trigger_mode, trigger_y_mm=args.trigger_y_mm,
-             execution_limits=execution, clamp_to_workspace=args.clamp_to_workspace,
+             execution_limits=diagnostic_metadata(execution), clamp_to_workspace=args.clamp_to_workspace,
              goal_directed_speed_m_s=args.goal_directed_speed_m_s,
              camera_intercept_timing=args.camera_intercept_timing,
              visible_return_y_mm=args.visible_return_y_mm,
