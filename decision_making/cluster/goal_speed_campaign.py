@@ -17,6 +17,7 @@ PARENT_HASHES = {
 }
 SPEED_CURVE = [[0., 0.], [.5, .05], [1., .10], [1.5, .25],
                [2., .30], [2.5, .35], [3., .40]]
+DEFENSE_Y_M = .100
 
 
 def configuration(*, smoke=False):
@@ -42,11 +43,12 @@ def resolve(campaign):
         original = _resolve_config(source_config(parent), checkpoint=True)
         if original['seed'] != seed:
             raise ValueError(f'Unexpected training seed in checkpoint for seed {seed}')
-        target = deepcopy(original)
+        evaluation = deepcopy(original)
+        evaluation['environment_kwargs']['defense_y'] = DEFENSE_Y_M
+        target = deepcopy(evaluation)
         target['environment_kwargs']['first_contact_shaping'].update(
             forward_speed_curve=deepcopy(SPEED_CURVE), weight_speed_by_goal_aim=True)
         target['training']['total_steps'] = 128 if smoke else 250_000
-        evaluation = deepcopy(original)
         if smoke:
             target['training']['evaluation_episodes'] = 8
             evaluation['training']['evaluation_episodes'] = 8

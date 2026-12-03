@@ -3,8 +3,9 @@ from types import SimpleNamespace
 import pytest
 
 from decision_making.cluster import goal_speed_campaign
+from decision_making.cluster.experiments import source_config
 from decision_making.rl.interception_2d_env import Interception2DEnv
-from decision_making.rl.train_ppo import _resolve_config
+from decision_making.rl.train_ppo import _resolve_config, make_env
 
 
 @pytest.mark.parametrize(
@@ -39,21 +40,30 @@ def test_first_contact_speed_bonus(speed, projected_x, weighted, speed_bonus, re
     assert result['forward_speed_bonus'] == pytest.approx(speed_bonus)
 
 
-def test_production_uses_both_original_environments_and_a_held_out_suite():
+def test_production_uses_both_parents_at_the_new_defensive_line():
     campaign = goal_speed_campaign.resolve(goal_speed_campaign.configuration())
     tasks = goal_speed_campaign.build_tasks(campaign, 'interception-search')
     assert [task['seed'] for task in tasks] == [401, 402]
     assert campaign['comparison_suite'] == {'seed_start': 92_050_000, 'episodes': 600}
     for task in tasks:
         target = task['config']
-        original = task['evaluation_config']
-        assert target['training'] == dict(original['training'], total_steps=250_000)
-        assert target['ppo'] == original['ppo']
+        evaluation = task['evaluation_config']
+        original = _resolve_config(source_config(task['initialization']), checkpoint=True)
+        assert evaluation['environment_kwargs'] == dict(original['environment_kwargs'], defense_y=.100)
+        assert target['training'] == dict(evaluation['training'], total_steps=250_000)
+        assert target['ppo'] == evaluation['ppo'] == original['ppo']
         settings = dict(target['environment_kwargs'])
-        settings['first_contact_shaping'] = original['environment_kwargs']['first_contact_shaping']
-        assert settings == original['environment_kwargs']
+        settings['first_contact_shaping'] = evaluation['environment_kwargs']['first_contact_shaping']
+        assert settings == evaluation['environment_kwargs']
         assert settings['first_contact_shaping'] == dict(direction_bonus=.20, placement_bonus=.80)
         assert not task['initialization']['reset_exploration']
+
+        env = make_env(target)
+        try:
+            env.reset(seed=task['seed'])
+            assert env.physics.get_state()['mallet_y'] == pytest.approx(.100)
+        finally:
+            env.close()
 
         target['environment_kwargs']['first_contact_shaping']['weight_speed_by_goal_aim'] = 'true'
         with pytest.raises(ValueError, match='must be a boolean'):
