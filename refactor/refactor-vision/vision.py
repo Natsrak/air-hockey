@@ -1,4 +1,4 @@
-"""Camera-only Jetson parity check for RL interception."""
+"""Camera capture and vision diagnostics for RL interception."""
 import argparse
 from contextlib import ExitStack
 import itertools
@@ -195,11 +195,43 @@ class LatestCamera:
         self.worker = None
         self.decode_ms = 0
         self.decode_strategy = None
+        self.decoded_capture = sys.platform == 'darwin'
         self.paddle_calibration = None
         self.paddle_tracking = {}
 
     def open(self):
         source = int(self.source) if str(self.source).isdigit() else self.source
+        try:
+            if self.decoded_capture:
+                self._open_avfoundation(source)
+            else:
+                self._open_v4l2(source)
+        except Exception:
+            self.close()
+            raise
+        self.worker = threading.Thread(target=self._capture, daemon=True)
+        self.worker.start()
+
+    def _open_avfoundation(self, source):
+        if not isinstance(source, int):
+            raise ValueError('macOS needs a camera index. Set CAMERA to the external camera index.')
+        self.cap = cv2.VideoCapture(source, cv2.CAP_AVFOUNDATION)
+        if not self.cap.isOpened():
+            raise RuntimeError(f'Cannot open macOS camera index {source}. Check Camera permission and the index.')
+        self.cap.set(cv2.CAP_PROP_FRAME_WIDTH, self.width)
+        self.cap.set(cv2.CAP_PROP_FRAME_HEIGHT, self.height)
+        self.cap.set(cv2.CAP_PROP_FPS, self.fps)
+        width = self.cap.get(cv2.CAP_PROP_FRAME_WIDTH)
+        height = self.cap.get(cv2.CAP_PROP_FRAME_HEIGHT)
+        if not all(math.isfinite(value) and value > 0 for value in (width, height)):
+            raise RuntimeError('macOS camera did not report a valid frame size')
+        self.width, self.height = int(width), int(height)
+        fps = self.cap.get(cv2.CAP_PROP_FPS)
+        rate = f'{fps:g} FPS reported' if math.isfinite(fps) and fps > 0 else 'FPS unavailable'
+        print(f'CAMERA {self.width}x{self.height} AVFoundation BGR, {rate} '
+              f'({self.fps:g} requested), index {source}', flush=True)
+
+    def _open_v4l2(self, source):
         self.cap = cv2.VideoCapture(source, cv2.CAP_V4L2)
         fourcc = cv2.VideoWriter_fourcc(*'MJPG')
         for prop, value in [
@@ -222,7 +254,6 @@ class LatestCamera:
             not math.isfinite(a) or abs(a - b) > 0.5
             for a, b in zip(actual, [self.width, self.height, self.fps, fourcc])
         ):
-            self.close()
             raise RuntimeError('Camera did not negotiate full requested MJPEG mode: ' + str(actual))
         self.cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
         if not self.cap.set(cv2.CAP_PROP_CONVERT_RGB, 0):
@@ -233,22 +264,18 @@ class LatestCamera:
             ),
             flush=True,
         )
-        worker = threading.Thread(target=self._capture, daemon=True)
-        worker.start()
-        self.worker = worker
 
     def _capture(self):
         try:
             while not self.stopping:
                 ok, frame = self.cap.read()
                 received = time.monotonic()
-                if (
-                    not ok
-                    or frame is None
-                    or frame.size < 2
-                    or frame.flat[0] != 255
-                    or frame.flat[1] != 216
-                ):
+                if not ok or frame is None:
+                    raise RuntimeError('Camera read failed')
+                if self.decoded_capture:
+                    if frame.shape != (self.height, self.width, 3) or frame.dtype != np.uint8:
+                        raise RuntimeError(f'Unexpected BGR camera frame: {frame.shape}, {frame.dtype}')
+                elif frame.size < 2 or frame.flat[0] != 255 or frame.flat[1] != 216:
                     raise RuntimeError('Camera did not deliver a native MJPEG packet')
                 with self.condition:
                     self.latest = (frame, received)
@@ -261,7 +288,7 @@ class LatestCamera:
 
     def read(self, divisor=1):
         if divisor not in (1, 2, 4, 8):
-            raise ValueError('JPEG decode divisor must be 1, 2, 4 or 8')
+            raise ValueError('Camera downsample divisor must be 1, 2, 4 or 8')
         with self.condition:
             deadline = time.monotonic() + self.stall_timeout_s
             while self.sequence == self.consumed and self.error is None:
@@ -277,7 +304,12 @@ class LatestCamera:
             if age > self.max_age_s:
                 raise RuntimeError(f'Stale camera frame at {age * 1000:.1f} ms')
         started = time.monotonic()
-        decoded, self.decode_strategy = decode_packet(frame, divisor, self.width, self.height)
+        if self.decoded_capture:
+            size = ((self.width + divisor - 1) // divisor, (self.height + divisor - 1) // divisor)
+            decoded = frame if divisor == 1 else cv2.resize(frame, size, interpolation=cv2.INTER_AREA)
+            self.decode_strategy = 'avfoundation-bgr'
+        else:
+            decoded, self.decode_strategy = decode_packet(frame, divisor, self.width, self.height)
         self.decode_ms = (time.monotonic() - started) * 1000
         if self.paddle_calibration is not None:
             try:
@@ -643,6 +675,7 @@ class PaddleReporter:
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--config', type=Path, default=DEFAULT_CONFIG)
+    parser.add_argument('--source', help='Camera device path or index')
     parser.add_argument(
         '--seconds', type=float, help='Tracking duration after calibration'
     )
@@ -685,7 +718,7 @@ def main():
             options = settings['camera']
             max_age_s = options['max_age_ms'] / 1000
             camera = LatestCamera(
-                options['source'],
+                args.source if args.source is not None else options['source'],
                 options['width'],
                 options['height'],
                 options['fps'],

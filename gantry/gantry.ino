@@ -110,7 +110,9 @@ static void commit(Trajectory &tr, uint64_t start, long id) {
 // ---------- commands
 
 static void cmdMove(JsonDocument &d, long id, uint64_t rxUs) {
+  #ifndef COREXY_BENCH_SQUARES
   if (!home_settings::ENABLED) return reply(id,"ERROR","safety_not_configured");
+  #endif
   if (recoveryFailed) return reply(id,"ERROR","recovery_requires_home");
   if (motionFaults()) return reply(id,"ERROR","step_timing_fault");
   if (motionLimitTrip()) return reply(id,"ERROR","limit_switch");
@@ -461,7 +463,9 @@ static void pollSerial() {
       if (lineOverflow) reply(-1, "ERROR", "line_too_long");
       else if (lineLen) {
         line[lineLen] = 0;
-        #ifdef COREXY_TEXT_DEMO
+        #if defined(COREXY_BENCH_SQUARES)
+        demoLine(line);
+        #elif defined(COREXY_TEXT_DEMO)
         if (line[0]!='{') demoLine(line);
         else handleLine(line,time_us_64());
         #else
@@ -487,6 +491,11 @@ void setup() {
     lim.xMin=home_settings::XMIN; lim.xMax=home_settings::XMAX;
     lim.yMin=home_settings::YMIN; lim.yMax=home_settings::YMAX;
   }
+  #ifdef COREXY_BENCH_SQUARES
+  static_assert(!home_settings::ENABLED, "Bench squares require a disabled homing configuration");
+  lim = {100.0f, 1000.0f, home_settings::XMIN, home_settings::XMAX,
+         home_settings::YMIN, home_settings::YMAX, 1000.0f, 1000.0f};
+  #endif
   planHold({0, 0}, &running);  // same as core 1's initial trajectory
   running.startUs = 0;
   running.resetSteps = false;

@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# Edit these values on the Jetson, then run: bash run_continuous.sh
+# Run with bash. Set CAMERA to the external camera index on macOS.
 set -euo pipefail
 
 CONTROLLER="${CONTROLLER:-rl}"
 MODEL="${MODEL:-$HOME/models/xy_i05_seed202.npz}"
-PORT="auto"  # Or set /dev/ttyACM1 or the Pico's /dev/serial/by-id/... path.
-CAMERA="/dev/video0"
+PORT="${PICO_PORT:-auto}"  # Or set the gantry Pico's USB serial path.
+CAMERA="${CAMERA:-/dev/video0}"
 # Blank uses refactor-intercept/settings.json. Set either for a launcher override.
 TRIGGER_MODE=""  # crossing, approach (no trigger crossing), or visible
 TRIGGER_Y_MM=""

@@ -17,7 +17,10 @@ BUTTONS = (
 def touch_messages(connection, report_idle=False):
     buffer = bytearray()
     while True:
-        buffer.extend(connection.read(64))
+        chunk = connection.read(64)
+        if not chunk and report_idle:
+            yield None
+        buffer.extend(chunk)
         while buffer:
             length = TOUCH_LENGTHS.get(buffer[0])
             if length is not None:

@@ -430,6 +430,7 @@ class Diagnostics:
     PADDLE_ONLY_EVENTS = {
         'ready', 'trial_aborted', 'motion_fault', 'motion_paused', 'stop_failed',
         'waiting_for_pico_usb', 'pico_usb_lost', 'pico_usb_restored', 'session_failed',
+        'pico_reconnect_uptime',
         'automatic_rehome', 'automatic_rehome_complete', 'puck_search_started',
         'puck_search_reacquired', 'score_source_error', 'trial_score', 'deterministic_plan_skipped',
     }
@@ -675,6 +676,36 @@ def prepare_recovery(client, workspace, settings):
     client.limit_recovery_seen = False
 
 
+def report_reconnect_uptime(client, previous_uptime_ms, previous_received_at, emit):
+    fields = dict(before_t_ms=previous_uptime_ms, after_t_ms=None,
+                  host_elapsed_ms=None, result='inconclusive')
+    try:
+        state = movement.query(client, 'STATE', 'state', timeout=min(client.query_timeout, .5))
+    except (OSError, RuntimeError, ValueError) as error:
+        emit('pico_reconnect_uptime', **fields, reason=str(error))
+        return
+
+    uptime_ms = state.get('t_ms')
+    fields.update(after_t_ms=uptime_ms, homed=state.get('homed'))
+    if previous_received_at is not None:
+        elapsed_ms = round((time.monotonic() - previous_received_at) * 1000)
+        fields['host_elapsed_ms'] = elapsed_ms
+        counter_range = 1 << 32
+        if all(type(value) is int and 0 <= value < counter_range
+               for value in (previous_uptime_ms, uptime_ms)):
+            advance_ms = (uptime_ms - previous_uptime_ms) % counter_range
+            fields['pico_elapsed_ms'] = advance_ms
+            # Allow for USB buffering and host scheduling around the two samples.
+            tolerance_ms = 1000
+            continuous = abs(advance_ms - elapsed_ms) <= tolerance_ms
+            reset_possible = uptime_ms <= elapsed_ms + tolerance_ms
+            if continuous and not reset_possible:
+                fields['result'] = 'uptime_continued'
+            elif reset_possible and not continuous:
+                fields['result'] = 'likely_reset'
+    emit('pico_reconnect_uptime', **fields)
+
+
 def rehome_after_reset(client, workspace, settings, deadline, emit):
     state = movement.query(client, 'STATE', 'state')
     if (state.get('homed') is not False or state.get('position_source') != 'unknown'
@@ -716,6 +747,8 @@ def run(args, policy, vision_cfg, motors, home_cfg, limits, emit):
         if args.benchmark or args.score_source:
             score = ScoreTrials(open_source(args.score_source) if args.score_source else None, emit)
         camera.open()
+        if sys.platform == 'darwin':
+            check_camera(camera, args)
         if args.execute:
             client = movement.connect_when_available(motors, emit)
             usb_serial = movement.usb_serial_number(client)
@@ -763,8 +796,11 @@ def run(args, policy, vision_cfg, motors, home_cfg, limits, emit):
                     score.finish(valid=False)
                 emit('trial_aborted', reason=str(error))
                 try:
+                    previous_uptime_ms = previous_received_at = None
                     if controller:
                         controller.close()
+                        previous_uptime_ms = controller.state.get('t_ms')
+                        previous_received_at = controller.state_at
                         for event in controller.drain_events():
                             emit(**event)
                         controller = None
@@ -782,6 +818,7 @@ def run(args, policy, vision_cfg, motors, home_cfg, limits, emit):
                                 raise RuntimeError('Pico USB identity unavailable. Restart with its /dev/serial/by-id path.')
                             client = movement.connect_when_available(motors, emit, usb_serial)
                             client.limit_recovery_seen = limit_recovery_seen
+                            report_reconnect_uptime(client, previous_uptime_ms, previous_received_at, emit)
                             movement.disable_stream(client)
                             config, current_workspace = movement.configuration(client, motors)
                             homing.verify_config(config, home_cfg)

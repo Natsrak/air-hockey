@@ -300,6 +300,32 @@ class PipelineTests(unittest.TestCase):
         self.assertNotIn('MOVE', [packet['cmd'] for packet in peer.sent])
         self.assertNotIn('HOME', [packet['cmd'] for packet in peer.sent])
 
+    def test_reconnect_uptime_compares_state_samples(self):
+        for before, after, expected in (
+            (120000, 123000, 'uptime_continued'),
+            (120000, 2400, 'likely_reset'),
+            (1, 2500, 'inconclusive'),
+            ((1 << 32) - 2000, 1000, 'inconclusive'),
+            (None, 2500, 'inconclusive'),
+        ):
+            with self.subTest(before=before, after=after):
+                peer = SerialPeer()
+                peer.state['t_ms'] = after
+                client = client_with(peer)
+                events = []
+                with patch.object(intercept.time, 'monotonic', return_value=13.):
+                    intercept.report_reconnect_uptime(
+                        client, before, 10.,
+                        lambda event, **fields: events.append((event, fields)),
+                    )
+                [(event, fields)] = events
+                self.assertEqual(event, 'pico_reconnect_uptime')
+                self.assertEqual(fields['before_t_ms'], before)
+                self.assertEqual(fields['after_t_ms'], after)
+                self.assertEqual(fields['host_elapsed_ms'], 3000)
+                self.assertEqual(fields['result'], expected)
+                self.assertEqual([packet['cmd'] for packet in peer.sent], ['STATE'])
+
     def test_reset_rehome_runs_without_terminal_input(self):
         peer = SerialPeer()
         peer.state.update(homed=False, position_source='unknown', limit_recovery_phase='idle')

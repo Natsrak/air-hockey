@@ -7,6 +7,12 @@ static long demoId=100000;
 static void demoCancel() { demoCount=demoIndex=0; }
 static Vec2 demoPosition() { int32_t a,b; motionReadSteps(&a,&b); return stepsToXY(a,b); }
 static void demoHelp() {
+  #ifdef COREXY_BENCH_SQUARES
+  Serial.println("CoreXY text demo: bench squares; limit switches disabled");
+  Serial.println("arm <x> <y>  enter the current carriage position in table mm");
+  Serial.println("sq <mm>      square within the workspace; s stops; p prints state");
+  Serial.println("v <mm/ms> sets speed; a, ax, ay <mm/ms^2> set acceleration");
+  #else
   Serial.println("CoreXY text demo: shared gantry IRQ safety; h homes, no automatic park");
   Serial.println("x <mm>       move X relative"); Serial.println("y <mm>       move Y relative");
   Serial.println("g <x> <y>    absolute relative to display origin");
@@ -17,6 +23,7 @@ static void demoHelp() {
   Serial.println("h            HOME (required before motion)"); Serial.println("z            set display origin only; does NOT home");
   Serial.println("p            print position"); Serial.println("l            print six limit switches");
   Serial.println("send anything during a move = stop");
+  #endif
 }
 static bool demoInside(Vec2 p) {
   return p.x>=lim.xMin && p.x<=lim.xMax && p.y>=lim.yMin && p.y<=lim.yMax;
@@ -44,10 +51,21 @@ static void demoLine(char *line) {
   float n1=s1?atof(s1):0, n2=s2?atof(s2):0;
   if (!isfinite(n1) || !isfinite(n2)) { reply(-1,"ERROR","nonfinite"); return; }
   if (!strcmp(cmd,"?")) { demoHelp(); return; }
-  if (!strcmp(cmd,"h") || !strcmp(cmd,"HOME")) { demoCancel(); cmdHome(demoId++); return; }
   if (!strcmp(cmd,"l")) { cmdSwitches(-1); return; }
   if (!strcmp(cmd,"p")) { Vec2 p=demoPosition(); Serial.print("X = "); Serial.print(p.x-demoOrigin.x); Serial.print(" Y = "); Serial.println(p.y-demoOrigin.y); sendState(time_us_64()); return; }
+  #ifdef COREXY_BENCH_SQUARES
+  if (!strcmp(cmd,"arm")) {
+    if (!s1 || !s2) return reply(-1,"ERROR","use_arm_x_y_mm");
+    demoCancel();
+    JsonDocument d;
+    d["x_mm"]=n1; d["y_mm"]=n2;
+    cmdSetPos(d,demoId++);
+    return;
+  }
+  #else
+  if (!strcmp(cmd,"h") || !strcmp(cmd,"HOME")) { demoCancel(); cmdHome(demoId++); return; }
   if (!strcmp(cmd,"z")) { demoOrigin=demoPosition(); Serial.println("Display origin set; homing reference unchanged"); return; }
+  #endif
   if (!strcmp(cmd,"ax") || !strcmp(cmd,"ay")) {
     if (!s1) { reply(-1,"ERROR","missing_acceleration"); return; }
     char *end=nullptr; float value=strtof(s1,&end);
@@ -60,7 +78,13 @@ static void demoLine(char *line) {
   if (!strcmp(cmd,"v") || !strcmp(cmd,"a")) {
     JsonDocument d; d[!strcmp(cmd,"v")?"v_mm_ms":"a_mm_ms2"]=n1; cmdLimits(d,demoId++); return;
   }
+  #ifdef COREXY_BENCH_SQUARES
+  if (strcmp(cmd,"sq")) return reply(-1,"ERROR","bench_squares_only");
+  if (!homed) return reply(-1,"ERROR","bench_position_required_use_arm");
+  if (n1<=0.0f) return reply(-1,"ERROR","square_size_must_be_positive");
+  #else
   if (!homed) { reply(-1,"ERROR","home_first_use_h"); return; }
+  #endif
   Vec2 p=demoPosition(); demoCancel();
   if (!strcmp(cmd,"x")) demoTargets[demoCount++]={p.x+n1,p.y};
   else if (!strcmp(cmd,"y")) demoTargets[demoCount++]={p.x,p.y+n1};

@@ -6,7 +6,6 @@
   "stream_hz": 20,
   "park_timeout_s": 10,
   "recovery_timeout_s": 60,
-  "usb_reconnect_timeout_s": 30,
-  "limit_debounce_us": 5000,
+  "limit_debounce_us": 2000,
   "board": "rp2040:rp2040:rpipicow"
 }
