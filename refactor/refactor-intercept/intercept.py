@@ -2,6 +2,7 @@
 import argparse
 from collections import Counter
 import hashlib
+from itertools import count
 import json
 import math
 from pathlib import Path
@@ -109,8 +110,13 @@ def contact_time(puck, target, radius, horizon):
     return float(seconds) if 0 < seconds <= horizon else None
 
 
+def require_trajectory_trace(config):
+    if config.get('trajectory_trace_version') != 1:
+        raise RuntimeError('Pico firmware must support trajectory trace version 1')
+
+
 def run_trials(args, policy, execution, camera, profile, settings, controller, emit, deadline,
-               park_timeout, score=None, watchdog_s=.12):
+               park_timeout, score=None, watchdog_s=.12, decision_ids=None):
     m = policy.meta
     play = policy.play(execution) if isinstance(policy, Deterministic) else None
     table = settings['table']
@@ -344,9 +350,18 @@ def run_trials(args, policy, execution, camera, profile, settings, controller, e
                     inference_ms = (time.monotonic()-inference_start)*1000
                     target = policy.target(action)
                     requested_target = target
+                    trace = {}
+                    if decision_ids is not None:
+                        trace = dict(decision_id=next(decision_ids),
+                                     model_xy_m=target[:2] if policy.is_2d else [target, m['defense_y']],
+                                     model_velocity_m_s=target[2:4] if policy.velocity_mode else None,
+                                     model_duration_s=target[4] if policy.timed_mode else None)
                     if args.clamp_to_workspace or 'min_motion_y_mm' in execution:
                         target = constrain_target(target, execution)
                     if time.monotonic()-received > camera.max_age_s:
+                        if trace:
+                            emit('decision', monotonic_s=now, action=action, queued=False,
+                                 timing_skipped='stale_observation', **trace)
                         raise CameraFault('Puck observation became stale during inference')
                     timing = {}
                     move_options = policy_move_options
@@ -363,6 +378,10 @@ def run_trials(args, policy, execution, camera, profile, settings, controller, e
                             move_options = dict(policy_move_options, arrival_deadline=deadline_at)
                             if deadline_at-time.monotonic() < .02:
                                 timing['timing_skipped'] = 'contact_too_soon'
+                    if trace:
+                        move_options = dict(move_options, decision_id=trace['decision_id'])
+                        if 'timing_skipped' not in timing:
+                            trace['queue_requested_monotonic_s'] = time.monotonic()
                     queued = (controller.target(target, **move_options)
                               if controller and 'timing_skipped' not in timing else False)
                     entry = dict(event='decision', monotonic_s=now, elapsed_s=elapsed,
@@ -372,7 +391,7 @@ def run_trials(args, policy, execution, camera, profile, settings, controller, e
                                  tracking_age_ms=tracking_age*1000,
                                  observation=observation.tolist(), action=action, target_x_m=target[0] if policy.is_2d else target,
                                  frame_age_ms=(now-received)*1000, queued=queued,
-                                 decision_lateness_ms=late*1000, **timing)
+                                 decision_lateness_ms=late*1000, **timing, **trace)
                     entry['inference_ms'] = inference_ms
                     if getattr(policy, 'timed_mode', False):
                         entry['requested_duration_s'] = target[4]
@@ -447,6 +466,8 @@ class Diagnostics:
         elif event == 'trial_complete':
             self.completed += 1
         show = event != 'decision' or self.print_decisions
+        if event.startswith('trajectory_'):
+            show = False
         if event == 'move_rejected':
             reason = fields['reason']
             self.rejections[reason] += 1
@@ -508,6 +529,8 @@ def parse_args():
     parser.add_argument('--source')
     parser.add_argument('--downsample', type=int, choices=(1, 2, 4, 8))
     parser.add_argument('--log', type=Path)
+    parser.add_argument('--trace-trajectories', action='store_true',
+                        help='Record live RL decisions and committed Pico trajectories in --log')
     parser.add_argument('--validate', action='store_true', help='Validate JSON and model without opening devices')
     for name in ('execute', 'continuous', 'preview', 'clamp-to-workspace', 'print-decisions',
                  'paddle-only', 'camera-intercept-timing'):
@@ -562,6 +585,11 @@ def configure(args):
         raise ValueError('Tracking grace must be between 0 and 120 ms')
 
     base = args.config.resolve().parent
+    if args.trace_trajectories:
+        if args.log is None:
+            raise ValueError('--trace-trajectories requires an explicit --log path')
+        if not args.execute or args.controller != 'rl':
+            raise ValueError('--trace-trajectories requires live RL execution')
     if args.log is None and settings['log'] is not None:
         args.log = base / settings['log']
     camera = vision.load_settings(args.vision_config)
@@ -712,7 +740,11 @@ def run(args, policy, vision_cfg, motors, home_cfg, limits, emit):
     execution = dict(policy.meta)
     model_sha = hashlib.sha256(args.model.read_bytes()).hexdigest() if args.model else None
     score = None
+    decision_ids = count(1) if args.trace_trajectories else None
+    generations = count(1)
     try:
+        if decision_ids is not None:
+            emit('trajectory_trace_started', version=1)
         if args.benchmark or args.score_source:
             score = ScoreTrials(open_source(args.score_source) if args.score_source else None, emit)
         camera.open()
@@ -724,6 +756,8 @@ def run(args, policy, vision_cfg, motors, home_cfg, limits, emit):
             movement.disable_stream(client)
             firmware, workspace = movement.configuration(client, motors)
             homing.verify_config(firmware, home_cfg)
+            if decision_ids is not None:
+                require_trajectory_trace(firmware)
             execution = runtime_limits(policy.meta, workspace, args.clamp_to_workspace)
             execution = apply_motion_y_floor(execution, workspace, firmware, args.min_motion_y_mm)
             emit('firmware_config', config=firmware, switches=homing.switches(client))
@@ -739,7 +773,8 @@ def run(args, policy, vision_cfg, motors, home_cfg, limits, emit):
             initial = arm_motion(client, policy, execution, workspace, motors)
             emit('parked', state=initial)
             controller = Controller(client, execution, initial, motors['watchdog_ms']/1000,
-                                    workspace=workspace, stream_hz=motors['stream_hz'])
+                                    workspace=workspace, stream_hz=motors['stream_hz'],
+                                    connection_generation=next(generations))
             controller.start()
         emit('ready', controller=args.controller, model=str(args.model.resolve()) if args.model else None,
              sha256=model_sha, policy=policy.meta,
@@ -756,7 +791,7 @@ def run(args, policy, vision_cfg, motors, home_cfg, limits, emit):
             try:
                 run_trials(args, policy, execution, camera, profile, vision_cfg, controller, emit,
                            deadline, motors['park_timeout_s'], score=score,
-                           watchdog_s=motors['watchdog_ms']/1000)
+                           watchdog_s=motors['watchdog_ms']/1000, decision_ids=decision_ids)
                 break
             except (CameraFault, MotionFault) as error:
                 if score:
@@ -785,6 +820,8 @@ def run(args, policy, vision_cfg, motors, home_cfg, limits, emit):
                             movement.disable_stream(client)
                             config, current_workspace = movement.configuration(client, motors)
                             homing.verify_config(config, home_cfg)
+                            if decision_ids is not None:
+                                require_trajectory_trace(config)
                             if current_workspace != workspace:
                                 raise RuntimeError('Pico workspace changed after reconnect')
                             if args.min_motion_y_mm is not None and config.get('move_y_floor') is not True:
@@ -812,7 +849,8 @@ def run(args, policy, vision_cfg, motors, home_cfg, limits, emit):
                             raise
                         emit('parked', state=initial)
                         controller = Controller(client, execution, initial, motors['watchdog_ms']/1000,
-                                                workspace=workspace, stream_hz=motors['stream_hz'])
+                                                workspace=workspace, stream_hz=motors['stream_hz'],
+                                                connection_generation=next(generations))
                         controller.start()
                     emit('ready_for_next_trial', recovered_from=str(error))
                 except Exception as recovery_error:

@@ -16,6 +16,7 @@
 #include <hardware/gpio.h>
 #include "config.h"
 #include "trajectory.h"
+#include "trajectory_trace.h"
 #include "motion.h"
 #include "limit_safety.h"
 
@@ -148,6 +149,29 @@ static void cmdMove(JsonDocument &d, long id, uint64_t rxUs) {
   out["id"] = id;
   out["status"] = "ACCEPTED";
   out["t_ms"] = round2((start - rxUs) * 1e-3f + tr.arriveS * 1e3f);  // planned arrival
+  if (d["trace_trajectory"] | false) {
+    JsonObject trace = out["trajectory"].to<JsonObject>();
+    trace["version"] = 1;
+    trace["rx_us"] = rxUs;
+    trace["start_us"] = tr.startUs;
+    JsonArray pieces = trace["pieces"].to<JsonArray>();
+    // Keep each string alive until send() completes.
+    char encoded[Trajectory::MAX_PIECES][81];
+    for (int i = 0; i < tr.n; ++i) {
+      encodeTracePiece(tr.piece[i], encoded[i]);
+      pieces.add(static_cast<const char *>(encoded[i]));
+    }
+    // Buffer the larger trace reply so USB does not flush each JSON token.
+    char frame[512];
+    size_t length = serializeJson(out, frame, sizeof(frame));
+    if (length < sizeof(frame)) {
+      frame[length++] = '\n';
+      Serial.write(reinterpret_cast<const uint8_t *>(frame), length);
+      return;
+    }
+    send(out);
+    return;
+  }
   send(out);
 }
 
@@ -250,6 +274,7 @@ static void cmdConfig(long id) {
   d["limit_safety_revision"] = 2;
   d["limit_debounce_us"] = limit_safety::NORMAL_DEBOUNCE_US;
   d["move_y_floor"] = true;
+  d["trajectory_trace_version"] = 1;
   d["homing_config"] = home_settings::DIGEST;
   send(d);
 }

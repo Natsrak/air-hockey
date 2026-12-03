@@ -4,6 +4,7 @@ import errno
 import json
 import math
 from pathlib import Path
+import struct
 import sys
 import tempfile
 import time
@@ -19,6 +20,7 @@ sys.path.insert(0, str(ROOT / 'refactor-intercept'))
 import intercept
 from transport import SerialGantry
 from worker import Controller
+from tools.compare_trajectories import compare
 
 
 WORKSPACE = dict(xmin=54.864, xmax=608.076, ymin=55.245, ymax=639.445)
@@ -27,7 +29,7 @@ STATE = dict(type='state', moving=False, homing=False, homed=True, position_sour
 
 
 class SerialPeer:
-    def __init__(self):
+    def __init__(self, trace=False):
         self.timeout = .1
         self.sent = []
         self.replies = deque()
@@ -37,6 +39,8 @@ class SerialPeer:
                            limit_recovery='home_only', limit_safety_revision=2, limit_debounce_us=5000,
                            x_min=WORKSPACE['xmin'], x_max=WORKSPACE['xmax'],
                            y_min=WORKSPACE['ymin'], y_max=WORKSPACE['ymax'])
+        if trace:
+            self.config['trajectory_trace_version'] = 1
 
     def write(self, data):
         packet = json.loads(data)
@@ -59,8 +63,21 @@ class SerialPeer:
             self.config.update({key: value for key, value in packet.items() if key.endswith(('ms', 'ms2'))})
             self.reply(dict(status='ACCEPTED', id=token))
         elif command == 'MOVE':
+            response = dict(status='ACCEPTED', id=token, t_ms=25)
+            if packet.get('trace_trajectory'):
+                start = [self.state['x_mm'], self.state['y_mm']]
+                end = [packet['x_mm'], packet['y_mm']]
+                seconds = .023
+                delta = [b-a for a, b in zip(start, end)]
+                pieces = [
+                    struct.pack('>10f', 0., seconds, *start, 0., 0.,
+                                *(3*d/seconds**2 for d in delta),
+                                *(-2*d/seconds**3 for d in delta)).hex(),
+                    struct.pack('>10f', seconds, 1e30, *end, *([0.]*6)).hex(),
+                ]
+                response['trajectory'] = dict(version=1, rx_us=1000, start_us=3000, pieces=pieces)
             self.state.update(x_mm=packet['x_mm'], y_mm=packet['y_mm'])
-            self.reply(dict(status='ACCEPTED', id=token, t_ms=25))
+            self.reply(response)
             self.reply(dict(status='DONE', id=token))
         return len(data)
 
@@ -374,6 +391,7 @@ class PipelineTests(unittest.TestCase):
         self.assertLess(commands.index('LIMITS'), commands.index('MOVE'))
         self.assertEqual(commands[-1], 'STOP')
         moves = [item for item in peer.sent if item['cmd'] == 'MOVE']
+        self.assertFalse(any('trace_trajectory' in packet for packet in moves))
         self.assertEqual(moves[0].get('v_mm_ms', 0), 0)
         goal_x, goal_y = vision['table']['width_mm']/2, vision['table']['length_mm']
         aimed = [item for item in moves[1:] if item.get('v_mm_ms', 0) > 0]
@@ -388,6 +406,108 @@ class PipelineTests(unittest.TestCase):
             if name == 'accepted' and fields['id'] in requests:
                 self.assertAlmostEqual(fields['arrival_angle_rad'], requests[fields['id']]['angle_rad'])
                 self.assertAlmostEqual(fields['arrival_speed_m_s'], .2)
+
+    def test_live_policy_capture_records_committed_move_and_clamping(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            log = root / 'trace.jsonl'
+            settings = json.loads((ROOT / 'refactor-intercept/settings.json').read_text())
+            settings['model'] = str(ROOT.parent / 'decision_making/hardware/models/good/xy_i05_seed202.npz')
+            settings['min_motion_y_mm'] = 200.
+            settings_file = root / 'settings.json'
+            settings_file.write_text(json.dumps(settings))
+            args = ['intercept.py', '--execute', '--control-when-visible', '--seconds', '.32',
+                    '--clamp-to-workspace', '--trace-trajectories', '--log', str(log),
+                    '--config', str(settings_file), '--paddle-only']
+            with patch.object(sys, 'argv', args):
+                args = intercept.parse_args()
+            policy, vision, motors, homing = intercept.configure(args)
+            limits = intercept.movement.motion_limits(policy.meta)
+            peer = SerialPeer(trace=True)
+            peer.config['move_y_floor'] = True
+            client = client_with(peer)
+            diagnostics = intercept.Diagnostics(log, False, True)
+            try:
+                with patch.object(policy, 'predict', return_value=[.2, -1.]), \
+                        patch.object(intercept.movement, 'connect', return_value=client), \
+                        patch.object(intercept, 'new_camera', return_value=SyntheticCamera()):
+                    intercept.run(args, policy, vision, motors, homing, limits, diagnostics.emit)
+            finally:
+                diagnostics.close()
+            comparisons = compare(log)
+        accepted = next(item for item in comparisons if item.outcome == 'accepted')
+        row = accepted.row()
+        self.assertLess(row['model_y_mm'], 200)
+        self.assertEqual(row['wire_y_mm'], 200)
+        self.assertAlmostEqual(row['scheduled_y_mm'], 200)
+        self.assertEqual(row['completion'], 'done')
+        moves = [packet for packet in peer.sent if packet['cmd'] == 'MOVE']
+        self.assertNotIn('trace_trajectory', moves[0])
+        self.assertTrue(moves[1]['trace_trajectory'])
+        self.assertTrue(any(item.skip_reason == 'unchanged_target' for item in comparisons))
+
+    def test_trace_checks_firmware_before_home(self):
+        with tempfile.TemporaryDirectory() as directory:
+            log = Path(directory) / 'trace.jsonl'
+            args = ['intercept.py', '--execute', '--trace-trajectories', '--log', str(log)]
+            with patch.object(sys, 'argv', args):
+                args = intercept.parse_args()
+            policy, vision, motors, homing = intercept.configure(args)
+            peer = SerialPeer()
+            with patch.object(intercept.movement, 'connect', return_value=client_with(peer)), \
+                    patch.object(intercept, 'new_camera', return_value=SyntheticCamera()):
+                with self.assertRaisesRegex(RuntimeError, 'trajectory trace version 1'):
+                    intercept.run(args, policy, vision, motors, homing,
+                                  intercept.movement.motion_limits(policy.meta), lambda *args, **kwargs: None)
+        self.assertFalse(any(packet['cmd'] in ('HOME', 'MOVE') for packet in peer.sent))
+
+    def test_trace_preserves_velocity_and_timing_and_matches_replies_after_reconnect(self):
+        meta = intercept.Policy(ROOT.parent / 'decision_making/hardware/models/good/xy_i05_seed202.npz').meta
+        events = [dict(event='trajectory_trace_started', version=1)]
+        for generation, size in ((1, 4), (2, 5)):
+            target = (.33, .25, .08, -.02)
+            if size == 5:
+                target += (.4,)
+            clock = [0.]
+            peer = SerialPeer(trace=True)
+            worker = Controller(client_with(peer), dict(meta, action_size=size, arrival_time_range_s=[.1, 1.]),
+                                STATE, workspace=WORKSPACE, clock=lambda: clock[0],
+                                connection_generation=generation)
+            events.append(dict(event='decision', decision_id=generation, action=target,
+                               model_xy_m=target[:2], model_velocity_m_s=target[2:4],
+                               model_duration_s=target[4] if size == 5 else None,
+                               monotonic_s=0., queue_requested_monotonic_s=0.))
+            aim = dict(goal=(.33, .8), arrival_speed=.2) if size == 5 else {}
+            self.assertTrue(worker.target(target, decision_id=generation, **aim))
+            worker._service(0.)
+            sent = peer.sent[-1]
+            if generation == 1:
+                worker._receive(dict(id=sent['id'], status='ERROR', reason='no_solution'), .01)
+            else:
+                worker._receive(json.loads(peer.replies.popleft()), .01)
+                # The next, non-policy MOVE preempts the accepted traced MOVE.
+                self.assertTrue(worker.target((.34, .25)))
+                worker._service(.02)
+                self.assertNotIn('trace_trajectory', peer.sent[-1])
+                worker._receive(dict(id=sent['id'], status='PREEMPTED'), .02)
+            events.extend(worker.drain_events())
+
+        with tempfile.TemporaryDirectory() as directory:
+            capture = Path(directory) / 'trace.jsonl'
+            capture.write_text(''.join(json.dumps(event) + '\n' for event in events))
+            rejected, accepted = (item.row() for item in compare(capture))
+        self.assertEqual(rejected['move_id'], accepted['move_id'])
+        self.assertEqual(rejected['outcome'], 'rejected')
+        self.assertEqual(rejected['reason'], 'no_solution')
+        self.assertIsNone(rejected['scheduled_x_mm'])
+        self.assertAlmostEqual(rejected['wire_vx_mm_s'], 80.)
+        self.assertAlmostEqual(rejected['wire_vy_mm_s'], -20.)
+        self.assertIsNone(rejected['model_duration_error_ms'])
+        self.assertEqual(accepted['completion'], 'preempted')
+        self.assertAlmostEqual(accepted['wire_vx_mm_s'], 0.)
+        self.assertAlmostEqual(accepted['wire_vy_mm_s'], 200.)
+        self.assertEqual(accepted['model_duration_ms'], 400.)
+        self.assertEqual(accepted['wire_duration_ms'], 400.)
 
     def test_deterministic_stages_and_strikes_through_existing_worker(self):
         original = ROOT / 'refactor-intercept/deterministic.json'
@@ -606,7 +726,7 @@ class PipelineTests(unittest.TestCase):
         worker = Controller(client, dict(defense_y=.208), STATE, workspace=WORKSPACE,
                             clock=lambda: clock[0])
         worker.pending = dict(id=42, sent=0.)
-        worker.queued = (.3, .208, (0., 0.), 0., None)
+        worker.queued = (.3, .208, (0., 0.), 0., None, None)
 
         def read_without_move_ack():
             clock[0] += .07

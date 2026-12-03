@@ -34,6 +34,47 @@ Tracking grace and planner rejections follow the legacy trial behavior. Camera o
 
 Keep the gantry travel clear during a live session. If the same Pico reconnects in a clean, idle, unhomed state after an apparent reset, the runner reports and sends HOME automatically. After successful HOME and switch verification, it reapplies the model limits, parks, and resumes with a fresh trial. Active or failed firmware limit recovery follows its separate recovery path.
 
+## Compare model requests with scheduled Pico trajectories
+
+Follow the [Pico update instructions](../README.md#transfer-and-pico-update)
+to install the tracing firmware and runner. Then capture a live RL session on
+the Jetson. Use a fresh log name for each run.
+
+```sh
+bash run_continuous.sh --trace-trajectories --log trajectory-run.jsonl
+```
+
+Copy the JSONL capture to your analysis machine. From the repository root, run
+the comparison with Matplotlib installed.
+
+```sh
+python3 tools/compare_trajectories.py trajectory-run.jsonl --output-dir trajectory-report
+python3 tools/compare_trajectories.py trajectory-run.jsonl --output-dir trajectory-report --plot-decision 42
+```
+
+`decisions.csv` has one row per policy decision. It compares the decoded
+model request, the exact MOVE packet after host clamping and timing adjustments,
+and the Pico's committed arrival and braking stop. The default PNG shows the
+first accepted decision with a usable trajectory. Repeat `--plot-decision` to
+plot specific decisions from the CSV. The curve shows the full scheduled path
+for preempted moves too. A move can have unknown completion when the log ends
+before a terminal reply arrives.
+
+Position-only models supply a target without a curve, so the plots show their
+targets as markers. Untimed requests appear as horizontal reference lines in
+the time plots. Queue delay uses the Jetson clock. Handoff and arrival use
+elapsed time since the Pico received the MOVE, so no clock synchronization is
+required. The path describes the planner's motion reference.
+
+Trace version 1 adds a `trajectory` object to the `ACCEPTED` reply for MOVE
+packets carrying `trace_trajectory: true`. It contains the Pico's receipt and
+handoff timestamps in microseconds and the committed approach, optional
+braking, and hold pieces. Each piece is encoded as ten binary32 values with
+eight hex digits per value, in this order: start time, end time, and X/Y
+coefficients for each polynomial term from constant through cubic. Piece
+times are in seconds since handoff and positions evaluate to millimeters.
+The approach ends at arrival and the hold starts at the stop time.
+
 ## Deterministic controller
 
 The deterministic controller searches direct and single-bank goal shots using the

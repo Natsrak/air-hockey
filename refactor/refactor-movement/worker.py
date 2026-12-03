@@ -71,7 +71,7 @@ class Controller:
     blocks. USB/OS failures can still prevent STOP; this is not a hardware watchdog.
     """
     def __init__(self, client, meta, initial_state, timeout=.12, clock=time.monotonic,
-                 workspace=None, stream_hz=20):
+                 workspace=None, stream_hz=20, connection_generation=0):
         self.client, self.meta, self.clock, self.timeout = client, meta, clock, timeout
         self.workspace = dict(workspace) if workspace is not None else None
         validate_state(initial_state, meta, self.workspace)
@@ -93,6 +93,8 @@ class Controller:
         self.last_request = None
         self.receive_buffer = b''
         self.stream_hz = stream_hz
+        self.connection_generation = connection_generation
+        self.traced_active = None
 
     def _send(self, packet):
         send(self.client.ser, packet)
@@ -118,7 +120,8 @@ class Controller:
                 raise MotionFault('Stale controller telemetry')
             return validate_state(self.state, self.meta, self.workspace), self.reference.state(now)
 
-    def target(self, x, goal=None, arrival_speed=0., arrival_deadline=None, arrival_duration=None):
+    def target(self, x, goal=None, arrival_speed=0., arrival_deadline=None, arrival_duration=None,
+               decision_id=None):
         duration = 0. if arrival_duration is None else arrival_duration
         if arrival_duration is not None and (arrival_deadline is not None
                                              or not .02 <= duration <= 5.):
@@ -159,18 +162,21 @@ class Controller:
             if not math.isfinite(x) or not self.meta['x_min'] <= x <= self.meta['x_max']:
                 raise ValueError('Target outside trained workspace')
             if self.pending is not None or self.queued is not None:
+                self._trace(decision_id, 'trajectory_skip', reason='worker_busy')
                 return False
             # Do not repeatedly restart an unchanged target (wire resolution 0.01 mm).
             if (arrival_deadline is None and not self.velocity_mode and goal is None
                     and abs(x-self.reference.target) < .00001
                     and abs(y-self.y_reference.target) < .00001 and not any(self.arrival_velocity)):
+                self._trace(decision_id, 'trajectory_skip', reason='unchanged_target')
                 return False
             if (arrival_deadline is None and duration == 0 and self.last_request is not None
                     and max(abs(a-b) for a, b in zip(
                         request[:2] + velocity, self.last_request[:2] + self.last_request[2]
                     )) < 1e-10 and self.last_request[3] == 0):
+                self._trace(decision_id, 'trajectory_skip', reason='unchanged_target')
                 return False
-            self.queued = request
+            self.queued = (*request, decision_id)
             return True
 
     def settled_at(self, x, now):
@@ -206,7 +212,7 @@ class Controller:
             target_y = min(y+distance_m, hi)
             if target_y-y < .001:
                 return None
-            self.queued = (x, target_y, (0., 0.), duration, None)
+            self.queued = (x, target_y, (0., 0.), duration, None, None)
             return [x, target_y]
 
     def drain_events(self):
@@ -214,10 +220,28 @@ class Controller:
             events, self.events = self.events, []
             return events
 
+    def _trace(self, decision_id, event, **fields):
+        if decision_id is not None:
+            self.events.append(dict(event=event, decision_id=decision_id,
+                                    connection_generation=self.connection_generation, **fields))
+
+    def _trace_reply(self, message):
+        ident, status = message.get('id'), message.get('status')
+        if self.pending is not None and ident == self.pending['id'] and status in ('ACCEPTED', 'ERROR'):
+            decision_id = self.pending.get('decision_id')
+            self._trace(decision_id, 'trajectory_reply', move_id=ident, reply=message)
+            if status == 'ACCEPTED' and decision_id is not None:
+                self.traced_active = (ident, decision_id)
+        elif (self.traced_active is not None and ident == self.traced_active[0]
+              and status in ('DONE', 'PREEMPTED')):
+            self._trace(self.traced_active[1], 'trajectory_reply', move_id=ident, reply=message)
+            self.traced_active = None
+
     def _receive(self, message, now):
         self.client.observe_response(message)
         if not isinstance(message, dict):
             raise RuntimeError('Expected a serial JSON object')
+        self._trace_reply(message)
         if (self.client.safety_recovery_active
                 or message.get('event') in ('limit_recovery_complete', 'limit_recovery_failed')):
             self.client.limit_recovery_seen = True
@@ -270,19 +294,21 @@ class Controller:
         if self.pending is not None and now-self.pending['sent'] > self.timeout:
             raise RuntimeError('MOVE acknowledgement timed out; no retry')
         if self.queued is not None and self.pending is None:
-            x, y, velocity, duration, deadline = self.queued
+            x, y, velocity, duration, deadline, decision_id = self.queued
             self.queued = None
             if deadline is not None:
                 now = self.clock()
                 duration = deadline-now
                 if not .02 <= duration <= 5.:
+                    self._trace(decision_id, 'trajectory_skip', reason='deadline_outside_dispatch_window')
                     self.events.append(dict(event='camera_timing_skipped',
                                             reason='deadline_outside_dispatch_window',
                                             remaining_ms=duration*1000))
                     return
             ident = self.client.next_id
             self.client.next_id += 1
-            self.pending = dict(id=ident, x=x, y=y, sent=now, velocity=velocity, duration=duration)
+            self.pending = dict(id=ident, x=x, y=y, sent=now, velocity=velocity, duration=duration,
+                                decision_id=decision_id)
             packet = dict(id=ident, cmd='MOVE', x_mm=x*1000,
                             y_mm=y*1000, v_mm_ms=math.hypot(*velocity),
                             angle_rad=math.atan2(velocity[1], velocity[0]) if any(velocity) else 0., t_ms=duration*1000)
@@ -290,7 +316,17 @@ class Controller:
                 packet['min_y_mm'] = self.meta['min_motion_y_mm']
             if not self.velocity_mode and not any(velocity):
                 packet.pop('angle_rad')
-            self._send(packet)
+            if decision_id is not None:
+                packet['trace_trajectory'] = True
+            dispatch_at = self.clock() if decision_id is not None else now
+            try:
+                self._send(packet)
+            except Exception:
+                self._trace(decision_id, 'trajectory_dispatch_failed', move_id=ident,
+                            packet=packet, monotonic_s=dispatch_at)
+                raise
+            self._trace(decision_id, 'trajectory_dispatch', move_id=ident,
+                        packet=packet, monotonic_s=dispatch_at)
 
     def _run(self):
         try:
@@ -325,8 +361,12 @@ class Controller:
                     telemetry_age_ms=(self.clock()-self.state_at)*1000,
                     pending_id=self.pending['id'] if self.pending else None,
                 ))
-                self.pending = self.queued = None
+                self.pending = None
         finally:
+            with self.lock:
+                if self.queued is not None:
+                    self._trace(self.queued[5], 'trajectory_skip', reason='worker_stopped_before_dispatch')
+                    self.queued = None
             try:
                 self.client.stop(force=self.force_stop)
             except Exception as error:
