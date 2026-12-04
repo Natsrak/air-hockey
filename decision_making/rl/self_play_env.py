@@ -1,0 +1,243 @@
+"""Full rallies with one external learner action and one frozen PPO opponent."""
+import gymnasium as gym
+import numpy as np
+
+from .corner_starts import CornerStarts
+from .interception_2d_env import goal_alignment
+from .train_ppo import make_env
+from .two_mallet_table import TwoMalletTable, slow_serve
+
+
+class StallClock:
+    """Require meaningful displacement from an anchor before clearing the clock."""
+
+    def __init__(self, position, tolerance):
+        self.anchor = tuple(position)
+        self.tolerance_squared = tolerance ** 2
+        self.seconds = 0.
+
+    def update(self, x, y, dt, enabled=True):
+        dx, dy = x - self.anchor[0], y - self.anchor[1]
+        if not enabled or dx * dx + dy * dy >= self.tolerance_squared:
+            self.anchor = (x, y)
+            self.seconds = 0.
+        else:
+            self.seconds += dt
+        return self.seconds
+
+
+class SelfPlayEnv(gym.Env):
+    """Keep the interception checkpoint's eight observations and XY actions."""
+
+    contact_reward = .03
+    behind_rate = .05
+    midfield_start = .75
+    corner_rate = .10
+    stall_rate = .10
+    terminal_stall_cost = 0.
+
+    def __init__(self, learner, config, opponent, opponent_config):
+        self.tables = []
+        for far in (False, True):
+            learner_env = make_env(config)
+            opponent_env = make_env(opponent_config)
+            if far:
+                table = TwoMalletTable(opponent, opponent_env, opponent_agent=learner,
+                                       opponent_env=learner_env)
+            else:
+                table = TwoMalletTable(learner, learner_env, opponent_agent=opponent,
+                                       opponent_env=opponent_env)
+            self.tables.append(table)
+        self.action_space = learner_env.action_space
+        self.observation_space = learner_env.observation_space
+        self.frame_skip = learner_env.frame_skip
+        self.episode_index = 0
+        self.finished = True
+
+    def reset(self, *, seed=None, options=None):
+        super().reset(seed=seed)
+        options = options or {}
+        # A four-rally block covers both ends and both serving halves.
+        far = bool(options.get('learner_far', self.episode_index % 2))
+        serve_far = bool(options.get('serve_far', (self.episode_index // 2) % 2))
+        self.episode_index += 1
+        self.table = self.tables[far]
+        self.physics = self.table.physics
+        self.controller = self.table.opponent if far else self.table.robot
+        self.body = 'opponent' if far else 'mallet'
+        self.learner_score_side = 'opponent' if far else 'robot'
+        self.action_name = 'opponent_action' if far else 'robot_action'
+        self.table.reset()
+        self.spawn(serve_far, options)
+        self.puck_stall = StallClock(self.physics.data.body('puck').xpos[:2], .005)
+        self.mallet_stall = StallClock(self.physics.data.body(self.body).xpos[:2], .010)
+        self.puck_geom = self.physics.model.geom('puck_geom').id
+        self.mallet_geom = self.physics.model.geom(f'{self.body}_geom').id
+        self.contact_distance = (self.physics.model.geom_size[self.puck_geom, 0]
+                                 + self.physics.model.geom_size[self.mallet_geom, 0])
+        self.walls = {geom for geom in range(self.physics.model.ngeom)
+                      if self.physics.model.geom(geom).name.startswith(('rail_', 'corner_', 'nub_'))}
+        model_table = self.physics.model.geom('table')
+        self.mid_x, self.mid_y = model_table.pos[:2]
+        self.width, self.length = 2 * model_table.size[:2]
+        if far:
+            left, right = self.physics.goal_puck_center_bounds('rail_end_neg')
+            self.goal_mouth = (2 * self.mid_x - right, 2 * self.mid_x - left)
+        else:
+            self.goal_mouth = self.physics.goal_puck_center_bounds('rail_end_pos')
+        self.contacts = 0
+        self.contact_active = self.pending_aim = False
+        self.finished = False
+        return self.observation(), {'learner_far': far, 'serve_far': serve_far}
+
+    def observation(self):
+        puck = self.physics.data.body('puck').xpos[:2]
+        return self.controller.observation(puck, float(self.physics.data.time))
+
+    def step(self, action):
+        if self.finished:
+            raise RuntimeError('Reset the rally before stepping')
+        action = np.asarray(action)
+        if action.shape != self.action_space.shape or not np.isfinite(action).all():
+            raise ValueError(f'Expected finite action with shape {self.action_space.shape}')
+        reward = 0.
+        outcome = None
+        for _ in range(self.frame_skip):
+            change, outcome = self.advance(action)
+            reward += change
+            if outcome is not None:
+                break
+        terminated = outcome in ('scored', 'conceded', 'stall')
+        truncated = outcome in ('timeout', 'opponent_stall')
+        return self.observation(), reward, terminated, truncated, {
+            'outcome': outcome, 'contacts': self.contacts, 'contacted': self.contacts > 0,
+            'is_success': outcome == 'scored',
+        }
+
+    def spawn(self, serve_far, options):
+        self.table.set_puck(*slow_serve(self.physics, self.np_random, -1. if serve_far else 1.))
+
+    def stalls(self):
+        return max(self.puck_stall.seconds, self.mallet_stall.seconds) >= 2. - 1e-10, False
+
+    def advance(self, action=None):
+        """Advance one physics tick. With no action, both policies are frozen."""
+        if self.finished:
+            raise RuntimeError('Reset the rally before stepping')
+        state = self.table.step(**{self.action_name: action})
+        reward = self.shaping(state)
+        scorer = self.table.last_scorer
+        outcome = None
+        if scorer is not None:
+            scored = scorer == self.learner_score_side
+            outcome = 'scored' if scored else 'conceded'
+            reward += 10. if scored else -10.
+        else:
+            learner_stall, opponent_stall = self.stalls()
+            if learner_stall:
+                outcome = 'stall'
+                reward -= self.terminal_stall_cost
+            elif opponent_stall:
+                outcome = 'opponent_stall'
+            elif self.table.steps * self.table.dt >= 10. - 1e-10:
+                outcome = 'timeout'
+        self.finished = outcome is not None
+        return reward, outcome
+
+    def stall_seconds(self, state, mx, my, corner):
+        dt = self.table.dt
+        puck = self.puck_stall.update(state['puck_x'], state['puck_y'], dt)
+        mallet = self.mallet_stall.update(mx, my, dt, enabled=corner > 0.)
+        return max(puck, mallet)
+
+    def corner_depth(self, x, y):
+        corner_x = max(0., 1. - min(x, self.width - x) / .14)
+        corner_y = max(0., 1. - y / .18)
+        return min(1., corner_x, corner_y)
+
+    def shaping(self, state):
+        px, py = state['puck_x'], state['puck_y']
+        mx, my = state[f'{self.body}_x'], state[f'{self.body}_y']
+        reward = 0.
+        if self.pending_aim:
+            vx, vy = state['puck_vx'], state['puck_vy']
+            if self.controller.side.opposite:
+                vx, vy = -vx, -vy
+                px_local, py_local = 2 * self.mid_x - px, 2 * self.mid_y - py
+            else:
+                px_local, py_local = px, py
+            if vy > 0.:
+                projected = px_local + (self.length - py_local) * vx / vy
+                reward += .20 * goal_alignment(projected, self.goal_mouth)
+            self.pending_aim = False
+
+        contact = wall = False
+        for hit in self.physics.data.contact:
+            if hit.dist <= 0. and self.puck_geom in (hit.geom1, hit.geom2):
+                other = hit.geom2 if hit.geom1 == self.puck_geom else hit.geom1
+                contact |= other == self.mallet_geom
+                wall |= other in self.walls
+        if contact and not self.contact_active:
+            self.contacts += 1
+            reward += self.contact_reward
+            self.contact_active = True
+            self.pending_aim = not wall
+        elif (px - mx) ** 2 + (py - my) ** 2 > (self.contact_distance + .002) ** 2:
+            self.contact_active = False
+
+        if self.controller.side.opposite:
+            mx, my, py = self.width - mx, self.length - my, self.length - py
+        # Midfield and corner costs rise linearly from the edge of each zone.
+        midfield = min(1., max(0., (my / self.mid_y - self.midfield_start) / (1. - self.midfield_start)))
+        corner = self.corner_depth(mx, my)
+        dt = self.table.dt
+        stall_charge = min(dt, max(0., self.stall_seconds(state, mx, my, corner) - 1.))
+        return (reward - self.behind_rate * dt * (py < self.mid_y and py < my)
+                - dt * (.10 * midfield + self.corner_rate * corner) - self.stall_rate * stall_charge)
+
+    def close(self):
+        for table in self.tables:
+            for controller in table.controllers:
+                controller.env.close()
+            table.physics.close()
+
+
+class CornerSelfPlayEnv(SelfPlayEnv):
+    """Task 185 rallies with mixed corner starts and mallet-only stalls."""
+
+    contact_reward = 0.
+    behind_rate = .10
+    midfield_start = 2. / 3.
+    corner_rate = .50
+    stall_rate = .50
+    terminal_stall_cost = 7.
+
+    def __init__(self, learner, config, opponent, opponent_config):
+        super().__init__(learner, config, opponent, opponent_config)
+        self.start_samplers = [CornerStarts(table.physics, controller.side)
+                               for table, controller in zip(self.tables, (self.tables[0].robot,
+                                                                          self.tables[1].opponent))]
+
+    def spawn(self, serve_far, options):
+        sampler = self.start_samplers[self.controller.side.opposite]
+        position, velocity, self.start_kind = sampler.sample(
+            self.np_random, serve_far, kind=options.get('start'),
+            right=options.get('corner_right'), band=options.get('speed_band'))
+        self.table.set_puck(position, velocity)
+
+    def reset(self, *, seed=None, options=None):
+        observation, info = super().reset(seed=seed, options=options)
+        self.other_body = 'mallet' if info['learner_far'] else 'opponent'
+        self.opponent_stall = StallClock(self.physics.data.body(self.other_body).xpos[:2], .010)
+        return observation, dict(info, start=self.start_kind)
+
+    def stalls(self):
+        return (self.mallet_stall.seconds >= 2. - 1e-10,
+                self.opponent_stall.seconds >= 2. - 1e-10)
+
+    def stall_seconds(self, state, mx, my, corner):
+        ox, oy = state[f'{self.other_body}_x'], state[f'{self.other_body}_y']
+        opponent_y = oy if self.controller.side.opposite else self.length - oy
+        opponent_corner = self.corner_depth(ox, opponent_y) > 0.
+        self.opponent_stall.update(ox, oy, self.table.dt, enabled=opponent_corner)
+        return self.mallet_stall.update(mx, my, self.table.dt, enabled=corner > 0.)

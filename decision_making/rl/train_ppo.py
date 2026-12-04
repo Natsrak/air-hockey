@@ -581,7 +581,7 @@ def save_checkpoint(path: Path, agent, config: dict[str, Any], *,
                     environment_steps: int, update_count: int,
                     best_success_rate: float, best_score_difference: float = -float('inf'), early_stopping_streak: int = 0,
                     transfer_provenance: dict | None = None,
-                    evaluation_context: dict | None = None) -> None:
+                    evaluation_context: dict | None = None, self_play_state: dict | None = None) -> None:
     """Atomically save at an update boundary; simulator state is not included."""
     config = _resolve_config(config)
     if len(agent.buffer):
@@ -598,6 +598,8 @@ def save_checkpoint(path: Path, agent, config: dict[str, Any], *,
         payload['transfer_provenance'] = transfer_provenance
     if evaluation_context is not None:
         payload['evaluation_context'] = evaluation_context
+    if self_play_state is not None:
+        payload['self_play_state'] = self_play_state
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = None

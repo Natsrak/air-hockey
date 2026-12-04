@@ -1,0 +1,203 @@
+{
+  "id": "xy_campaign2_ppo00_original_reward_seed402",
+  "checkpoint": "/Users/jonahwolf/Documents/Cool Projects/ECE459/decision_making/hardware/models/good/good_pt/CAMPAIGN_2/xy_campaign2_ppo00_original_reward_seed402.pt",
+  "checkpoint_sha256": "6ec49d7df31579b2ac44e4f7bb140dd8ceb1ec3792fba9e3d370aef2473fd237",
+  "speed_evaluation": {
+    "slow_curriculum": {
+      "suite_id": "351eda8b708ad041188903cfdaa9f7fde55336dc63d03228b2644e340918002c",
+      "episode_records": "/Users/jonahwolf/Documents/Cool Projects/ECE459/training/campaign3/campaign2_suite_comparison/xy_campaign2_ppo00_original_reward_seed402/slow_curriculum/episodes_0000.json",
+      "overall": {
+        "feeds": 600,
+        "contacts": 588,
+        "contact_rate": 0.98,
+        "unmeasured_contacts": 0,
+        "contacts_after_three_seconds": 0,
+        "timeouts": 8,
+        "opponentward_returns": 505,
+        "opponentward_return_rate": 0.8416666666666667,
+        "strong_returns": 58,
+        "strong_return_rate": 0.09666666666666666,
+        "projected_goal_mouth_hits": 63,
+        "outgoing_vy_m_s": {
+          "p25": 1.0223784605181272,
+          "median": 1.2889035591064084,
+          "p75": 1.4389911959843569
+        },
+        "outgoing_speed_m_s": {
+          "p25": 1.2394089116474816,
+          "median": 1.389300326184434,
+          "p75": 1.497755458640694
+        }
+      },
+      "by_speed_band": {
+        "very_slow": {
+          "feeds": 210,
+          "contacts": 210,
+          "contact_rate": 1.0,
+          "unmeasured_contacts": 0,
+          "contacts_after_three_seconds": 0,
+          "timeouts": 0,
+          "opponentward_returns": 210,
+          "opponentward_return_rate": 1.0,
+          "strong_returns": 8,
+          "strong_return_rate": 0.0380952380952381,
+          "projected_goal_mouth_hits": 34,
+          "outgoing_vy_m_s": {
+            "p25": 1.1554089719935552,
+            "median": 1.305272665294225,
+            "p75": 1.4109271513602333
+          },
+          "outgoing_speed_m_s": {
+            "p25": 1.2695955857040504,
+            "median": 1.3657277276034407,
+            "p75": 1.4444663976125969
+          }
+        },
+        "slow": {
+          "feeds": 150,
+          "contacts": 150,
+          "contact_rate": 1.0,
+          "unmeasured_contacts": 0,
+          "contacts_after_three_seconds": 0,
+          "timeouts": 0,
+          "opponentward_returns": 150,
+          "opponentward_return_rate": 1.0,
+          "strong_returns": 30,
+          "strong_return_rate": 0.2,
+          "projected_goal_mouth_hits": 23,
+          "outgoing_vy_m_s": {
+            "p25": 1.2198673345553337,
+            "median": 1.3708368696715374,
+            "p75": 1.4812573868604124
+          },
+          "outgoing_speed_m_s": {
+            "p25": 1.2912238057319532,
+            "median": 1.4535092070264592,
+            "p75": 1.5227066795549815
+          }
+        },
+        "ordinary": {
+          "feeds": 138,
+          "contacts": 138,
+          "contact_rate": 1.0,
+          "unmeasured_contacts": 0,
+          "contacts_after_three_seconds": 0,
+          "timeouts": 0,
+          "opponentward_returns": 108,
+          "opponentward_return_rate": 0.782608695652174,
+          "strong_returns": 17,
+          "strong_return_rate": 0.12318840579710146,
+          "projected_goal_mouth_hits": 5,
+          "outgoing_vy_m_s": {
+            "p25": 0.5130292683698778,
+            "median": 1.1023380641565117,
+            "p75": 1.4177892807329389
+          },
+          "outgoing_speed_m_s": {
+            "p25": 1.0583255834013738,
+            "median": 1.4328827526505217,
+            "p75": 1.5934985192853133
+          }
+        },
+        "fast": {
+          "feeds": 102,
+          "contacts": 90,
+          "contact_rate": 0.8823529411764706,
+          "unmeasured_contacts": 0,
+          "contacts_after_three_seconds": 0,
+          "timeouts": 8,
+          "opponentward_returns": 37,
+          "opponentward_return_rate": 0.3627450980392157,
+          "strong_returns": 3,
+          "strong_return_rate": 0.029411764705882353,
+          "projected_goal_mouth_hits": 1,
+          "outgoing_vy_m_s": {
+            "p25": 0.40190765926374217,
+            "median": 0.8844943885029818,
+            "p75": 1.1792576522121798
+          },
+          "outgoing_speed_m_s": {
+            "p25": 0.860394560538185,
+            "median": 1.1953680579216903,
+            "p75": 1.6127689724218826
+          }
+        }
+      }
+    },
+    "campaign_1_mixed": {
+      "suite_id": "edf03dcb4f8c514b5b4a049b7a1ef2401f90e4965a8434eb5afa925fe3c68e0f",
+      "episode_records": "/Users/jonahwolf/Documents/Cool Projects/ECE459/training/campaign3/campaign2_suite_comparison/xy_campaign2_ppo00_original_reward_seed402/campaign_1_mixed/episodes_0000.json",
+      "overall": {
+        "feeds": 600,
+        "contacts": 575,
+        "contact_rate": 0.9583333333333334,
+        "unmeasured_contacts": 2,
+        "contacts_after_three_seconds": 0,
+        "timeouts": 13,
+        "opponentward_returns": 348,
+        "opponentward_return_rate": 0.58,
+        "strong_returns": 55,
+        "strong_return_rate": 0.09166666666666666,
+        "projected_goal_mouth_hits": 19,
+        "outgoing_vy_m_s": {
+          "p25": 0.45598644857953874,
+          "median": 0.9530478914376104,
+          "p75": 1.3775983722538871
+        },
+        "outgoing_speed_m_s": {
+          "p25": 0.9053172450721534,
+          "median": 1.2963517399193223,
+          "p75": 1.569358344979642
+        }
+      },
+      "by_speed_band": {
+        "ordinary": {
+          "feeds": 343,
+          "contacts": 343,
+          "contact_rate": 1.0,
+          "unmeasured_contacts": 1,
+          "contacts_after_three_seconds": 0,
+          "timeouts": 0,
+          "opponentward_returns": 262,
+          "opponentward_return_rate": 0.7638483965014577,
+          "strong_returns": 48,
+          "strong_return_rate": 0.13994169096209913,
+          "projected_goal_mouth_hits": 18,
+          "outgoing_vy_m_s": {
+            "p25": 0.5462809652023913,
+            "median": 1.0222006579400755,
+            "p75": 1.4119416344253786
+          },
+          "outgoing_speed_m_s": {
+            "p25": 0.948977402223977,
+            "median": 1.3611368881659627,
+            "p75": 1.5997057189634953
+          }
+        },
+        "fast": {
+          "feeds": 257,
+          "contacts": 232,
+          "contact_rate": 0.9027237354085603,
+          "unmeasured_contacts": 1,
+          "contacts_after_three_seconds": 0,
+          "timeouts": 13,
+          "opponentward_returns": 86,
+          "opponentward_return_rate": 0.3346303501945525,
+          "strong_returns": 7,
+          "strong_return_rate": 0.027237354085603113,
+          "projected_goal_mouth_hits": 1,
+          "outgoing_vy_m_s": {
+            "p25": 0.30851511750540955,
+            "median": 0.5589510282144585,
+            "p75": 1.0880840272515262
+          },
+          "outgoing_speed_m_s": {
+            "p25": 0.7914799854892198,
+            "median": 1.0613365397024548,
+            "p75": 1.4043953955232973
+          }
+        }
+      }
+    }
+  }
+}

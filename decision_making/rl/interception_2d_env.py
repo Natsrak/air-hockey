@@ -18,6 +18,12 @@ FIRST_CONTACT_METRICS = ('opponentward_hit_rate', 'projected_goal_mouth_hit_rate
                          'mean_first_contact_bonus')
 
 
+def goal_alignment(projected_x, mouth):
+    left, right = mouth
+    widths_from_center = abs(projected_x - (left + right) / 2.) / ((right - left) / 2.)
+    return math.exp(-math.log(2.) * min(widths_from_center, 40.) ** 2)
+
+
 def first_contact_metrics(records):
     return {metric: float(np.mean([row.get(field, 0.) for row in records]))
             for metric, field in zip(FIRST_CONTACT_METRICS,
@@ -162,10 +168,7 @@ class Interception2DEnv(InterceptionEnv):
             shot_result['first_contact_bonus'] = direction
             return direction
         left, right = self.opponent_goal_mouth
-        widths_from_center = abs(projected - (left + right) / 2.) / ((right - left) / 2.)
-        # Beyond 40 half-widths the Gaussian underflows to zero.
-        placement = self.first_contact_shaping['placement_bonus'] * math.exp(
-            -math.log(2.) * min(widths_from_center, 40.) ** 2)
+        placement = self.first_contact_shaping['placement_bonus'] * goal_alignment(projected, (left, right))
         bonus = direction + placement
         shot_result.update(projected_goal_x_m=projected,
                            projected_goal_mouth_hit=left <= projected <= right,

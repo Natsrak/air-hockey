@@ -154,6 +154,18 @@ class AirHockeyPhysics:
         mujoco.mj_forward(self.model, self.data)
         return self.get_state()
 
+    def set_puck_state(self, position, velocity=(0., 0.)) -> None:
+        """Place the puck without resetting the mallets or simulation clock."""
+        if any(np.asarray(xy).shape != (2,) or not np.isfinite(xy).all()
+               for xy in (position, velocity)):
+            raise ValueError('Puck position and velocity must be finite XY pairs')
+        for axis, coordinate, speed in zip(('x', 'y'), position, velocity):
+            name = f'puck_{axis}'
+            self._set_joint(name, coordinate)
+            self._set_velocity(name, speed)
+            self.data.qacc_warmstart[self._dof[name]] = 0.
+        mujoco.mj_forward(self.model, self.data)
+
     def get_state(self) -> dict[str, float]:
         """Return planar positions, velocities, and simulation time."""
         state = {"time": float(self.data.time)}

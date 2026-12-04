@@ -3,6 +3,7 @@
 macOS: .venv/bin/mjpython -m decision_making.visualization.view_policy RUN_OR_PT
 Use --list to discover runs; --headless checks playback without a window.
 Use --interactive to grab and throw the puck in a continuous session.
+Use --interactive_mallet or --self_play for a two-mallet table.
 """
 from __future__ import annotations
 
@@ -193,6 +194,12 @@ def main(argv=None):
     display_mode = parser.add_mutually_exclusive_group()
     display_mode.add_argument('--headless', action='store_true', help='run without rendering or real-time delays')
     display_mode.add_argument('--interactive', action='store_true', help='grab and throw the puck with the pointer')
+    display_mode.add_argument('--interactive_mallet', action='store_true',
+                              help='grab and throw the opponent mallet or switch to the puck with M')
+    display_mode.add_argument('--self_play', action='store_true',
+                              help='play two frozen policies in continuous rallies')
+    parser.add_argument('--opponent', type=Path,
+                        help='second checkpoint or run for --self_play (defaults to the first)')
     parser.add_argument('--rail', choices=('left', 'right'), help='straight shot beside a side rail')
     parser.add_argument('--rail-gap', type=float, help='puck-edge clearance in meters (default: .005)')
     parser.add_argument('--launch-y', type=float, help='rail shot starting y in meters (default: .65)')
@@ -215,12 +222,17 @@ def main(argv=None):
         parser.error('provide a checkpoint/run path, or --list')
     if args.headless and args.episodes == 0:
         parser.error('headless playback requires a finite episode count')
-    if args.interactive and any(value is not None for value in (
+    if args.opponent is not None and not args.self_play:
+        parser.error('--opponent requires --self_play')
+    interactive = args.interactive or args.interactive_mallet or args.self_play
+    if interactive and any(value is not None for value in (
             args.rail, args.rail_gap, args.launch_y, args.shot_speed,
             args.puck_position, args.puck_velocity, args.mallet_x)):
-        parser.error('--interactive starts with the puck at center table and uses pointer input')
+        parser.error('Interactive modes use pointer input and do not accept launch options')
     try:
         checkpoint = resolve_checkpoint(args.path, args.checkpoint)
+        opponent_checkpoint = (resolve_checkpoint(args.opponent, args.checkpoint)
+                               if args.opponent is not None else checkpoint)
     except FileNotFoundError as exc:
         parser.error(str(exc))
     agent, config = load_agent(checkpoint, device=args.device)
@@ -230,10 +242,23 @@ def main(argv=None):
           flush=True)
     kwargs = dict(episodes=args.episodes, seed_start=args.seed_start, speed=args.speed,
                   hold_seconds=args.hold_seconds)
+    opponent_env = None
     try:
-        if args.interactive:
+        if interactive:
             from decision_making.visualization.interactive_puck import run_interactive
-            run_interactive(agent, env, seed=args.seed_start, speed=args.speed)
+            opponent_agent = None
+            if args.self_play:
+                opponent_agent, opponent_config = agent, config
+                if opponent_checkpoint != checkpoint:
+                    opponent_agent, opponent_config = load_agent(opponent_checkpoint, device=args.device)
+                opponent_env = make_env(opponent_config)
+                print(f'Opponent: {opponent_checkpoint}', flush=True)
+            try:
+                run_interactive(agent, env, seed=args.seed_start, speed=args.speed,
+                                interactive_mallet=args.interactive_mallet,
+                                opponent_agent=opponent_agent, opponent_env=opponent_env)
+            except ValueError as exc:
+                parser.error(str(exc))
             return
         try:
             kwargs['reset_options'] = shot_options(args, env, config['environment'])
@@ -256,6 +281,8 @@ def main(argv=None):
     except KeyboardInterrupt:
         pass
     finally:
+        if opponent_env is not None:
+            opponent_env.close()
         env.close()
 
 

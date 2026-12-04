@@ -66,7 +66,7 @@ def test_drag_stops_at_rail_and_cannot_skip_through_mallet():
     puck.cancel()
 
 
-def test_goal_is_counted_once_and_puck_can_be_retrieved():
+def test_goal_is_counted_once_and_new_puck_can_be_grabbed():
     config = load_config(DEFAULT_CONFIG)
     env = make_env(config)
 
@@ -82,7 +82,8 @@ def test_goal_is_counted_once_and_puck_can_be_retrieved():
         for _ in range(60):
             live.step()
         assert live.score == {'robot': 1, 'opponent': 0}
-        assert live.puck.position[1] > goal_line
+        assert .12 + live.puck.radius <= live.puck.position[1] <= goal_line - .12 - live.puck.radius
+        np.testing.assert_allclose(puck_velocity(live.physics), [0., 0.])
         live.puck.press(live.puck.position, 0.)
         live.puck.move(center, .2)
         live.puck.release(center, .3)

@@ -9,7 +9,7 @@ from .experiments import REPO, checksum, code_fingerprint, initialization, read,
 
 
 WORKFLOW = 'first-contact-speed-sweep'
-PARENT = REPO / 'decision_making/hardware/models/good_pt/xy_first_contact_placement_seed103.pt'
+PARENT = REPO / 'decision_making/hardware/models/good/good_pt/xy_first_contact_placement_seed103.pt'
 PARENT_SHA256 = 'cdd182e70eafdfc293247035d081af79e464c985e421282a17283812e4fb1b2e'
 CONDITIONS = ('placement', 'placement_plus_speed')
 MIXTURE = dict(very_slow=.35, slow=.25, ordinary=.23, fast=.17)

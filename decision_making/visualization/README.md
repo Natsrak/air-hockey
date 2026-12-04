@@ -17,13 +17,45 @@ It opens its own window on the main thread. Omit `--checkpoint latest` to load
 Press on the puck and hold the trackpad down. The puck follows the pointer
 until you release. Move slowly to test tracking, flick to send a faster shot,
 or stop before lifting your finger to set the puck down. You can pick it up
-again while it is moving, against a rail, or in the goal. The policy keeps
+again while it is moving or against a rail. The policy keeps
 controlling the mallet throughout. The table stays live until you close the
 window. Use `--speed 0.25` to watch the physics at quarter speed.
 
 Interactive mode supports 1D and 2D interception, continuous recovery,
 2D return, and the PPO match environment. Match checkpoints retain their
-configured opponent. The session has no automatic serves or episode resets.
+configured opponent. In every interactive mode, a goal puts the puck at a
+random spot clear of the walls and mallets. It respawns at rest in the two
+manual modes.
+
+## Control the second mallet or watch two policies
+
+The two-mallet modes use 2D interception checkpoints with eight observations,
+including Campaign 2's `ppo-00` seed 402. From the repository root:
+
+```bash
+MODEL=decision_making/hardware/models/good/good_pt/CAMPAIGN_3/xy_selfplay_seed402_task185_step000262144.pt
+.venv/bin/python -m decision_making.visualization.view_policy "$MODEL" --interactive_mallet
+.venv/bin/python -m decision_making.visualization.view_policy "$MODEL" --self_play
+.venv/bin/python -m decision_making.visualization.view_policy "$MODEL" --self_play --opponent OTHER_CHECKPOINT
+```
+
+In `--interactive_mallet`, click and drag the blue mallet through the puck to
+strike it while the mouse button is held. Release during a swing to flick the
+mallet. It stays in its own half. Press **M** to switch the mouse between mallet
+and puck control.
+
+In `--self_play`, the mouse controls the puck at any time. The two frozen
+policies each see the puck and their own mallet from their own end of the table.
+They keep playing after contact. The first checkpoint is the learner for the
+start sampler and reward display. Rallies use the task 185 training rules,
+including slow wide serves, wall feeds and stationary corner starts. Wall feeds
+and stationary starts always spawn on the teal learner's half. The learner
+stays at the same end in the viewer until you press **Tab**. Training still
+alternates sides. The scoreboard shows the current reward and previous ending.
+Press **1** for a regular serve, **2** for a side-rail feed, **3** for an end-rail
+feed, or **4** for a stationary corner puck. **N** starts another sampled rally
+and **Tab** switches the learner's end. Dragging the puck pauses the rally until
+release. Without `--opponent`, both sides use the same checkpoint.
 
 ## Seeded playback
 
