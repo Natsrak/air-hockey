@@ -20,6 +20,7 @@ class InterceptionEnv(gym.Env):
     puck kinematics and controller telemetry, never physical mallet ground truth.
     """
     metadata = {'render_modes': ['human']}
+    contact_reward = 1.
 
     def __init__(self, *, limits=MotionLimits(), defense_y=.207645,
                  frame_skip=10, episode_seconds=3., render_mode=None,
@@ -225,7 +226,7 @@ class InterceptionEnv(gym.Env):
                     shot_result = {'shot_type': self.shot_metadata['shot_type'],
                                    'outcome': outcome}
                     self.shot_results.append(shot_result)
-                    reward += {'contact': 1., 'miss': -1., 'timeout': 0.}[outcome]
+                    reward += {'contact': self.contact_reward, 'miss': -1., 'timeout': 0.}[outcome]
                     if outcome == 'contact':
                         reward += self._contact_bonus(shot_result)
                     if self.continuous:

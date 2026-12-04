@@ -389,11 +389,14 @@ def _resolve_config(config: dict[str, Any], *, checkpoint=False) -> dict[str, An
     if isinstance(kwargs, dict) and 'first_contact_shaping' in kwargs and config['environment'] == 'interception_2d':
         shaping = kwargs['first_contact_shaping']
         required = {'direction_bonus', 'placement_bonus'}
-        if (not isinstance(shaping, dict) or not required <= set(shaping) <= required | {'forward_speed_curve'}
+        optional = {'forward_speed_curve', 'weight_speed_by_goal_aim'}
+        if (not isinstance(shaping, dict) or not required <= set(shaping) <= required | optional
                 or kwargs.get('continuous', False)):
             raise ValueError('First-contact shaping requires both bonus amounts and a single-shot drill')
         for key in required:
             number(shaping[key], 'first_contact_shaping.' + key)
+        if type(shaping.get('weight_speed_by_goal_aim', False)) is not bool:
+            raise ValueError('weight_speed_by_goal_aim must be a boolean')
         if 'forward_speed_curve' in shaping:
             curve = np.asarray(shaping['forward_speed_curve'], dtype=float)
             if (curve.ndim != 2 or curve.shape[0] < 2 or curve.shape[1] != 2
@@ -410,6 +413,9 @@ def _resolve_config(config: dict[str, Any], *, checkpoint=False) -> dict[str, An
     if 'slow_feed_seconds' in kwargs and config['environment'] == 'interception_2d':
         defaults['slow_feed_seconds'] = kwargs['slow_feed_seconds']
         number(defaults['slow_feed_seconds'], 'slow_feed_seconds', strict=True)
+    if 'contact_reward' in kwargs and config['environment'] == 'interception_2d':
+        number(kwargs['contact_reward'], 'contact_reward')
+        defaults['contact_reward'] = kwargs['contact_reward']
     if not isinstance(kwargs, dict) or set(kwargs) - set(defaults):
         raise ValueError('Invalid environment_kwargs')
     if 'limits' in kwargs:

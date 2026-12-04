@@ -39,6 +39,9 @@ def resolve_campaign(path):
     if c.get('workflow', {}).get('type') == 'first-contact-speed-sweep':
         from .first_contact_speed_campaign import resolve
         return resolve(c)
+    if c.get('workflow', {}).get('type') == 'goal-speed-fine-tune':
+        from .goal_speed_campaign import resolve
+        return resolve(c)
     if c.get('workflow', {}).get('type') == 'first-contact-placement':
         from .first_contact_campaign import resolve
         return resolve(c)
@@ -154,6 +157,9 @@ def build_tasks(c, root, stage):
     if c.get('workflow', {}).get('type') == 'first-contact-speed-sweep':
         from .first_contact_speed_campaign import build_tasks as build_speed_tasks
         return build_speed_tasks(c, root, stage)
+    if c.get('workflow', {}).get('type') == 'goal-speed-fine-tune':
+        from .goal_speed_campaign import build_tasks as build_goal_speed_tasks
+        return build_goal_speed_tasks(c, stage)
     if c.get('workflow', {}).get('type') == 'first-contact-placement':
         from .first_contact_campaign import build_tasks as build_first_contact_tasks
         return build_first_contact_tasks(c, root, stage)
@@ -396,6 +402,9 @@ def run_task(root, stage, index, *, retry=False):
                 if c.get('workflow', {}).get('type') == 'first-contact-speed-sweep':
                     from .first_contact_speed_campaign import evaluate_candidate
                     result = evaluate_candidate(c, stage, result, attempt / 'evaluation')
+                elif c.get('workflow', {}).get('type') == 'goal-speed-fine-tune':
+                    from .goal_speed_campaign import evaluate_comparison
+                    result['goal_speed_comparison'] = evaluate_comparison(c, task, result, attempt / 'evaluation')
                 output = dict(candidates=[result])
                 if task.get('verify_focus'):
                     from .return_refire_focus import verify_smoke

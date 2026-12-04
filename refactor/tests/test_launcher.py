@@ -1,10 +1,53 @@
 """Check the launcher body against an older Jetson settings block."""
 import json
+import os
 from pathlib import Path
 import subprocess
+import sys
+
+import pytest
 
 
 SOURCE = Path(__file__).resolve().parents[1] / 'run_continuous.sh'
+MODEL = SOURCE.parents[1] / 'decision_making/hardware/models/good/xy_i05_seed202.npz'
+
+
+@pytest.mark.parametrize(('script', 'controller', 'options', 'mode'), [
+    (SOURCE.name, 'rl', [], 'continuous'),
+    ('run_continuous_legacy.sh', 'rl', [], 'visible'),
+    (SOURCE.name, 'rl', ['--trigger-mode', 'crossing'], 'crossing'),
+    (SOURCE.name, 'rl', ['--start-on-approach'], 'approach'),
+    (SOURCE.name, 'rl', ['--no-continuous', '--start-on-approach', '--seconds', '1'], 'approach'),
+    (SOURCE.name, 'rl', ['--benchmark'], 'visible'),
+    (SOURCE.name, 'rl', ['--score-source=scoreboard:source'], 'visible'),
+    (SOURCE.name, 'rl', ['--config', str(SOURCE.parent / 'refactor-intercept/settings.json')], 'visible'),
+    (SOURCE.name, 'deterministic', [], 'visible'),
+])
+def test_launcher_validation_selects_expected_mode(script, controller, options, mode):
+    env = dict(os.environ, MODEL=str(MODEL), CONTROLLER=controller,
+               PATH=str(Path(sys.executable).parent) + os.pathsep + os.environ['PATH'])
+    result = json.loads(subprocess.check_output(
+        ['bash', str(SOURCE.with_name(script)), 'validate', '--no-execute', *options], env=env,
+    ))
+    assert result['trigger_mode'] == mode
+    assert result['controller'] == controller
+    assert result['execute'] is False
+
+
+@pytest.mark.parametrize(('controller', 'options'), [
+    ('deterministic', []),
+    ('rl', ['--benchmark']),
+    ('rl', ['--no-continuous']),
+])
+def test_explicit_continuous_play_rejects_incompatible_runs(controller, options):
+    env = dict(os.environ, MODEL=str(MODEL), CONTROLLER=controller,
+               PATH=str(Path(sys.executable).parent) + os.pathsep + os.environ['PATH'])
+    result = subprocess.run(
+        ['bash', str(SOURCE), 'validate', '--no-execute', '--trigger-mode', 'continuous', *options],
+        env=env, capture_output=True, text=True,
+    )
+    assert result.returncode == 1
+    assert 'Continuous play requires continuous RL control without scored trials' in result.stderr
 
 
 def test_older_settings_launch_rl_and_deterministic(tmp_path):

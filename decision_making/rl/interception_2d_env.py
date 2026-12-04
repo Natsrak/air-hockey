@@ -26,7 +26,13 @@ def first_contact_metrics(records):
 
 class Interception2DEnv(InterceptionEnv):
     """XY targets passed through a coordinated CoreXY cubic planner."""
-    def __init__(self, *, workspace=None, scenario_mixture=None, action_mode="xy", arrival_time_range_s=None, possession_stationary_probability=.5, rejection_penalty_per_second=0., first_contact_shaping=None, slow_feed_seconds=None, **kwargs):
+    def __init__(self, *, workspace=None, scenario_mixture=None, action_mode="xy",
+                 arrival_time_range_s=None, possession_stationary_probability=.5,
+                 rejection_penalty_per_second=0., first_contact_shaping=None, slow_feed_seconds=None,
+                 contact_reward=1., **kwargs):
+        if type(contact_reward) not in (int, float) or not np.isfinite(contact_reward) or contact_reward < 0.:
+            raise ValueError('contact_reward must be a finite nonnegative number')
+        self.contact_reward = float(contact_reward)
         self.rejection_penalty_per_second = validate_rate(rejection_penalty_per_second)
         self._reset_accounting()
         from dataclasses import replace
@@ -155,20 +161,24 @@ class Interception2DEnv(InterceptionEnv):
         direction = self.first_contact_shaping['direction_bonus']
         curve = self.first_contact_shaping.get('forward_speed_curve')
         speed_bonus = float(np.interp(vy, *zip(*curve))) if curve else 0.
-        shot_result['forward_speed_bonus'] = speed_bonus
-        direction += speed_bonus
+        weight_speed = self.first_contact_shaping.get('weight_speed_by_goal_aim', False)
         projected = outgoing['puck_x'] + (self.opponent_goal_y - outgoing['puck_y']) * outgoing['puck_vx'] / vy
         if not math.isfinite(projected):
-            shot_result['first_contact_bonus'] = direction
-            return direction
+            speed_bonus = 0. if weight_speed else speed_bonus
+            bonus = direction + speed_bonus
+            shot_result.update(forward_speed_bonus=speed_bonus, first_contact_bonus=bonus)
+            return bonus
         left, right = self.opponent_goal_mouth
         widths_from_center = abs(projected - (left + right) / 2.) / ((right - left) / 2.)
         # Beyond 40 half-widths the Gaussian underflows to zero.
-        placement = self.first_contact_shaping['placement_bonus'] * math.exp(
-            -math.log(2.) * min(widths_from_center, 40.) ** 2)
-        bonus = direction + placement
+        aim_weight = math.exp(-math.log(2.) * min(widths_from_center, 40.) ** 2)
+        placement = self.first_contact_shaping['placement_bonus'] * aim_weight
+        if weight_speed:
+            speed_bonus *= aim_weight
+        bonus = direction + speed_bonus + placement
         shot_result.update(projected_goal_x_m=projected,
                            projected_goal_mouth_hit=left <= projected <= right,
+                           forward_speed_bonus=speed_bonus,
                            first_contact_bonus=bonus)
         return bonus
 

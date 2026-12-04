@@ -6,7 +6,7 @@ Copy the whole `refactor/` folder to the Jetson and keep the selected `.npz` in 
 
 The runtime, Python modules, and Pico sketch are all included in this folder. The deployed Jetson needs Bash, Python 3.8 or newer, NumPy, pyserial, OpenCV with V4L2 MJPEG support, access to the camera and Pico, and a separately copied exported `.npz` model. Arduino tooling is only needed to build the Pico image.
 
-1. Put the selected model in `~/models/` and edit the settings at the top of [run_continuous.sh](run_continuous.sh). The defaults are `xy_i05_seed202.npz`, automatic Pico detection, `/dev/video0`, and the legacy trigger crossing at 877.57 mm. If multiple Picos are connected, use `ls -l /dev/serial/by-id/` and set `PORT` to the gantry Pico’s full path. The runner still checks gantry firmware and workspace before HOME.
+1. Put the selected model in `~/models/` and edit the settings at the top of [run_continuous.sh](run_continuous.sh). The defaults are `xy_i05_seed202.npz`, automatic Pico detection, `/dev/video0`, and continuous RL control. If multiple Picos are connected, use `ls -l /dev/serial/by-id/` and set `PORT` to the gantry Pico’s full path. The runner checks gantry firmware and workspace before HOME.
 2. Match `limit_debounce_us` in the Jetson's [movement settings](refactor-movement/settings.json) to the value reported by the gantry Pico's `CONFIG` response. The repository firmware and JSON default to **5000 µs**. If the runner reports a mismatch, update the movement JSON used by that launch to match the intended Pico. Camera mode, rink measurements, and HSV thresholds remain in [vision settings](refactor-vision/settings.json).
 3. Clear the gantry travel, keep the five blue dots visible, and close other processes using the serial port or camera. From the copied `refactor/` folder, launch the full continuous RL run.
 
@@ -16,7 +16,7 @@ bash run_continuous.sh
 
 For a device-free configuration check, run `bash run_continuous.sh validate`. Normal startup checks CONFIG and the workspace, homes, calibrates in the home corner, applies the model limits, and parks. The terminal shows startup progress, trial transitions, move acknowledgements, and faults. The launcher creates no log files with the shipped settings. Press Ctrl+C to request STOP.
 
-The trigger mode and line live in [interception settings](refactor-intercept/settings.json) as `trigger_mode` and `trigger_y_mm`. The launcher leaves both overrides blank by default. To start on a measured incoming puck anywhere in the eligible area, set `trigger_mode` to `"approach"`. To control a reliably visible puck on the defensive side, use `"visible"`. See the [interception README](refactor-intercept/README.md) for mode details.
+During normal RL play the model reacts as long as the tracker supplies a usable puck estimate. The gantry finishes its current move when tracking expires and resumes model control when the puck is reliably tracked again. To run the previous launcher behavior, use `bash run_continuous_legacy.sh`. To pick another mode from the main launcher, pass `--trigger-mode` or set `TRIGGER_MODE` in the launcher. See the [interception README](refactor-intercept/README.md) for mode details.
 
 ## Configuration
 

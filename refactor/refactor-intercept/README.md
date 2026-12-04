@@ -8,15 +8,18 @@ bash run_continuous.sh
 
 Edit the launcher’s model path, serial port, camera, and session duration at the top of [run_continuous.sh](../run_continuous.sh). A model path in the script can be absolute or relative to the launcher. The model stays separate from the runtime and can be changed without rebuilding firmware. Use `bash run_continuous.sh validate` to check settings without opening devices. The live runner supports 8- and 12-input policies. Models requiring the 16-input `opponent_position_v1` schema are rejected before motion. Goal events and score counters remain zero in this runner.
 
-Set `trigger_mode` and `trigger_y_mm` in `settings.json`. The launcher’s optional `TRIGGER_MODE` and `TRIGGER_Y_MM` values override JSON only when filled in. A blank launcher value keeps one active setting in JSON.
+For normal RL play, the main launcher defaults to `continuous`. Use `--trigger-mode` or the launcher’s `TRIGGER_MODE` to select a mode explicitly. The JSON mode applies when running the Python entry point directly, supplying `--config`, running scored trials or Deterministic, or using `run_continuous_legacy.sh`. Modes that use a trigger position read `trigger_y_mm` from JSON or the launcher override.
 
 | `trigger_mode` | When policy control starts |
 | --- | --- |
+| `continuous` | A reliably tracked puck anywhere in the eligible camera area starts RL control, including stationary and outgoing pucks. |
 | `crossing` | The puck arms beyond the trigger, then starts on an incoming crossing. |
 | `visible` | A reliable puck on the defensive side of both the trigger and return lines starts control. If the measured puck passes the return line toward the opponent’s half, the paddle returns to center. Requires continuous mode. |
 | `approach` | A measured incoming puck starts control anywhere in the eligible area. |
 
 For `match_2d_v4` exports, the live runner accepts the 12-input `goal_v1` contract and maps the two actions to X/Y targets. It runs the selected trigger mode and does not supply live score events.
+
+Continuous play keeps the model’s normal decision cadence and the 1D tracker’s near-paddle exclusion. When a brief tracking gap outlasts `tracking_grace_ms` or a predicted puck leaves the rink, the gantry finishes the motion already sent to the Pico and waits for a reliable measurement. The model resumes from the gantry’s current position. Startup and fault recovery still park.
 
 The launcher sets its listed options explicitly. Other settings, including tracking grace and goal-directed speed, come from `settings.json`. To use only JSON settings, call `python3 refactor-intercept/intercept.py` from the root and set `execute` in that file. With `execute` off, the runner uses a virtual stationary mallet and leaves the serial port closed. Relative model paths in JSON are resolved beside that JSON file. Workspace clamping is available for 2D policies and applies to execution targets while retaining trained observation and action scaling. `seconds: 0` allows continuous sessions until Ctrl+C. Keep `log` set to `null` for terminal-only output. Set `PRINT_DECISIONS="true"` in the launcher to see every policy decision.
 
@@ -30,9 +33,73 @@ For a timing experiment, set `CAMERA_INTERCEPT_TIMING="true"` in the launcher or
 
 Set `GOAL_DIRECTED_SPEED_M_S="0.2"` in the launcher to aim policy moves at the opponent’s goal. A blank value uses `goal_directed_speed_m_s` in this folder’s `settings.json`. Zero disables goal aiming. The policy still chooses X and Y. The worker computes the angle from that target, after any workspace clamping, toward the midpoint of the far end and sends it with a nonzero arrival speed. This is the direction of motion **at arrival**, so the Pico planner may approach from a different direction. The worker caps speed for the CoreXY motor limit. For a velocity-output model this replaces its arrival velocity while preserving its position target and any requested duration. Parking and return-to-center moves do not use goal aiming.
 
-Tracking grace and planner rejections follow the legacy trial behavior. Camera or motion faults discard the interrupted trial. Recovery checks fresh camera data and valid idle, switch-homed telemetry before parking and rearming. A camera reopen requires recalibration. Limit HOME belongs to the Pico. A failed recovery leaves the process paused with the reason in diagnostics. Ctrl+C exits and requests STOP for a live motion session.
+Camera or motion faults interrupt control. Recovery checks fresh camera data and valid idle, switch-homed telemetry before parking and rearming. A camera reopen requires recalibration. Limit HOME belongs to the Pico. A failed recovery leaves the process paused with the reason in diagnostics. Ctrl+C exits and requests STOP for a live motion session.
 
 Keep the gantry travel clear during a live session. If the same Pico reconnects in a clean, idle, unhomed state after an apparent reset, the runner reports and sends HOME automatically. After successful HOME and switch verification, it reapplies the model limits, parks, and resumes with a fresh trial. Active or failed firmware limit recovery follows its separate recovery path.
+
+## Compare model requests with scheduled Pico trajectories
+
+Follow the [Pico update instructions](../README.md#transfer-and-pico-update)
+to install the tracing firmware and runner. Then capture a live RL session on
+the Jetson. Use a fresh log name for each run.
+
+```sh
+bash run_continuous.sh --trace-trajectories --log trajectory-run.jsonl
+```
+
+Copy the JSONL capture to your analysis machine. From the repository root, run
+the comparison with Matplotlib installed.
+
+```sh
+python3 tools/compare_trajectories.py trajectory-run.jsonl --output-dir trajectory-report
+python3 tools/compare_trajectories.py trajectory-run.jsonl --output-dir trajectory-report --plot-decision 42
+```
+
+`decisions.csv` has one row per policy decision. It compares the decoded
+model request, the exact MOVE packet after host clamping and timing adjustments,
+and the Pico's committed arrival and braking stop. The default PNG shows the
+first accepted decision with a usable trajectory. Repeat `--plot-decision` to
+plot specific decisions from the CSV. The curve shows the full scheduled path
+for preempted moves too. A move can have unknown completion when the log ends
+before a terminal reply arrives.
+
+Position-only models supply a target without a curve, so the plots show their
+targets as markers. Untimed requests appear as horizontal reference lines in
+the time plots. Queue delay uses the Jetson clock. Handoff and arrival use
+elapsed time since the Pico received the MOVE, so no clock synchronization is
+required. The path describes the planner's motion reference.
+
+Trace version 1 adds a `trajectory` object to the `ACCEPTED` reply for MOVE
+packets carrying `trace_trajectory: true`. It contains the Pico's receipt and
+handoff timestamps in microseconds and the committed approach, optional
+braking, and hold pieces. Each piece is encoded as ten binary32 values with
+eight hex digits per value, in this order: start time, end time, and X/Y
+coefficients for each polynomial term from constant through cubic. Piece
+times are in seconds since handoff and positions evaluate to millimeters.
+The approach ends at arrival and the hold starts at the stop time.
+
+### Export camera overlays
+
+Add a new recording directory to the same Jetson command.
+
+```sh
+bash run_continuous.sh --trace-trajectories --log trajectory-run.jsonl --record-video rink-video
+```
+
+Copy both the JSONL and the entire recording directory to the analysis machine.
+With OpenCV and Matplotlib installed, run this from the repository root.
+
+```sh
+python3 tools/compare_trajectories.py trajectory-run.jsonl --output-dir trajectory-report \
+  --video-capture rink-video --video-speed 0.25
+```
+
+Open `trajectory-report/overlays.mp4` in a video player. Omit `--video-speed`
+for real-time playback. The replay puts the eventual planner response on the
+camera frame that produced the decision, so you can compare it with the
+visible paddle. Preempted paths show the full committed plan. Return
+to center and camera recovery clear the previous overlays. The exporter
+reports missing source frames and shows gaps in the recording.
 
 ## Deterministic controller
 

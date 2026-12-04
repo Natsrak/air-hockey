@@ -1,11 +1,14 @@
 """Exercise the portable runtime with synthetic frames and a scripted Pico."""
 from collections import deque
+import csv
 import errno
 import json
 import math
 from pathlib import Path
+import struct
 import sys
 import tempfile
+from threading import Event
 import time
 from types import SimpleNamespace
 import unittest
@@ -19,6 +22,7 @@ sys.path.insert(0, str(ROOT / 'refactor-intercept'))
 import intercept
 from transport import SerialGantry
 from worker import Controller
+from tools.compare_trajectories import compare
 
 
 WORKSPACE = dict(xmin=54.864, xmax=608.076, ymin=55.245, ymax=639.445)
@@ -27,7 +31,7 @@ STATE = dict(type='state', moving=False, homing=False, homed=True, position_sour
 
 
 class SerialPeer:
-    def __init__(self):
+    def __init__(self, trace=False):
         self.timeout = .1
         self.sent = []
         self.replies = deque()
@@ -37,6 +41,8 @@ class SerialPeer:
                            limit_recovery='home_only', limit_safety_revision=2, limit_debounce_us=5000,
                            x_min=WORKSPACE['xmin'], x_max=WORKSPACE['xmax'],
                            y_min=WORKSPACE['ymin'], y_max=WORKSPACE['ymax'])
+        if trace:
+            self.config['trajectory_trace_version'] = 1
 
     def write(self, data):
         packet = json.loads(data)
@@ -59,8 +65,21 @@ class SerialPeer:
             self.config.update({key: value for key, value in packet.items() if key.endswith(('ms', 'ms2'))})
             self.reply(dict(status='ACCEPTED', id=token))
         elif command == 'MOVE':
+            response = dict(status='ACCEPTED', id=token, t_ms=25)
+            if packet.get('trace_trajectory'):
+                start = [self.state['x_mm'], self.state['y_mm']]
+                end = [packet['x_mm'], packet['y_mm']]
+                seconds = .023
+                delta = [b-a for a, b in zip(start, end)]
+                pieces = [
+                    struct.pack('>10f', 0., seconds, *start, 0., 0.,
+                                *(3*d/seconds**2 for d in delta),
+                                *(-2*d/seconds**3 for d in delta)).hex(),
+                    struct.pack('>10f', seconds, 1e30, *end, *([0.]*6)).hex(),
+                ]
+                response['trajectory'] = dict(version=1, rx_us=1000, start_us=3000, pieces=pieces)
             self.state.update(x_mm=packet['x_mm'], y_mm=packet['y_mm'])
-            self.reply(dict(status='ACCEPTED', id=token, t_ms=25))
+            self.reply(response)
             self.reply(dict(status='DONE', id=token))
         return len(data)
 
@@ -95,6 +114,8 @@ class SyntheticCamera:
     def __init__(self):
         self.max_age_s = .12
         self.cap = None
+        self.consumed = 0
+        self.packet_sink = None
         image = np.zeros((720, 1280, 3), np.uint8)
         for point in [(275, 195), (1005, 195), (275, 525), (1005, 525), (640, 360)]:
             cv2.circle(image, point, 19, (255, 0, 0), -1)
@@ -107,7 +128,13 @@ class SyntheticCamera:
     def read(self, divisor=1):
         time.sleep(.01)
         self.received = time.monotonic()
+        self.consumed += 1
+        if self.packet_sink is not None:
+            self.packet_sink(self.consumed, self.received, self.packet)
         return intercept.vision.decode_packet(self.packet, divisor)[0]
+
+    def set_packet_sink(self, sink):
+        self.packet_sink = sink
 
     def close(self):
         self.cap = None
@@ -220,6 +247,85 @@ class PipelineTests(unittest.TestCase):
         reasons = {fields.get('reason') for _, fields in events}
         self.assertIn('puck_past_return_line', reasons)
         self.assertIn('puck_search_reacquired', [name for name, _ in events])
+
+    def test_continuous_policy_tracks_both_sides_and_resumes_after_loss(self):
+        with patch.object(sys, 'argv', ['intercept.py', '--trigger-mode', 'continuous']):
+            args = intercept.parse_args()
+        policy, settings, _, _ = intercept.configure(args)
+        policy.meta.update(episode_seconds=.12, control_period=.04)
+        readings = [[.33, y] for y in (.98, .94, .72, .66, .66, .72, .91)]
+        readings += [None] * 4 + [[.33, .95], [.34, .95]]
+        steps = iter(enumerate(readings, 1))
+        camera = SimpleNamespace(received=10., max_age_s=.12)
+
+        def read(divisor):
+            step, puck = next(steps)
+            camera.received = 10. + step * .05
+            return puck
+
+        camera.read = read
+        controller = unittest.mock.Mock()
+        controller.drain_events.return_value = []
+        controller.snapshot.return_value = ((.29, .35, 0., 0.), None)
+        controller.target.return_value = True
+        events = []
+        with patch.object(intercept.time, 'monotonic', side_effect=lambda: camera.received), \
+                patch.object(intercept.vision, 'observe', side_effect=lambda puck, *_: dict(puck_xy_m=puck)), \
+                patch.object(policy, 'observation', wraps=policy.observation) as observation:
+            intercept.run_trials(args, policy, policy.meta, camera, {'matrix': np.eye(3)},
+                                 settings, controller, lambda **event: events.append(event), 10.65, 10.)
+        decisions = [event for event in events if event['event'] == 'decision']
+        self.assertEqual([round((event['monotonic_s'] - 10) / .05) for event in decisions],
+                         [2, 3, 4, 5, 6, 7, 8, 9, 13])
+        self.assertEqual([event['puck_extrapolated'] for event in decisions],
+                         [False] * 6 + [True, True, False])
+        self.assertGreater(decisions[-1]['elapsed_s'], policy.meta['episode_seconds'])
+        self.assertEqual(observation.call_args.args[1], (.29, .35, 0., 0.))
+        self.assertEqual(controller.target.call_count, len(decisions))
+        controller.discard_unsent_target.assert_called_once()
+        controller.search_forward.assert_not_called()
+        self.assertEqual({event['event'] for event in events},
+                         {'shot_started', 'decision', 'puck_tracking_lost'})
+
+    def test_continuous_policy_retains_one_dimensional_detector_exclusion(self):
+        model = ROOT.parent / 'decision_making/hardware/models/interception_1d_banks_size_8.npz'
+        with patch.object(sys, 'argv', ['intercept.py', str(model), '--trigger-mode', 'continuous']):
+            args = intercept.parse_args()
+        policy, settings, _, _ = intercept.configure(args)
+        camera = SimpleNamespace(received=10., max_age_s=.12)
+        y = policy.meta['defense_y'] + .115
+
+        def read(divisor):
+            camera.received += .04
+            return None
+
+        camera.read = read
+        events = []
+        with patch.object(intercept.time, 'monotonic', side_effect=lambda: camera.received), \
+                patch.object(intercept.vision, 'observe', return_value=dict(puck_xy_m=[.33, y])) as observe:
+            intercept.run_trials(args, policy, policy.meta, camera, {'matrix': np.eye(3)},
+                                 settings, None, lambda **event: events.append(event), 10.11, 10.)
+        self.assertAlmostEqual(observe.call_args.args[-1], policy.meta['defense_y'] + .100)
+        self.assertEqual([event['event'] for event in events], ['shot_started', 'decision', 'decision'])
+
+    def test_tracking_loss_discards_only_the_unsent_target(self):
+        peer = SerialPeer()
+        client = client_with(peer)
+        policy = intercept.Policy(ROOT.parent / 'decision_making/hardware/models/good/xy_i05_seed202.npz')
+        state = dict(STATE, x_mm=330., y_mm=policy.meta['defense_y'] * 1000.)
+        controller = Controller(client, policy.meta, state)
+        self.assertTrue(controller.target((.32, policy.meta['defense_y']), decision_id=7))
+        controller.discard_unsent_target()
+        self.assertIsNone(controller.queued)
+        self.assertFalse(peer.sent)
+        self.assertEqual(controller.drain_events(), [
+            dict(event='trajectory_skip', decision_id=7, connection_generation=0,
+                 reason='puck_tracking_lost'),
+        ])
+        controller.pending = dict(id=42, sent=10.)
+        controller.discard_unsent_target()
+        self.assertEqual(controller.pending, dict(id=42, sent=10.))
+        self.assertFalse(peer.sent)
 
     def test_forward_search_uses_idle_state_and_caps_y(self):
         peer = SerialPeer()
@@ -400,6 +506,7 @@ class PipelineTests(unittest.TestCase):
         self.assertLess(commands.index('LIMITS'), commands.index('MOVE'))
         self.assertEqual(commands[-1], 'STOP')
         moves = [item for item in peer.sent if item['cmd'] == 'MOVE']
+        self.assertFalse(any('trace_trajectory' in packet for packet in moves))
         self.assertEqual(moves[0].get('v_mm_ms', 0), 0)
         goal_x, goal_y = vision['table']['width_mm']/2, vision['table']['length_mm']
         aimed = [item for item in moves[1:] if item.get('v_mm_ms', 0) > 0]
@@ -414,6 +521,152 @@ class PipelineTests(unittest.TestCase):
             if name == 'accepted' and fields['id'] in requests:
                 self.assertAlmostEqual(fields['arrival_angle_rad'], requests[fields['id']]['angle_rad'])
                 self.assertAlmostEqual(fields['arrival_speed_m_s'], .2)
+
+    def test_live_policy_capture_records_committed_move_and_clamping(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            log = root / 'trace.jsonl'
+            recording = root / 'footage'
+            settings = json.loads((ROOT / 'refactor-intercept/settings.json').read_text())
+            settings['model'] = str(ROOT.parent / 'decision_making/hardware/models/good/xy_i05_seed202.npz')
+            settings['min_motion_y_mm'] = 200.
+            settings_file = root / 'settings.json'
+            settings_file.write_text(json.dumps(settings))
+            args = ['intercept.py', '--execute', '--control-when-visible', '--seconds', '.32',
+                    '--clamp-to-workspace', '--trace-trajectories', '--log', str(log),
+                    '--record-video', str(recording), '--config', str(settings_file), '--paddle-only']
+            with patch.object(sys, 'argv', args):
+                args = intercept.parse_args()
+            policy, vision, motors, homing = intercept.configure(args)
+            policy.meta['best_success_rate'] = -math.inf
+            limits = intercept.movement.motion_limits(policy.meta)
+            peer = SerialPeer(trace=True)
+            peer.config['move_y_floor'] = True
+            client = client_with(peer)
+            diagnostics = intercept.Diagnostics(log, False, True)
+            try:
+                with patch.object(policy, 'predict', return_value=[.2, -1.]), \
+                        patch.object(intercept.movement, 'connect', return_value=client), \
+                        patch.object(intercept, 'new_camera', return_value=SyntheticCamera()):
+                    intercept.run(args, policy, vision, motors, homing, limits, diagnostics.emit)
+            finally:
+                diagnostics.close()
+            comparisons = compare(log)
+            events = [json.loads(line) for line in log.read_text().splitlines()]
+            ready = next(event for event in events if event['event'] == 'ready')
+            self.assertIsNone(ready['policy']['best_success_rate'])
+            self.assertIsNone(ready['execution_limits']['best_success_rate'])
+            self.assertEqual(policy.meta['best_success_rate'], -math.inf)
+            with (recording / 'frames.csv').open() as stream:
+                frames = {(int(row['segment']), int(row['frame'])) for row in csv.DictReader(stream)}
+            self.assertTrue(frames)
+            self.assertTrue((recording / 'frames.mjpg').read_bytes().startswith(b'\xff\xd8'))
+            metadata = json.loads((recording / 'metadata.json').read_text())
+            self.assertIn(metadata['capture_id'], {event.get('capture_id') for event in events})
+            status = next(event for event in events if event['event'] == 'trajectory_video_finished')
+            self.assertEqual(status['written_frames'], len(frames))
+            self.assertEqual(status['dropped_frames'], 0)
+            for item in comparisons:
+                decision = item.decision
+                self.assertIn((decision['video_segment'], decision['video_frame']), frames)
+        accepted = next(item for item in comparisons if item.outcome == 'accepted')
+        row = accepted.row()
+        self.assertLess(row['model_y_mm'], 200)
+        self.assertEqual(row['wire_y_mm'], 200)
+        self.assertAlmostEqual(row['scheduled_y_mm'], 200)
+        self.assertEqual(row['completion'], 'done')
+        moves = [packet for packet in peer.sent if packet['cmd'] == 'MOVE']
+        self.assertNotIn('trace_trajectory', moves[0])
+        self.assertTrue(moves[1]['trace_trajectory'])
+        self.assertTrue(any(item.skip_reason == 'unchanged_target' for item in comparisons))
+
+    def test_trace_checks_firmware_before_home(self):
+        with tempfile.TemporaryDirectory() as directory:
+            log = Path(directory) / 'trace.jsonl'
+            args = ['intercept.py', '--execute', '--trace-trajectories', '--log', str(log)]
+            with patch.object(sys, 'argv', args):
+                args = intercept.parse_args()
+            policy, vision, motors, homing = intercept.configure(args)
+            peer = SerialPeer()
+            with patch.object(intercept.movement, 'connect', return_value=client_with(peer)), \
+                    patch.object(intercept, 'new_camera', return_value=SyntheticCamera()):
+                with self.assertRaisesRegex(RuntimeError, 'trajectory trace version 1'):
+                    intercept.run(args, policy, vision, motors, homing,
+                                  intercept.movement.motion_limits(policy.meta), lambda *args, **kwargs: None)
+        self.assertFalse(any(packet['cmd'] in ('HOME', 'MOVE') for packet in peer.sent))
+
+    def test_video_recorder_drops_frames_when_writer_cannot_keep_up(self):
+        writing, release = Event(), Event()
+
+        class WaitingPacket:
+            def tobytes(self):
+                writing.set()
+                release.wait(timeout=2)
+                return b'\xff\xd8\xff\xd9'
+
+        with tempfile.TemporaryDirectory() as directory:
+            capture = Path(directory) / 'recording'
+            recorder = intercept.VideoRecorder(capture, 320, 240, 120, queue_size=1)
+            packet = WaitingPacket()
+            try:
+                recorder.offer(1, 1, 1., packet)
+                self.assertTrue(writing.wait(timeout=1))
+                recorder.offer(1, 2, 1.01, packet)
+                recorder.offer(1, 3, 1.02, packet)
+            finally:
+                release.set()
+                status = recorder.close()
+            self.assertEqual(status, dict(written_frames=2, dropped_frames=1, pending_frames=0, error=None))
+            with (capture / 'frames.csv').open() as stream:
+                self.assertEqual([int(row['frame']) for row in csv.DictReader(stream)], [1, 2])
+
+    def test_trace_preserves_velocity_and_timing_and_matches_replies_after_reconnect(self):
+        meta = intercept.Policy(ROOT.parent / 'decision_making/hardware/models/good/xy_i05_seed202.npz').meta
+        events = [dict(event='trajectory_trace_started', version=1)]
+        for generation, size in ((1, 4), (2, 5)):
+            target = (.33, .25, .08, -.02)
+            if size == 5:
+                target += (.4,)
+            clock = [0.]
+            peer = SerialPeer(trace=True)
+            worker = Controller(client_with(peer), dict(meta, action_size=size, arrival_time_range_s=[.1, 1.]),
+                                STATE, workspace=WORKSPACE, clock=lambda: clock[0],
+                                connection_generation=generation)
+            events.append(dict(event='decision', decision_id=generation, action=target,
+                               model_xy_m=target[:2], model_velocity_m_s=target[2:4],
+                               model_duration_s=target[4] if size == 5 else None,
+                               monotonic_s=0., queue_requested_monotonic_s=0.))
+            aim = dict(goal=(.33, .8), arrival_speed=.2) if size == 5 else {}
+            self.assertTrue(worker.target(target, decision_id=generation, **aim))
+            worker._service(0.)
+            sent = peer.sent[-1]
+            if generation == 1:
+                worker._receive(dict(id=sent['id'], status='ERROR', reason='no_solution'), .01)
+            else:
+                worker._receive(json.loads(peer.replies.popleft()), .01)
+                # The next, non-policy MOVE preempts the accepted traced MOVE.
+                self.assertTrue(worker.target((.34, .25)))
+                worker._service(.02)
+                self.assertNotIn('trace_trajectory', peer.sent[-1])
+                worker._receive(dict(id=sent['id'], status='PREEMPTED'), .02)
+            events.extend(worker.drain_events())
+
+        with tempfile.TemporaryDirectory() as directory:
+            capture = Path(directory) / 'trace.jsonl'
+            capture.write_text(''.join(json.dumps(event) + '\n' for event in events))
+            rejected, accepted = (item.row() for item in compare(capture))
+        self.assertEqual(rejected['move_id'], accepted['move_id'])
+        self.assertEqual(rejected['outcome'], 'rejected')
+        self.assertEqual(rejected['reason'], 'no_solution')
+        self.assertIsNone(rejected['scheduled_x_mm'])
+        self.assertAlmostEqual(rejected['wire_vx_mm_s'], 80.)
+        self.assertAlmostEqual(rejected['wire_vy_mm_s'], -20.)
+        self.assertIsNone(rejected['model_duration_error_ms'])
+        self.assertEqual(accepted['completion'], 'preempted')
+        self.assertAlmostEqual(accepted['wire_vx_mm_s'], 0.)
+        self.assertAlmostEqual(accepted['wire_vy_mm_s'], 200.)
+        self.assertEqual(accepted['model_duration_ms'], 400.)
+        self.assertEqual(accepted['wire_duration_ms'], 400.)
 
     def test_deterministic_stages_and_strikes_through_existing_worker(self):
         original = ROOT / 'refactor-intercept/deterministic.json'
@@ -558,7 +811,7 @@ class PipelineTests(unittest.TestCase):
         controller.target.assert_not_called()
 
     def test_camera_stall_recalibrates_and_rearms_full_pipeline(self):
-        args = ['intercept.py', '--execute', '--control-when-visible', '--seconds', '.65']
+        args = ['intercept.py', '--execute', '--trigger-mode', 'continuous', '--seconds', '.65']
         with patch.object(sys, 'argv', args):
             args = intercept.parse_args()
         policy, vision, motors, homing = intercept.configure(args)
@@ -587,6 +840,7 @@ class PipelineTests(unittest.TestCase):
         self.assertEqual(names.count('calibrated'), 2)
         self.assertLess(names.index('trial_aborted'), names.index('ready_for_next_trial'))
         self.assertEqual(names.count('shot_started'), 2)
+        self.assertEqual(names.count('parked'), 2)
         self.assertEqual(sum(packet['cmd'] == 'HOME' for packet in peer.sent), 1)
 
     def test_bad_config_exits_before_homing_or_stop(self):
@@ -632,7 +886,7 @@ class PipelineTests(unittest.TestCase):
         worker = Controller(client, dict(defense_y=.208), STATE, workspace=WORKSPACE,
                             clock=lambda: clock[0])
         worker.pending = dict(id=42, sent=0.)
-        worker.queued = (.3, .208, (0., 0.), 0., None)
+        worker.queued = (.3, .208, (0., 0.), 0., None, None)
 
         def read_without_move_ack():
             clock[0] += .07
