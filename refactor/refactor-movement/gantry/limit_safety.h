@@ -26,45 +26,39 @@ struct ActiveDebounce {
   }
 };
 enum class Settled { Waiting, Ready, Timeout };
-enum class SeekGlitchResult { Idle, Hold, Cleared, Fault, Repeated, Timeout };
+enum class HomeGlitchResult { Idle, Hold, Cleared, Fault, Timeout };
 
-// At most one burst per HOME. The caller stops pulses before this check and
-// keeps the axis stationary while the raw inputs are being qualified.
-struct SeekGlitch {
-  bool used=false, holding=false, clearing=false;
+// The caller holds position while unexpected inputs are being qualified.
+// Expected reference edges do not interrupt qualification.
+struct HomeGlitch {
+  bool holding=false, clearing=false;
   uint32_t began=0, clearSince=0, mask=0;
 
-  SeekGlitchResult update(uint32_t now, uint32_t window, bool seeking,
-                         uint32_t edges, uint32_t unexpected, uint32_t inputs,
-                         bool allowSingleInputChatter=false) {
+  HomeGlitchResult update(uint32_t now, uint32_t window,
+                         uint32_t unexpectedEdges, uint32_t unexpectedInputs) {
+    uint32_t unexpected=unexpectedEdges|unexpectedInputs;
     if (!holding) {
-      if (!unexpected) return SeekGlitchResult::Idle;
+      if (!unexpected) return HomeGlitchResult::Idle;
       mask=unexpected;
-      if (!window || !seeking || edges!=unexpected || (inputs&~unexpected))
-        return SeekGlitchResult::Fault;
-      if (used) return SeekGlitchResult::Repeated;
-      used=holding=true;
+      if (!window) return HomeGlitchResult::Fault;
+      holding=true;
+      clearing=false;
       began=now;
-    } else {
-      const bool singleInput=(mask&(mask-1))==0;
-      const bool permittedChatter=allowSingleInputChatter && singleInput && !(edges&~mask);
-      if ((edges && !permittedChatter) || (inputs&~mask)) {
-        mask|=unexpected;
-        return SeekGlitchResult::Fault;
-      }
-      if (edges) clearing=false;
+    } else if (unexpectedEdges) {
+      clearing=false;
     }
+    mask|=unexpected;
 
-    if (uint32_t(now-began)>=2*window) return SeekGlitchResult::Timeout;
-    if (inputs) clearing=false;
+    if (unexpectedInputs) clearing=false;
     else {
       if (!clearing) { clearing=true; clearSince=now; }
       if (uint32_t(now-clearSince)>=window) {
         holding=false;
-        return SeekGlitchResult::Cleared;
+        return HomeGlitchResult::Cleared;
       }
     }
-    return SeekGlitchResult::Hold;
+    if (uint32_t(now-began)>=2*window) return HomeGlitchResult::Timeout;
+    return HomeGlitchResult::Hold;
   }
 };
 

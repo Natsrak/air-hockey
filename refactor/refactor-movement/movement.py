@@ -106,7 +106,7 @@ def connect_when_available(settings, emit, serial_number=None):
             time.sleep(.5)
 
 
-def query(client, cmd, kind, timeout=None):
+def query(client, cmd, kind, timeout=None, on_message=None):
     token = client.query_sequence
     client.query_sequence += 1
     send(client.ser, dict(id=token, cmd=cmd))
@@ -129,6 +129,8 @@ def query(client, cmd, kind, timeout=None):
             malformed += 1
             continue
         client.observe_response(reply)
+        if on_message is not None and isinstance(reply, dict) and reply.get('type') == 'homing':
+            on_message(reply)
         if not isinstance(reply, dict) or reply.get('id') != token:
             unmatched += 1
             continue

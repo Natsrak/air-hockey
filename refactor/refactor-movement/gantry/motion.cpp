@@ -39,11 +39,14 @@ static bool homeStartRequested=false, homeStopRequested=false;
 static volatile bool homeActive=false;
 static volatile uint32_t homeIrqEdges=0;
 static uint32_t homeInitialContacts=0;
+static uint32_t homeReleasedSince[NUM_LIMIT_SWITCHES]={};
 static uint32_t homeUnexpectedMask=0;
-static limit_safety::SeekGlitch homeSeekGlitch;
-static uint64_t homeReleasedSince[NUM_LIMIT_SWITCHES]={};
+static limit_safety::HomeGlitch homeGlitch;
 static homing::Axis homeAxis;
 static uint8_t homeAxisIndex=0;
+static bool clearingHomeInputs=false;
+static bool backingOffOpposite=false;
+static uint64_t backoffStarted=0;
 static Vec2 homeTarget={0,0};
 static uint32_t homeFaultBaseline=0;
 
@@ -71,9 +74,10 @@ static void __not_in_flash_func(limitEdge)(uint pin, uint32_t events) {
     return;
   }
 }
-HomeSnapshot motionHomeSnapshot() {
+HomeSnapshot motionHomeSnapshot(bool consumeWarning) {
   critical_section_enter_blocking(&lock);
   HomeSnapshot result=homeState;
+  if (consumeWarning) homeState.warningMask=0;
   critical_section_exit(&lock);
   return result;
 }
@@ -237,7 +241,19 @@ static inline void __not_in_flash_func(service)(Axis &ax, uint64_t now) {
 static Vec2 countedPosition() { return stepsToXY(axA.count,axB.count); }
 static void publishHome(HomeStatus status,const char *error=nullptr,Vec2 velocity={0,0}) {
   critical_section_enter_blocking(&lock);
-  homeState={status,homeAxisIndex,homeAxis.phase(),error,velocity,homeUnexpectedMask};
+  homeState.status=status;
+  homeState.axisIndex=homeAxisIndex;
+  homeState.phase=homeAxis.phase();
+  homeState.error=error;
+  homeState.velocity=velocity;
+  homeState.unexpectedSwitchMask=homeUnexpectedMask;
+  critical_section_exit(&lock);
+}
+static void warnHome(uint32_t mask) {
+  critical_section_enter_blocking(&lock);
+  homeState.warningMask|=mask;
+  homeState.warningAxis=homeAxisIndex;
+  homeState.warningPhase=homeAxis.phase();
   critical_section_exit(&lock);
 }
 static void finishHome(const char *error) {
@@ -256,6 +272,28 @@ static bool beginHomeAxis(uint64_t now) {
   return homeAxis.start(h.motion,(motionSwitchInputs()&h.referenceMask)!=0,
                         h.axis=='x'?p.x:p.y,uint32_t(now/1000));
 }
+static bool beginBackoff(uint64_t now,uint32_t inputs) {
+  const auto &h=home_settings::AXES[homeAxisIndex];
+  backingOffOpposite=(inputs&h.oppositeMask)!=0;
+  auto config=h.motion;
+  if (backingOffOpposite) config.direction=-config.direction;
+  Vec2 p=countedPosition();
+  return homeAxis.start(config,true,h.axis=='x'?p.x:p.y,uint32_t(now/1000),true);
+}
+static void advanceBackoff(uint64_t now) {
+  const auto &h=home_settings::AXES[homeAxisIndex];
+  homeInitialContacts &= ~(h.referenceMask|h.oppositeMask);
+  if (++homeAxisIndex==2) {
+    clearingHomeInputs=false;
+    homeAxisIndex=0;
+    if (!beginHomeAxis(now)) { finishHome("invalid_home_config"); return; }
+  } else {
+    homeAxis=homing::Axis();
+    backoffStarted=now;
+  }
+  homeTarget=countedPosition();
+  publishHome(HomeStatus::Running);
+}
 static bool processHoming(uint64_t now,Vec2 *velocity,uint32_t *blockMask) {
   bool start=false, stop=false;
   critical_section_enter_blocking(&lock);
@@ -268,71 +306,79 @@ static bool processHoming(uint64_t now,Vec2 *velocity,uint32_t *blockMask) {
   }
   if (start) {
     homeUnexpectedMask=0;
-    homeSeekGlitch={};
-    // Retain the initiating contact(s), including trailing release bounce.
-    // They may bounce while homing a different axis or moving away from them.
-    homeInitialContacts=limitTrip | motionSwitchInputs();
-    for (int i=0;i<NUM_LIMIT_SWITCHES;i++) homeReleasedSince[i]=0;
+    homeGlitch={};
+    homeInitialContacts=motionSwitchInputs();
+    for (auto &released:homeReleasedSince) released=0;
+    clearingHomeInputs=true;
+    backingOffOpposite=false;
+    backoffStarted=now;
+    homeAxis=homing::Axis();
     homeActive=true; homeAxisIndex=0; limitTrip=0;
     homeIrqEdges=0;
     axA.remaining=axB.remaining=0;
     homeFaultBaseline=faults; homeTarget=countedPosition();
-    if (!beginHomeAxis(now)) { finishHome("invalid_home_config"); return true; }
   }
   if (!homeActive) return false;
   if (faults!=homeFaultBaseline) { finishHome("step_timing_fault"); return true; }
-  uint32_t inputs=motionSwitchInputs();
-  // Opposite endpoint pairs must never be active together, on either axis.
-  for (const auto &h:home_settings::AXES) {
-    if ((inputs&h.referenceMask) && (inputs&h.oppositeMask)) {
-      finishHome("conflicting_switches"); return true;
-    }
-  }
-  const auto &h=home_settings::AXES[homeAxisIndex];
-  // Once an initiating contact is released stably, a later press is NEW and
-  // must not be hidden by the trailing-bounce allowance.
-  for (int i=0;i<NUM_LIMIT_SWITCHES;i++) {
-    uint32_t bit=1u<<LIMIT_SWITCHES[i].pin;
-    if (!(homeInitialContacts&bit)) continue;
-    if (inputs&bit) homeReleasedSince[i]=0;
-    else if (!homeReleasedSince[i]) homeReleasedSince[i]=now;
-    else if (now-homeReleasedSince[i]>=50000) homeInitialContacts &= ~bit;
-  }
   uint32_t saved=save_and_disable_interrupts();
   uint32_t edges=homeIrqEdges;
   homeIrqEdges=0;
+  uint32_t inputs=motionSwitchInputs();
   restore_interrupts(saved);
-  uint32_t allowedEdges=h.referenceMask;
-  for (int i=0;i<NUM_LIMIT_SWITCHES;i++) {
-    const auto &s=LIMIT_SWITCHES[i];
-    if ((homeInitialContacts & (1u<<s.pin)) &&
-        (s.axis!=h.axis || s.dir!=h.motion.direction)) allowedEdges |= 1u<<s.pin;
+  if (edges) homeTarget=countedPosition();
+
+  const auto &h=home_settings::AXES[homeAxisIndex];
+  if (clearingHomeInputs && homeAxis.phase()==homing::Phase::Idle &&
+      now-backoffStarted>=uint64_t(h.motion.timeoutMs)*1000) {
+    finishHome("phase_timeout"); return true;
   }
-  const auto glitch=homeSeekGlitch.update(uint32_t(now),home_settings::UNEXPECTED_SEEK_GLITCH_US,
-                                          homeAxis.phase()==homing::Phase::Seek,
-                                          edges,edges&~allowedEdges,inputs,
-                                          home_settings::ALLOW_SINGLE_INPUT_SEEK_CHATTER);
-  if (glitch==limit_safety::SeekGlitchResult::Fault ||
-      glitch==limit_safety::SeekGlitchResult::Repeated ||
-      glitch==limit_safety::SeekGlitchResult::Timeout) {
-    homeUnexpectedMask=homeSeekGlitch.mask;
-    if (glitch==limit_safety::SeekGlitchResult::Timeout)
-      finishHome("unexpected_switch_did_not_settle");
-    else if (glitch==limit_safety::SeekGlitchResult::Repeated)
-      finishHome("unexpected_switch_recurred_after_resume");
-    else
-      finishHome("unexpected_switch_during_homing");
+  for (int i=0;i<NUM_LIMIT_SWITCHES;i++) {
+    uint32_t bit=1u<<LIMIT_SWITCHES[i].pin;
+    if (!(homeInitialContacts&bit)) continue;
+    uint32_t stamp=uint32_t(now);
+    if (inputs&bit) homeReleasedSince[i]=0;
+    else if (!homeReleasedSince[i]) homeReleasedSince[i]=stamp;
+    else if (uint32_t(stamp-homeReleasedSince[i])>=50000) homeInitialContacts &= ~bit;
+  }
+  uint32_t contact=clearingHomeInputs && backingOffOpposite?h.oppositeMask:h.referenceMask;
+  uint32_t allowed=clearingHomeInputs?homeInitialContacts:contact;
+  if (clearingHomeInputs && homeAxis.phase()!=homing::Phase::Idle) {
+    allowed &= ~(h.referenceMask|h.oppositeMask);
+    allowed |= contact;
+  }
+  if (homeAxis.phase()==homing::Phase::Clear) allowed &= ~contact;
+  uint32_t conflicts=0;
+  for (const auto &axis:home_settings::AXES) {
+    if ((inputs&axis.referenceMask) && (inputs&axis.oppositeMask))
+      conflicts |= inputs&(axis.referenceMask|axis.oppositeMask);
+  }
+  // Keep both motors still until an ambiguous or out-of-phase input settles.
+  const auto glitch=homeGlitch.update(uint32_t(now),home_settings::UNEXPECTED_HOME_GLITCH_US,
+                                     edges&~allowed,(inputs&~allowed)|conflicts);
+  if (glitch==limit_safety::HomeGlitchResult::Fault ||
+      glitch==limit_safety::HomeGlitchResult::Timeout) {
+    homeUnexpectedMask=homeGlitch.mask;
+    finishHome(conflicts?"conflicting_switches":
+               glitch==limit_safety::HomeGlitchResult::Timeout?
+               "unexpected_switch_did_not_settle":"unexpected_switch_during_homing");
     return true;
   }
-  if (glitch==limit_safety::SeekGlitchResult::Hold || glitch==limit_safety::SeekGlitchResult::Cleared) {
-    *velocity={0,0};
+  if (glitch==limit_safety::HomeGlitchResult::Hold || glitch==limit_safety::HomeGlitchResult::Cleared) {
+    if (glitch==limit_safety::HomeGlitchResult::Cleared) warnHome(homeGlitch.mask);
+    if (!homeAxis.hold(uint32_t(now/1000))) { finishHome("phase_timeout"); return true; }
     homeTarget=countedPosition();
     publishHome(HomeStatus::Running);
     return true;
   }
+  if (clearingHomeInputs && homeAxis.phase()==homing::Phase::Idle) {
+    if (!(inputs&(h.referenceMask|h.oppositeMask))) advanceBackoff(now);
+    else if (!beginBackoff(now,inputs)) finishHome("invalid_home_config");
+    else publishHome(HomeStatus::Running);
+    return true;
+  }
   Vec2 p=countedPosition();
   auto previousPhase=homeAxis.phase();
-  auto out=homeAxis.update((inputs&h.referenceMask)!=0,(inputs&h.oppositeMask)!=0,
+  auto out=homeAxis.update((inputs&contact)!=0,(inputs&~contact&(h.referenceMask|h.oppositeMask))!=0,
                            h.axis=='x'?p.x:p.y,uint32_t(now/1000));
   if (out.error) { finishHome(out.error); return true; }
   // Strict mode requires both; first-pressed mode accepts any reference input.
@@ -347,11 +393,11 @@ static bool processHoming(uint64_t now,Vec2 *velocity,uint32_t *blockMask) {
     homeTarget=countedPosition();
   }
   if (out.done) {
+    if (clearingHomeInputs) { advanceBackoff(now); return true; }
     if (++homeAxisIndex==2) {
       homeAxisIndex=1;
       p=countedPosition();
-      if (motionSwitchInputs()) finishHome("switch_still_active");
-      else if (p.x<home_settings::XMIN || p.x>home_settings::XMAX ||
+      if (p.x<home_settings::XMIN || p.x>home_settings::XMAX ||
                p.y<home_settings::YMIN || p.y>home_settings::YMAX) finishHome("home_outside_workspace");
       else finishHome(nullptr);
       return true;

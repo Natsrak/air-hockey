@@ -142,6 +142,62 @@ class SyntheticCamera:
 
 
 class PipelineTests(unittest.TestCase):
+    def test_home_with_held_switch_and_transient_warning(self):
+        class HeldSwitchPeer(SerialPeer):
+            def write(self, data):
+                packet = json.loads(data)
+                if packet['cmd'] == 'HOME':
+                    self.reply(dict(type='homing', id=packet['id'],
+                                    event='unexpected_home_switch_cleared',
+                                    unexpected_switches=[dict(name='top_right', gpio=13)]))
+                    self.state = dict(STATE)
+                return super().write(data)
+
+        peer = HeldSwitchPeer()
+        peer.state.update(limits=1 << 13, homed=False, position_source='unknown')
+        client = client_with(peer)
+        messages = []
+        with patch('builtins.print') as printed:
+            state = intercept.homing.home(client, WORKSPACE, dict(timeout_s=1), messages.append)
+        self.assertTrue(state['homed'])
+        self.assertFalse(client.safety_recovery_active)
+        self.assertEqual([p['cmd'] for p in peer.sent], ['STATE', 'HOME', 'SWITCHES', 'STATE'])
+        self.assertEqual(messages[0]['event'], 'unexpected_home_switch_cleared')
+        self.assertIn('top_right', printed.call_args.args[0])
+
+    def test_home_joins_existing_recovery_including_start_race(self):
+        class RecoveringPeer(SerialPeer):
+            def __init__(self, race):
+                super().__init__()
+                self.race = race
+                self.state_queries = 0
+
+            def write(self, data):
+                packet = json.loads(data)
+                if packet['cmd'] == 'STATE':
+                    self.state_queries += 1
+                    active_query = 2 if self.race else 1
+                    if self.state_queries <= active_query:
+                        active = self.state_queries == active_query
+                        self.state.update(homed=False, position_source='unknown', moving=active,
+                                          homing=active, limit_recovery_phase='settling' if active else 'idle')
+                    else:
+                        self.state = dict(STATE)
+                if packet['cmd'] == 'HOME':
+                    self.sent.append(packet)
+                    self.reply(dict(id=packet['id'], status='ERROR', reason='homing_busy'))
+                    return len(data)
+                return super().write(data)
+
+        for race in (False, True):
+            with self.subTest(race=race):
+                peer = RecoveringPeer(race)
+                client = client_with(peer)
+                state = intercept.homing.home(client, WORKSPACE, dict(timeout_s=1))
+                self.assertTrue(state['homed'])
+                self.assertFalse(client.safety_recovery_active)
+                self.assertEqual(sum(p['cmd'] == 'HOME' for p in peer.sent), int(race))
+
     def test_motion_y_floor_clamps_targets_and_is_sent_to_pico(self):
         model = ROOT.parent / 'decision_making/hardware/models/good/good_npz/CAMPAIGN_1/xy_i05_seed202.npz'
         meta = intercept.Policy(model).meta

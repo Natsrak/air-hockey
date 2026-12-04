@@ -3,10 +3,9 @@
 #include "homing.h"
 namespace home_settings {
 constexpr bool ENABLED=true;
-constexpr uint32_t UNEXPECTED_SEEK_GLITCH_US=5000u;
-constexpr bool ALLOW_SINGLE_INPUT_SEEK_CHATTER=true;
+constexpr uint32_t UNEXPECTED_HOME_GLITCH_US=5000u;
 constexpr bool REQUIRE_ALL_REFERENCE=false;
-constexpr const char *DIGEST="a46439fc92a95738";
+constexpr const char *DIGEST="1a546afcf0e3f796";
 const LimitSwitch SWITCHES[] = {
   {17, 'y', -1, true, "top_left", true},
   {13, 'y', 1, true, "top_right", true},

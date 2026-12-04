@@ -4,11 +4,13 @@ import json
 import math
 from pathlib import Path
 import sys
+import time
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / 'refactor-movement'))
 from movement import (configuration, connect, disable_stream, idle_state, load_settings as movement_settings,
                       query, send)
+from transport import CommandRejected
 
 
 def load_settings(path=HERE / 'settings.json'):
@@ -45,15 +47,44 @@ def switches(client, require_clear=False):
 
 
 def home(client, workspace, settings, on_message=None):
-    state = query(client, 'STATE', 'state')
-    if (client.safety_recovery_active or state.get('moving') is not False or state.get('homing')
-            or state.get('limit_recovery_phase') in ('settling', 'homing')):
+    deadline = time.monotonic() + settings['timeout_s']
+
+    def remaining():
+        seconds = deadline - time.monotonic()
+        if seconds <= 0:
+            raise TimeoutError('Timed out waiting for HOME')
+        return seconds
+
+    def read_state():
+        return query(client, 'STATE', 'state', timeout=min(client.query_timeout, remaining()),
+                     on_message=on_message)
+
+    def homing_active(state):
+        return state.get('homing') is True or state.get('limit_recovery_phase') in ('settling', 'homing')
+
+    def wait_for_home(state):
+        while homing_active(state):
+            time.sleep(min(.1, remaining()))
+            state = read_state()
+        if state.get('homed') is not True or state.get('recovery_failed'):
+            raise RuntimeError(f"HOME failed: {state.get('last_home_error') or state}")
+
+    state = read_state()
+    if homing_active(state):
+        wait_for_home(state)
+    elif state.get('moving') is not False:
         raise RuntimeError(f'Gantry is busy before HOME: {state}')
-    token = client.next_id
-    client.next_id += 1
-    send(client.ser, dict(id=token, cmd='HOME'))
-    client.wait_for_status(token, 'DONE', settings['timeout_s'], on_message)
-    # Manual HOME also begins with a new reference and must end with clear switches.
+    else:
+        token = client.next_id
+        client.next_id += 1
+        send(client.ser, dict(id=token, cmd='HOME'))
+        try:
+            client.wait_for_status(token, 'DONE', remaining(), on_message)
+        except CommandRejected as error:
+            if error.response.get('reason') != 'homing_busy':
+                raise
+            # A limit trip can begin automatic HOME between STATE and our HOME.
+            wait_for_home(read_state())
     switches(client, require_clear=True)
     return idle_state(client, workspace)
 
@@ -76,8 +107,11 @@ def main():
             if args.execute:
                 disable_stream(client)
                 try:
-                    state = home(client, workspace, settings,
-                                 on_message=lambda reply: print(json.dumps(reply), flush=True))
+                    def print_progress(reply):
+                        if reply.get('event') != 'unexpected_home_switch_cleared':
+                            print(json.dumps(reply), flush=True)
+
+                    state = home(client, workspace, settings, on_message=print_progress)
                     print(json.dumps(state, indent=2))
                 except BaseException as error:
                     client.stop(force=isinstance(error, KeyboardInterrupt))

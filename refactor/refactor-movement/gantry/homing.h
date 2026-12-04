@@ -21,8 +21,10 @@ struct Output {
 };
 class Axis {
  public:
-  bool start(const Config &config, bool pressed, float position, uint32_t now);
+  bool start(const Config &config, bool pressed, float position, uint32_t now,
+             bool clearOnly=false);
   Output update(bool pressed, bool oppositePressed, float position, uint32_t now);
+  bool hold(uint32_t now);
   void cancel();
   Phase phase() const { return phase_; }
   const char *error() const { return error_; }
@@ -32,6 +34,7 @@ class Axis {
   float start_=0;
   uint32_t began_=0, edgeSince_=0;
   bool edgeWaiting_=false;
+  bool clearOnly_=false;
   const char *error_=nullptr;
   void enter(Phase phase, float position, uint32_t now);
   Output fail(const char *reason);

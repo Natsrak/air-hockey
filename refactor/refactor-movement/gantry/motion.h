@@ -37,8 +37,11 @@ struct HomeSnapshot {
   const char *error;
   Vec2 velocity;
   uint32_t unexpectedSwitchMask=0;
+  uint32_t warningMask=0;
+  uint8_t warningAxis=0;
+  homing::Phase warningPhase=homing::Phase::Idle;
 };
 bool motionHomeStart();
 void motionHomeStop();
-HomeSnapshot motionHomeSnapshot();
+HomeSnapshot motionHomeSnapshot(bool consumeWarning=false);
 uint32_t motionSwitchInputs();  // GPIO mask of active configured switches

@@ -384,11 +384,28 @@ static void cmdHome(long id) {
   homed=false; positionSource="unknown"; moveId=-1; homeCommandId=id; homeCommandPending=true;
   reply(id,"ACCEPTED");
 }
+static void addHomeSwitches(JsonDocument &d,uint32_t mask) {
+  d["unexpected_switch_mask"]=mask;
+  JsonArray switches=d["unexpected_switches"].to<JsonArray>();
+  for (const auto &s:LIMIT_SWITCHES) {
+    if (!(mask & (1u<<s.pin))) continue;
+    JsonObject entry=switches.add<JsonObject>();
+    entry["name"]=s.name; entry["gpio"]=s.pin;
+  }
+}
 static void checkHoming() {
   if (!homeCommandPending) return;
-  auto h=motionHomeSnapshot();
+  auto h=motionHomeSnapshot(true);
   static int lastAxis=-1,lastPhase=-1;
   if (h.status==HomeStatus::Queued) { lastAxis=lastPhase=-1; return; }
+  if (h.warningMask) {
+    JsonDocument d; d["type"]="homing"; d["id"]=homeCommandId;
+    d["event"]="unexpected_home_switch_cleared";
+    char axis[2]={home_settings::AXES[h.warningAxis].axis,0};
+    d["axis"]=axis; d["phase"]=homePhaseName(h.warningPhase);
+    addHomeSwitches(d,h.warningMask);
+    send(d);
+  }
   if (h.status==HomeStatus::Running) {
     if (int(h.axisIndex)!=lastAxis || int(h.phase)!=lastPhase) {
       JsonDocument d; d["type"]="homing"; d["id"]=homeCommandId;
@@ -412,13 +429,7 @@ static void checkHoming() {
     d["reason"]=h.error?h.error:"homing_failed";
     char axis[2]={home_settings::AXES[h.axisIndex].axis,0};
     d["axis"]=axis; d["phase"]=homePhaseName(h.phase);
-    d["unexpected_switch_mask"]=h.unexpectedSwitchMask;
-    JsonArray switches=d["unexpected_switches"].to<JsonArray>();
-    for (const auto &s:LIMIT_SWITCHES) {
-      if (!(h.unexpectedSwitchMask & (1u<<s.pin))) continue;
-      JsonObject entry=switches.add<JsonObject>();
-      entry["name"]=s.name; entry["gpio"]=s.pin;
-    }
+    addHomeSwitches(d,h.unexpectedSwitchMask);
     send(d);
   }
   if (automaticLimitHome) {

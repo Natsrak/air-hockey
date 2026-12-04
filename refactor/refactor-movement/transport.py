@@ -16,6 +16,12 @@ class LimitSwitchRecovery(RuntimeError):
     """Firmware stopped the move and owns the bounded home-only recovery."""
 
 
+class CommandRejected(RuntimeError):
+    def __init__(self, response):
+        super().__init__(f'MCU error: {response}')
+        self.response = response
+
+
 class SerialGantry:
     def __init__(
         self,
@@ -75,12 +81,20 @@ class SerialGantry:
             self.last_safety_error=dict(response)
         if response.get('type')=='safety' or response.get('reason')=='limit_switch':
             print('PICO SAFETY '+json.dumps(response),flush=True)
+        if event == 'unexpected_home_switch_cleared':
+            print('PICO HOMING '+json.dumps(response), flush=True)
         if (response.get('reason') in ('limit_switch', 'limit_recovery_active')
                 or event in ('limit_recovery_started', 'limit_recovery_settling')):
             self.safety_recovery_active = True
             self.limit_recovery_seen = True
-        if response.get('type') == 'state' and (response.get('homing') is True or response.get('limits', 0)):
-            self.safety_recovery_active = True
+        if response.get('type') == 'state':
+            if response.get('homing') is True or response.get('limits', 0):
+                self.safety_recovery_active = True
+            elif (response.get('homing') is False and response.get('moving') is False
+                  and response.get('homed') is True and response.get('position_source') == 'switch_homing'
+                  and not response.get('recovery_failed')
+                  and response.get('limit_recovery_phase') not in ('settling', 'homing', 'manual_homing')):
+                self.safety_recovery_active = False
         if response.get('event') in ('limit_recovery_complete', 'limit_recovery_failed'):
             self.safety_recovery_active = False
             self.limit_recovery_seen = True
@@ -149,10 +163,7 @@ class SerialGantry:
             if status == "ERROR":
                 if response.get('reason') == 'limit_switch':
                     raise LimitSwitchRecovery('Limit switch interrupted motion; firmware is homing only')
-                raise RuntimeError(
-                    f"MCU error: "
-                    f"{response}"
-                )
+                raise CommandRejected(response)
 
             if status == expected_status:
                 return response

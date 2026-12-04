@@ -10,7 +10,7 @@ Output Axis::fail(const char *reason) {
   return {0,false,0,false,error_};
 }
 void Axis::cancel() { fail("cancelled"); }
-bool Axis::start(const Config &c,bool pressed,float position,uint32_t now) {
+bool Axis::start(const Config &c,bool pressed,float position,uint32_t now,bool clearOnly) {
   if (phase_!=Phase::Idle && phase_!=Phase::Done && phase_!=Phase::Error) return false;
   error_=nullptr;
   if ((c.direction!=-1 && c.direction!=1) || !std::isfinite(c.triggerMm) ||
@@ -23,8 +23,13 @@ bool Axis::start(const Config &c,bool pressed,float position,uint32_t now) {
     fail("invalid_config"); return false;
   }
   c_=c;
+  clearOnly_=clearOnly;
   enter(pressed?Phase::Release:Phase::Seek,position,now);
   return true;
+}
+bool Axis::hold(uint32_t now) {
+  edgeWaiting_=false;
+  return phase_==Phase::Idle || uint32_t(now-began_)<c_.timeoutMs;
 }
 Output Axis::update(bool pressed,bool oppositePressed,float position,uint32_t now) {
   if (phase_==Phase::Error) return {0,false,0,false,error_};
@@ -54,7 +59,7 @@ Output Axis::update(bool pressed,bool oppositePressed,float position,uint32_t no
     if (!edgeWaiting_) { edgeWaiting_=true; edgeSince_=now; }
     if (uint32_t(now-edgeSince_)<c_.debounceMs) return {0,false,0,false,nullptr};
     if (phase_==Phase::Seek) enter(Phase::Release,position,now);
-    else if (phase_==Phase::Release) enter(Phase::Latch,position,now);
+    else if (phase_==Phase::Release) enter(clearOnly_?Phase::Clear:Phase::Latch,position,now);
     else if (phase_==Phase::PullOff) enter(Phase::Clear,position,now);
     else {
       // Integration must apply coordinate reset before the next update.

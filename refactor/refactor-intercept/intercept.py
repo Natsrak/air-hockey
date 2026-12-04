@@ -516,6 +516,8 @@ class Diagnostics:
             show = (deterministic_motion or event in self.PADDLE_ONLY_EVENTS
                     or (event == 'home_status' and fields['reply'].get('status') == 'ERROR')
                     or (event == 'ready_for_next_trial' and 'recovered_from' in fields))
+        if event == 'home_status' and fields['reply'].get('event') == 'unexpected_home_switch_cleared':
+            show = False  # Serial transport already prints this warning.
         if not show and self.log is None:
             return
         entry = json.dumps(dict(event=event, shot_id=self.shot_id, completed=self.completed, **fields),
