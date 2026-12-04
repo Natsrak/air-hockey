@@ -225,6 +225,14 @@ def run_trials(args, policy, execution, camera, profile, settings, controller, e
         now = time.monotonic()
         if now-received > camera.max_age_s:
             raise CameraFault('Puck observation became stale during processing')
+        if args.continuous_play and puck is None:
+            if coast.last is not None:
+                if controller:
+                    controller.discard_unsent_target()
+                coast = PuckCoast(args.tracking_grace_ms/1000.)
+                next_decision = now
+                emit(event='puck_tracking_lost', tracking_age_ms=tracking_age*1000, **video_source())
+            continue
         if shot_start is not None and puck is None:
             if (not play and args.control_when_visible and policy.is_2d and controller and args.occlusion_search_mm
                     and tracking_age is not None and tracking_age >= args.tracking_grace_ms/1000):
@@ -261,7 +269,7 @@ def run_trials(args, policy, execution, camera, profile, settings, controller, e
                 if search_sent:
                     emit(event='puck_search_reacquired', puck_xy_m=measured_puck[:2].tolist())
                 search_until, search_sent = None, False
-            if puck[1] >= args.trigger_y_mm/1000+.005:
+            if not args.continuous_play and puck[1] >= args.trigger_y_mm/1000+.005:
                 armed = True
             stalled = play is not None and play.is_stalled(received)
             incoming = measured_puck is not None and puck[3] < -.04 and not stalled
@@ -271,7 +279,8 @@ def run_trials(args, policy, execution, camera, profile, settings, controller, e
             eligible_start = (visible_eligible if args.control_when_visible
                               else incoming and (args.start_on_approach or
                                    (armed and puck[1] <= args.trigger_y_mm/1000)))
-            if shot_start is None and measured_puck is not None and eligible_start:
+            if (shot_start is None and measured_puck is not None
+                    and (args.continuous_play or eligible_start)):
                 shot_start = received
                 centering_since = None
                 next_decision = now
@@ -292,7 +301,8 @@ def run_trials(args, policy, execution, camera, profile, settings, controller, e
                     centering_since, shot_start = now, None
                     emit(event='returning_to_center', target_x_m=policy.mid)
                     continue
-                if (((play or score) and elapsed >= trial_horizon) or
+                if not args.continuous_play and (
+                        ((play or score) and elapsed >= trial_horizon) or
                         (not args.control_when_visible and (elapsed >= trial_horizon
                          or (not play and puck[3] >= 0)
                          or (policy.is_2d and puck[1] < execution['y_min']-m['contact_radius'])))):
@@ -307,7 +317,7 @@ def run_trials(args, policy, execution, camera, profile, settings, controller, e
                     shot_start = None
                     emit(event='returning_to_center', target_x_m=policy.mid)
                     continue
-                if not policy.is_2d and puck[1] <= m['defense_y']+.120:
+                if not args.continuous_play and not policy.is_2d and puck[1] <= m['defense_y']+.120:
                     hold_until = now+min(.5, (puck[1]-m['defense_y'])/max(.04, -puck[3])+.10)
                     emit(event='holding_final_target', until_monotonic_s=hold_until)
                     continue
@@ -512,11 +522,14 @@ class Diagnostics:
         if show:
             if event == 'ready' and (self.paddle_only or not self.print_decisions):
                 timing = ' · camera timing' if fields.get('camera_intercept_timing') else ''
-                line = (f'return line {fields["visible_return_y_mm"]:g} mm' if fields['trigger_mode'] == 'visible'
-                        else f'trigger {fields["trigger_y_mm"]:g} mm')
+                mode = fields['trigger_mode']
+                line = ''
+                if mode == 'visible':
+                    line = f' · return line {fields["visible_return_y_mm"]:g} mm'
+                elif mode != 'continuous':
+                    line = f' · trigger {fields["trigger_y_mm"]:g} mm'
                 selected = Path(fields['model']).name if fields.get('model') else 'Deterministic'
-                print(f'READY · {selected} · {fields["trigger_mode"]} '
-                      f'· {line}{timing}', flush=True)
+                print(f'READY · {selected} · {mode}{line}{timing}', flush=True)
             else:
                 print(entry, flush=True)
         if self.log:
@@ -543,7 +556,7 @@ def parse_args():
     parser.add_argument('--trial-seconds', default=6., type=float, help='Physical benchmark trial horizon')
     parser.add_argument('--benchmark', action='store_true', help='Log physical trial scores')
     parser.add_argument('--score-source', help='Non-blocking scoreboard adapter as module:factory')
-    parser.add_argument('--config', type=Path, default=HERE / 'settings.json')
+    parser.add_argument('--config', type=Path)
     for section in ('vision', 'homing', 'movement'):
         parser.add_argument(f'--{section}-config', type=Path,
                             default=ROOT / f'refactor-{section}/settings.json')
@@ -564,9 +577,10 @@ def parse_args():
     for name in ('seconds', 'trigger-y-mm', 'tracking-grace-ms', 'camera-timing-lead-ms'):
         parser.add_argument(f'--{name}', type=float)
     trigger = parser.add_mutually_exclusive_group()
-    trigger.add_argument('--trigger-mode', choices=('crossing', 'visible', 'approach'))
+    trigger.add_argument('--trigger-mode', choices=('continuous', 'crossing', 'visible', 'approach'))
     trigger.add_argument('--control-when-visible', dest='trigger_mode', action='store_const', const='visible')
     trigger.add_argument('--start-on-approach', dest='trigger_mode', action='store_const', const='approach')
+    parser.add_argument('--continuous-play-default', action='store_true', help=argparse.SUPPRESS)
     aim = parser.add_mutually_exclusive_group()
     aim.add_argument('--goal-directed-speed-m-s', type=float)
     aim.add_argument('--aim-at-goal', dest='goal_directed_speed_m_s', action='store_const', const=.2)
@@ -574,6 +588,9 @@ def parse_args():
 
 
 def configure(args):
+    use_launcher_default = args.config is None and args.continuous_play_default
+    if args.config is None:
+        args.config = HERE / 'settings.json'
     settings = json.loads(args.config.read_text())
     if not math.isfinite(args.trial_seconds) or args.trial_seconds <= 0:
         raise ValueError('Trial seconds must be positive and finite')
@@ -587,7 +604,7 @@ def configure(args):
             or not 0 <= args.camera_timing_lead_ms <= 100):
         raise ValueError('camera_timing_lead_ms must be between 0 and 100')
     for key in ('execute', 'preview', 'continuous', 'clamp_to_workspace', 'print_decisions',
-                'seconds', 'trigger_y_mm', 'tracking_grace_ms', 'goal_directed_speed_m_s', 'trigger_mode'):
+                'seconds', 'trigger_y_mm', 'tracking_grace_ms', 'goal_directed_speed_m_s'):
         if getattr(args, key) is None:
             setattr(args, key, settings[key])
     for key in ('execute', 'preview', 'continuous', 'clamp_to_workspace', 'print_decisions'):
@@ -597,8 +614,17 @@ def configure(args):
         value = getattr(args, key)
         if type(value) not in (float, int) or not math.isfinite(value):
             raise ValueError(f'interception.{key} must be numeric and finite')
-    if args.trigger_mode not in ('crossing', 'visible', 'approach'):
-        raise ValueError('trigger_mode must be crossing, visible, or approach')
+    supports_continuous_play = (
+        args.controller == 'rl' and args.continuous and not (args.benchmark or args.score_source)
+    )
+    if args.trigger_mode is None:
+        args.trigger_mode = ('continuous' if use_launcher_default and supports_continuous_play
+                             else settings['trigger_mode'])
+    if args.trigger_mode not in ('continuous', 'crossing', 'visible', 'approach'):
+        raise ValueError('trigger_mode must be continuous, crossing, visible, or approach')
+    args.continuous_play = args.trigger_mode == 'continuous'
+    if args.continuous_play and not supports_continuous_play:
+        raise ValueError('Continuous play requires continuous RL control without scored trials')
     args.control_when_visible = args.trigger_mode == 'visible'
     args.start_on_approach = args.trigger_mode == 'approach'
     if args.control_when_visible and not args.continuous:
@@ -681,7 +707,7 @@ def configure(args):
     if (not isinstance(policy, Deterministic) and meta['interface'] not in Policy.GOAL_POSITION_INTERFACES
             and abs(line_mm - meta['defense_y'] * 1000) > .1):
         raise ValueError(f'Camera defensive line {line_mm:g} mm differs from model {meta["defense_y"]*1000:g} mm')
-    if not line_mm + 120 < args.trigger_y_mm < table['length_mm']:
+    if not args.continuous_play and not line_mm + 120 < args.trigger_y_mm < table['length_mm']:
         raise ValueError('Trigger must be ahead of the exclusion zone and inside the rink')
     if not 0 <= meta['x_min'] < meta['x_max'] <= table['width_mm']/1000 or (
         policy.is_2d and not 0 <= meta['y_min'] < meta['y_max'] <= table['length_mm']/1000
@@ -940,6 +966,7 @@ def main():
         limits = movement.motion_limits(policy.meta) if args.execute else None
         if args.validate:
             print(json.dumps(dict(event='validated', execute=args.execute, controller=args.controller,
+                                  trigger_mode=args.trigger_mode,
                                   model=str(args.model.resolve()) if args.model else None,
                                   interface=policy.meta['interface'])), flush=True)
             return 0

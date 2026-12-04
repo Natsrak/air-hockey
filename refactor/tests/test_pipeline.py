@@ -248,6 +248,85 @@ class PipelineTests(unittest.TestCase):
         self.assertIn('puck_past_return_line', reasons)
         self.assertIn('puck_search_reacquired', [name for name, _ in events])
 
+    def test_continuous_policy_tracks_both_sides_and_resumes_after_loss(self):
+        with patch.object(sys, 'argv', ['intercept.py', '--trigger-mode', 'continuous']):
+            args = intercept.parse_args()
+        policy, settings, _, _ = intercept.configure(args)
+        policy.meta.update(episode_seconds=.12, control_period=.04)
+        readings = [[.33, y] for y in (.98, .94, .72, .66, .66, .72, .91)]
+        readings += [None] * 4 + [[.33, .95], [.34, .95]]
+        steps = iter(enumerate(readings, 1))
+        camera = SimpleNamespace(received=10., max_age_s=.12)
+
+        def read(divisor):
+            step, puck = next(steps)
+            camera.received = 10. + step * .05
+            return puck
+
+        camera.read = read
+        controller = unittest.mock.Mock()
+        controller.drain_events.return_value = []
+        controller.snapshot.return_value = ((.29, .35, 0., 0.), None)
+        controller.target.return_value = True
+        events = []
+        with patch.object(intercept.time, 'monotonic', side_effect=lambda: camera.received), \
+                patch.object(intercept.vision, 'observe', side_effect=lambda puck, *_: dict(puck_xy_m=puck)), \
+                patch.object(policy, 'observation', wraps=policy.observation) as observation:
+            intercept.run_trials(args, policy, policy.meta, camera, {'matrix': np.eye(3)},
+                                 settings, controller, lambda **event: events.append(event), 10.65, 10.)
+        decisions = [event for event in events if event['event'] == 'decision']
+        self.assertEqual([round((event['monotonic_s'] - 10) / .05) for event in decisions],
+                         [2, 3, 4, 5, 6, 7, 8, 9, 13])
+        self.assertEqual([event['puck_extrapolated'] for event in decisions],
+                         [False] * 6 + [True, True, False])
+        self.assertGreater(decisions[-1]['elapsed_s'], policy.meta['episode_seconds'])
+        self.assertEqual(observation.call_args.args[1], (.29, .35, 0., 0.))
+        self.assertEqual(controller.target.call_count, len(decisions))
+        controller.discard_unsent_target.assert_called_once()
+        controller.search_forward.assert_not_called()
+        self.assertEqual({event['event'] for event in events},
+                         {'shot_started', 'decision', 'puck_tracking_lost'})
+
+    def test_continuous_policy_retains_one_dimensional_detector_exclusion(self):
+        model = ROOT.parent / 'decision_making/hardware/models/interception_1d_banks_size_8.npz'
+        with patch.object(sys, 'argv', ['intercept.py', str(model), '--trigger-mode', 'continuous']):
+            args = intercept.parse_args()
+        policy, settings, _, _ = intercept.configure(args)
+        camera = SimpleNamespace(received=10., max_age_s=.12)
+        y = policy.meta['defense_y'] + .115
+
+        def read(divisor):
+            camera.received += .04
+            return None
+
+        camera.read = read
+        events = []
+        with patch.object(intercept.time, 'monotonic', side_effect=lambda: camera.received), \
+                patch.object(intercept.vision, 'observe', return_value=dict(puck_xy_m=[.33, y])) as observe:
+            intercept.run_trials(args, policy, policy.meta, camera, {'matrix': np.eye(3)},
+                                 settings, None, lambda **event: events.append(event), 10.11, 10.)
+        self.assertAlmostEqual(observe.call_args.args[-1], policy.meta['defense_y'] + .100)
+        self.assertEqual([event['event'] for event in events], ['shot_started', 'decision', 'decision'])
+
+    def test_tracking_loss_discards_only_the_unsent_target(self):
+        peer = SerialPeer()
+        client = client_with(peer)
+        policy = intercept.Policy(ROOT.parent / 'decision_making/hardware/models/good/xy_i05_seed202.npz')
+        state = dict(STATE, x_mm=330., y_mm=policy.meta['defense_y'] * 1000.)
+        controller = Controller(client, policy.meta, state)
+        self.assertTrue(controller.target((.32, policy.meta['defense_y']), decision_id=7))
+        controller.discard_unsent_target()
+        self.assertIsNone(controller.queued)
+        self.assertFalse(peer.sent)
+        self.assertEqual(controller.drain_events(), [
+            dict(event='trajectory_skip', decision_id=7, connection_generation=0,
+                 reason='puck_tracking_lost'),
+        ])
+        controller.pending = dict(id=42, sent=10.)
+        controller.discard_unsent_target()
+        self.assertEqual(controller.pending, dict(id=42, sent=10.))
+        self.assertFalse(peer.sent)
+
     def test_forward_search_uses_idle_state_and_caps_y(self):
         peer = SerialPeer()
         client = client_with(peer)
@@ -706,7 +785,7 @@ class PipelineTests(unittest.TestCase):
         controller.target.assert_not_called()
 
     def test_camera_stall_recalibrates_and_rearms_full_pipeline(self):
-        args = ['intercept.py', '--execute', '--control-when-visible', '--seconds', '.65']
+        args = ['intercept.py', '--execute', '--trigger-mode', 'continuous', '--seconds', '.65']
         with patch.object(sys, 'argv', args):
             args = intercept.parse_args()
         policy, vision, motors, homing = intercept.configure(args)
@@ -735,6 +814,7 @@ class PipelineTests(unittest.TestCase):
         self.assertEqual(names.count('calibrated'), 2)
         self.assertLess(names.index('trial_aborted'), names.index('ready_for_next_trial'))
         self.assertEqual(names.count('shot_started'), 2)
+        self.assertEqual(names.count('parked'), 2)
         self.assertEqual(sum(packet['cmd'] == 'HOME' for packet in peer.sent), 1)
 
     def test_bad_config_exits_before_homing_or_stop(self):

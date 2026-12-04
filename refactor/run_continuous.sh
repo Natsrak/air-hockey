@@ -6,8 +6,8 @@ CONTROLLER="${CONTROLLER:-rl}"
 MODEL="${MODEL:-$HOME/models/xy_i05_seed202.npz}"
 PORT="auto"  # Or set /dev/ttyACM1 or the Pico's /dev/serial/by-id/... path.
 CAMERA="/dev/video0"
-# Blank uses refactor-intercept/settings.json. Set either for a launcher override.
-TRIGGER_MODE=""  # crossing, approach (no trigger crossing), or visible
+# Blank defaults normal RL play to continuous. Other runs use settings.json.
+TRIGGER_MODE=""  # continuous, crossing, approach, or visible
 TRIGGER_Y_MM=""
 GOAL_DIRECTED_SPEED_M_S=""  # Blank uses JSON. Set 0.2 to aim at goal, or 0 to disable.
 CAMERA_INTERCEPT_TIMING=""  # Blank uses JSON. Set true for the crossing-mode experiment.
@@ -52,6 +52,7 @@ if [[ "$CONTROLLER" == rl && -n "$GOAL_DIRECTED_SPEED_M_S" ]]; then
     options+=(--goal-directed-speed-m-s "$GOAL_DIRECTED_SPEED_M_S")
 fi
 if [[ "$CONTROLLER" == rl ]]; then
+    options+=(--continuous-play-default)
     case "$CAMERA_INTERCEPT_TIMING" in
         '') ;;
         true) options+=(--camera-intercept-timing) ;;

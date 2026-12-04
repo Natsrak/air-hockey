@@ -179,6 +179,12 @@ class Controller:
             self.queued = (*request, decision_id)
             return True
 
+    def discard_unsent_target(self):
+        with self.lock:
+            if self.queued is not None:
+                self._trace(self.queued[5], 'trajectory_skip', reason='puck_tracking_lost')
+                self.queued = None
+
     def settled_at(self, x, now):
         """Require telemetry newer than the last acceptance, never a queued MOVE."""
         y = self.meta['defense_y']
