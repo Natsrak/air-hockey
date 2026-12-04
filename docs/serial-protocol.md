@@ -104,6 +104,12 @@ So the fastest rest-to-rest time is `T = max(sqrt(6·D / a_max), 1.5·D / v_max)
 4. Optionally `{"cmd":"LIMITS","v_mm_ms":1.5,"a_mm_ms2":0.015}`. Defaults are 0.3 and 0.003 (gentle).
 5. Send MOVEs.
 
+## Refactored Pico scoreboard
+
+A Pico with `scoreboard_version: 1` in CONFIG accepts the read-only `SCORE_STATE` query. The response has `type: "scoreboard"`, the matching request ID, protocol `version`, `seq`, Pico `t_ms`, `state`, `kind: "snapshot"`, and the two ADC values in `gp26_adc` and `gp27_adc`. Known totals are included as `robot` and `opponent`.
+
+Streamed gantry state frames can contain a nested `scoreboard` object with the same score fields. Its `kind` describes the goal, win, reset, or power state change. Goals and wins also report the credited `side`. Sequence numbers advance on events and start over at Pico boot. After connecting, use the absolute snapshot to synchronize before consuming subsequent events. The Pico handles the reset after 9 independently of the serial connection.
+
 ## Uno bench controller (`gantry_uno_test/`)
 
 Until the 74AHCT125 is wired, the Uno runs the gantry with the same JSON lines, so `SerialGantry` works against either board. The differences:

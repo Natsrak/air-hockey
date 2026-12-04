@@ -19,6 +19,7 @@
 #include "trajectory_trace.h"
 #include "motion.h"
 #include "limit_safety.h"
+#include "scoreboard_io.h"
 
 // No SysTick interrupt on core 1: nothing should interrupt step timing
 bool core1_disable_systick = true;
@@ -276,6 +277,7 @@ static void cmdConfig(long id) {
   d["move_y_floor"] = true;
   d["trajectory_trace_version"] = 1;
   d["homing_config"] = home_settings::DIGEST;
+  d["scoreboard_version"] = 1;
   send(d);
 }
 
@@ -475,6 +477,7 @@ static void sendState(uint64_t now,long responseId=-1) {
   if (sw) d["limits"] = sw;
   uint32_t f = motionFaults();
   if (f) d["faults"] = f;
+  if (responseId < 0 && Serial) scoreboardAppendEvent(d.as<JsonObject>());
   send(d);
 }
 
@@ -490,6 +493,13 @@ static void handleLine(const char *s, uint64_t rxUs) {
   if (deserializeJson(d, s)) return reply(-1, "ERROR", "bad_json");
   long id = d["id"] | -1L;
   const char *cmd = d["cmd"] | "";
+  if (!strcmp(cmd,"SCORE_STATE")) {
+    JsonDocument score;
+    score["type"] = "scoreboard";
+    score["id"] = id;
+    scoreboardSnapshot(score.as<JsonObject>());
+    return send(score);
+  }
 
   if (homeBusy() && strcmp(cmd,"STOP") && strcmp(cmd,"STATE") && strcmp(cmd,"SWITCHES") && strcmp(cmd,"CONFIG") && strcmp(cmd,"STREAM"))
     return reply(id,"ERROR","homing_busy");
@@ -537,6 +547,7 @@ static void pollSerial() {
 // ---------- core 0
 
 void setup() {
+  scoreboardSetup();
   Serial.begin(BAUD);
   while (!motionReady()) {}
   if (home_settings::ENABLED) {
@@ -554,6 +565,7 @@ void setup() {
 }
 
 void loop() {
+  scoreboardPoll();
   checkHoming();
   #ifdef COREXY_TEXT_DEMO
   if (motionLimitTrip() || homeBusy()) demoCancel();

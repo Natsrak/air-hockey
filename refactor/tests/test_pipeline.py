@@ -21,6 +21,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'refactor-intercept'))
 import intercept
 from transport import SerialGantry
+from score_feed import ScoreJournal
 from worker import Controller
 from stall import PuckStall, recovery_target
 from tools.compare_trajectories import compare
@@ -38,6 +39,8 @@ class SerialPeer:
         self.replies = deque()
         self.streaming = False
         self.state = dict(STATE)
+        self.scoreboard = dict(version=1, seq=0, t_ms=0, state='playing',
+                               robot=0, opponent=0, kind='snapshot')
         self.config = dict(status='CONFIG', firmware='gantry', homing_enabled=True, limit_interrupt=True,
                            limit_recovery='home_only', limit_safety_revision=2,
                            limit_debounce_us=intercept.movement.load_settings()['limit_debounce_us'],
@@ -63,6 +66,8 @@ class SerialPeer:
             self.reply(dict(status='DONE', id=token))
         elif command == 'STATE':
             self.reply(dict(self.state, id=token))
+        elif command == 'SCORE_STATE':
+            self.reply(dict(self.scoreboard, id=token, type='scoreboard'))
         elif command == 'LIMITS':
             self.config.update({key: value for key, value in packet.items() if key.endswith(('ms', 'ms2'))})
             self.reply(dict(status='ACCEPTED', id=token))
@@ -143,6 +148,75 @@ class SyntheticCamera:
 
 
 class PipelineTests(unittest.TestCase):
+    def test_gantry_uses_the_standalone_scoreboard_beam_filter(self):
+        standalone = ROOT.parent / 'scoreboard/pico_scoreboard/goal_detector.h'
+        gantry = ROOT / 'refactor-movement/gantry/goal_detector.h'
+        self.assertEqual(gantry.read_bytes(), standalone.read_bytes())
+
+    def test_scoreboard_commissioning_requires_two_separated_adc_bands(self):
+        bands = dict(robot_off_edge=3000, robot_on_edge=1300, opponent_off_edge=3000, opponent_on_edge=1300)
+        self.assertEqual(intercept.movement.scoreboard_bands({}), {})
+        self.assertEqual(intercept.movement.scoreboard_bands({'scoreboard_power_adc': bands}), bands)
+        for invalid in ({'robot_off_edge': 3000}, dict(bands, robot_on_edge=3000),
+                        dict(bands, opponent_on_edge=4096)):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                intercept.movement.scoreboard_bands({'scoreboard_power_adc': invalid})
+
+    def test_scoreboard_interleaves_with_motion_and_resynchronizes_after_usb_reconnect(self):
+        peer = SerialPeer()
+        peer.config['scoreboard_version'] = 1
+        peer.scoreboard.update(seq=4, t_ms=3000, robot=8, opponent=2)
+        client = client_with(peer)
+        events = []
+
+        def emit(event, **fields):
+            events.append(dict(event=event, **fields))
+
+        intercept.sync_scoreboard(client, peer.config, emit)
+        with patch.object(sys, 'argv', ['intercept.py']):
+            args = intercept.parse_args()
+        policy, _, _, _ = intercept.configure(args)
+        controller = Controller(client, policy.meta, STATE, workspace=WORKSPACE)
+        stale = dict(peer.scoreboard, seq=3, robot=7, kind='goal', side='robot')
+        win = dict(peer.scoreboard, seq=5, t_ms=3100, robot=9, kind='win', side='robot', state='won')
+        reset = dict(peer.scoreboard, seq=6, t_ms=5250, robot=0, opponent=0, kind='reset')
+        now = time.monotonic()
+        self.assertTrue(controller.target([.25, .22]))
+        controller._service(now)
+        controller._receive(dict(STATE, scoreboard=stale), now)
+        controller._receive(dict(STATE, scoreboard=win), now)
+        self.assertIsNotNone(controller.pending)
+        controller._receive(json.loads(peer.readline()), now)
+        self.assertIsNone(controller.pending)
+        controller._receive(dict(STATE, scoreboard=reset), now)
+        controller._receive(dict(STATE, scoreboard=reset), now)
+        updates = controller.drain_events()
+        self.assertIn('accepted', [e['event'] for e in updates])
+        events.extend(e for e in updates if e['event'] == 'scoreboard')
+        self.assertIsNone(controller.error)
+        self.assertEqual([(e['kind'], e['robot'], e['opponent']) for e in events],
+                         [('snapshot', 8, 2), ('win', 9, 2), ('reset', 0, 0)])
+        self.assertGreaterEqual(events[2]['pico_ms'] - events[1]['pico_ms'], 2000)
+        # Reconnecting to the same board returns its latest score, including offline goals.
+        peer.scoreboard.update(seq=7, t_ms=6400, robot=1)
+        intercept.sync_scoreboard(client_with(peer), peer.config, emit)
+        self.assertEqual(events[-1]['robot'], 1)
+        # A new Pico boot starts its sequence and score anew.
+        peer.scoreboard.update(seq=1, t_ms=500, robot=0)
+        intercept.sync_scoreboard(client_with(peer), peer.config, emit)
+        self.assertEqual((events[-1]['seq'], events[-1]['robot']), (1, 0))
+        self.assertEqual([packet['cmd'] for packet in peer.sent],
+                         ['SCORE_STATE', 'MOVE', 'SCORE_STATE', 'SCORE_STATE'])
+
+    def test_scoreboard_journal_keeps_previous_games(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'state' / 'scoreboard.jsonl'
+            ScoreJournal(path).append(dict(kind='win', robot=9, opponent=3))
+            ScoreJournal(path).append(dict(kind='reset', robot=0, opponent=0))
+            entries = [json.loads(line) for line in path.read_text().splitlines()]
+        self.assertEqual([(entry['kind'], entry['robot']) for entry in entries], [('win', 9), ('reset', 0)])
+        self.assertTrue(all(entry['received_utc'] for entry in entries))
+
     def test_home_with_held_switch_and_transient_warning(self):
         class HeldSwitchPeer(SerialPeer):
             def write(self, data):

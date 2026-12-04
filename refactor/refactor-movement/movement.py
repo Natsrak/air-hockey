@@ -16,6 +16,18 @@ from transport import SerialGantry, send
 HERE = Path(__file__).resolve().parent
 DEFAULT_SETTINGS = HERE / 'settings.json'
 SKETCH = HERE / 'gantry'
+SCOREBOARD_ADC_KEYS = ('robot_off_edge', 'robot_on_edge', 'opponent_off_edge', 'opponent_on_edge')
+
+
+def scoreboard_bands(settings):
+    limits = settings.get('scoreboard_power_adc')
+    if limits is None:
+        return {}
+    if (not isinstance(limits, dict) or set(limits) != set(SCOREBOARD_ADC_KEYS)
+            or any(type(value) is not int or not 0 <= value <= 4095 for value in limits.values())
+            or any(limits[side + '_off_edge'] == limits[side + '_on_edge'] for side in ('robot', 'opponent'))):
+        raise ValueError('scoreboard_power_adc needs distinct 12-bit off_edge and on_edge values for both sides')
+    return limits
 
 
 def load_settings(path=DEFAULT_SETTINGS):
@@ -36,6 +48,7 @@ def load_settings(path=DEFAULT_SETTINGS):
     for key in ('board', 'port'):
         if not isinstance(settings[key], str) or not settings[key].strip():
             raise ValueError(f'movement.{key} must be a nonempty string')
+    scoreboard_bands(settings)
     return settings
 
 
@@ -140,6 +153,10 @@ def query(client, cmd, kind, timeout=None, on_message=None):
             return reply
     raise TimeoutError(f'No matching {kind} reply ({malformed} malformed frames, '
                        f'{unmatched} unrelated replies, {len(partial)} partial bytes)')
+
+
+def read_scoreboard(client):
+    return query(client, 'SCORE_STATE', 'scoreboard', timeout=min(client.query_timeout, .5))
 
 
 def configuration(client, settings):
@@ -273,11 +290,14 @@ def verify_recovery(client, workspace, timeout):
 
 
 def generate_debounce(settings):
+    bands = scoreboard_bands(settings)
     header = SKETCH / 'movement_config_generated.h'
     header.write_text(
         '// Generated from movement settings.json by movement.py.\n'
         '#pragma once\n'
         f"#define GANTRY_NORMAL_DEBOUNCE_US {settings['limit_debounce_us']}u\n"
+        + ''.join(f'#define SCOREBOARD_{key.upper()} {bands[key]}\n'
+                  for key in SCOREBOARD_ADC_KEYS if key in bands)
     )
 
 
@@ -298,7 +318,8 @@ def build(settings):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action', choices=('inspect', 'move', 'stop', 'generate', 'build', 'flash'), default='inspect', nargs='?')
+    parser.add_argument('action', choices=('inspect', 'scoreboard', 'move', 'stop', 'generate', 'build', 'flash'),
+                        default='inspect', nargs='?')
     parser.add_argument('--config', type=Path, default=DEFAULT_SETTINGS)
     parser.add_argument('--port', help='Serial device path, or auto to select one Pico')
     parser.add_argument('--xy-mm', type=float, nargs=2)
@@ -343,6 +364,10 @@ def main():
             settings['port'] = port
         client = connect(settings)
         try:
+            if args.action == 'scoreboard':
+                disable_stream(client)
+                print(json.dumps(read_scoreboard(client), indent=2))
+                return 0
             if args.action == 'stop':
                 client.stop(force=True, confirm=True)
                 deadline = time.monotonic() + settings['park_timeout_s']

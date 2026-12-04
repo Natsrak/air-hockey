@@ -20,6 +20,7 @@ sys.path.extend(str(ROOT / name) for name in ('refactor-vision', 'refactor-movem
 import homing
 import movement
 from policy import Policy, PuckTracker, PuckCoast
+from score_feed import ScoreJournal
 from stall import PuckStall, recovery_target
 from trajectory_video import VideoRecorder
 import vision
@@ -537,6 +538,7 @@ class Diagnostics:
         'puck_search_reacquired', 'score_source_error', 'trial_score', 'deterministic_plan_skipped',
         'stall_recovery_queued', 'stall_recovery_complete', 'stall_recovery_rejected',
         'stall_recovery_unavailable',
+        'scoreboard', 'scoreboard_read_failed',
     }
 
     def __init__(self, path, print_decisions, paddle_only=False):
@@ -545,8 +547,11 @@ class Diagnostics:
         self.paddle_only = paddle_only
         self.shot_id = self.completed = 0
         self.rejections = Counter()
+        self.score_journal = ScoreJournal()
 
     def emit(self, event, **fields):
+        if event == 'scoreboard':
+            self.score_journal.append(fields)
         if event == 'shot_started':
             self.shot_id += 1
         elif event == 'trial_complete':
@@ -809,6 +814,19 @@ def prepare_recovery(client, workspace, settings):
     client.limit_recovery_seen = False
 
 
+def sync_scoreboard(client, firmware, emit):
+    if firmware.get('scoreboard_version') != 1:
+        return
+    try:
+        update = client.score_feed.receive(movement.read_scoreboard(client), snapshot=True)
+        if update is None:
+            raise ValueError('Invalid scoreboard snapshot')
+    except (OSError, RuntimeError, ValueError) as error:
+        emit('scoreboard_read_failed', reason=str(error))
+    else:
+        emit(**update)
+
+
 def report_reconnect_uptime(client, previous_uptime_ms, previous_received_at, emit):
     fields = dict(before_t_ms=previous_uptime_ms, after_t_ms=None,
                   host_elapsed_ms=None, result='inconclusive')
@@ -899,6 +917,7 @@ def run(args, policy, vision_cfg, motors, home_cfg, limits, emit):
                  baudrate=motors['baudrate'])
             movement.disable_stream(client)
             firmware, workspace = movement.configuration(client, motors)
+            sync_scoreboard(client, firmware, emit)
             homing.verify_config(firmware, home_cfg)
             if decision_ids is not None:
                 require_trajectory_trace(firmware)
@@ -979,6 +998,7 @@ def run(args, policy, vision_cfg, motors, home_cfg, limits, emit):
                             report_reconnect_uptime(client, previous_uptime_ms, previous_received_at, emit)
                             movement.disable_stream(client)
                             config, current_workspace = movement.configuration(client, motors)
+                            firmware = config
                             homing.verify_config(config, home_cfg)
                             if decision_ids is not None:
                                 require_trajectory_trace(config)
@@ -1002,6 +1022,7 @@ def run(args, policy, vision_cfg, motors, home_cfg, limits, emit):
                     if time.monotonic() >= deadline:
                         break
                     if client:
+                        sync_scoreboard(client, firmware, emit)
                         try:
                             initial = arm_motion(client, policy, execution, workspace, motors)
                         except Exception:

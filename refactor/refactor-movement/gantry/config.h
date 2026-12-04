@@ -4,7 +4,8 @@
 #include <stdint.h>
 
 // ===== Pins (Pico W GPIO numbers, each through a 74AHCT125 channel) =====
-// Reserved, don't use: GP0/1 UART, GP6-9 encoder I2C, GP10-12 limit switches, GP26-28 analog
+// GP0/1: UART. GP6-9: encoder I2C. Scoreboard: GP18/19 buttons and GP26/27 ADC.
+// Limit switch assignments are in homing_config_generated.h.
 const uint8_t PIN_A_PUL = 2, PIN_A_DIR = 3;  // motor A: 1A, 2A
 const uint8_t PIN_B_PUL = 4, PIN_B_DIR = 5;  // motor B: 3A, 4A
 

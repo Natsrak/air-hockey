@@ -1,6 +1,7 @@
 """USB serial transport for the gantry JSON-lines protocol."""
 import json
 import time
+from score_feed import ScoreFeed
 
 
 def send(port, packet):
@@ -51,6 +52,7 @@ class SerialGantry:
         self.last_safety_error = None
         self.safety_query_ids = False
         self.query_sequence = 1000000000
+        self.score_feed = ScoreFeed()
 
     def ensure_motion_safety(self):
         if self.safety_verified:

@@ -277,6 +277,10 @@ class Controller:
         if message.get('type') == 'state':
             validate_state(message, self.meta, self.workspace)
             self.state, self.state_at = message, now
+            if 'scoreboard' in message:
+                score = self.client.score_feed.receive(message['scoreboard'])
+                if score is not None:
+                    self.events.append(score)
         if self.pending is not None and message.get('id') == self.pending['id']:
             if message.get('status') == 'ACCEPTED':
                 p = self.pending

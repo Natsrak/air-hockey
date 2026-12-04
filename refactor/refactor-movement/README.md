@@ -15,3 +15,19 @@ The interception launcher detects a single Pico USB serial device automatically.
 To disable the bottom-right Y-max switch on GP12, set `installed` to `false` in the `bottom_right` entry of `gantry/homing_settings.json` and remove `bottom_right` from `endpoint_groups.y_max`. Keep `top_right` (GP13) installed and in that group. Rebuild the UF2 with the updated settings and use the matching JSON when flashing and verifying the image with motor power off.
 
 At the start of HOME, the Pico releases held switches one axis at a time before seeking the X and Y references. During HOME, the Pico stops step pulses immediately on a switch edge. An unexpected input must stay clear for the configured `unexpected_seek_glitch_ms` interval (5 ms by default) before motion resumes. Each resolved burst prints a `PICO HOMING` warning with the axis, phase, and switch names. Qualification lasts at most twice the interval without resetting the homing phase deadline. Persistent contacts, conflicting endpoints, and exhausted travel or time bounds still fail HOME. Set the interval to 0 to disable transient recovery. Rebuild and flash to apply changes.
+
+## Commission the scoreboard
+
+Use the gantry Pico and the teammate-verified wiring. J15 provides 3.3 V at the scoreboard, GP18 is RESET, GP19 is POWER, GP26 credits Robot, and GP27 credits Opponent. With motor power off, verify the J15 wiring and flash a diagnostic build with `scoreboard_power_adc` set to `null`. Both button lines stay in input mode in this build.
+
+Stop the launcher before using the read-only diagnostic. Take readings with the scoreboard off, on with both beams clear, and on with each beam held blocked.
+
+```sh
+python3 refactor-movement/movement.py scoreboard --port auto
+```
+
+Set `scoreboard_power_adc` in the deployed movement settings to an object with four measured 12-bit ADC cutoffs. Use `robot_off_edge` and `robot_on_edge` for GP26, and `opponent_off_edge` and `opponent_on_edge` for GP27. Each edge is the boundary nearest the gap between the two states. On a scoreboard that reads higher while off, the off edge is a minimum and the on edge is a maximum. Leave margin around the observed readings, including blocked beams. Keep the feature disabled if the readings overlap. The Pico requires both channels to agree for 100 ms before treating the power reading as stable.
+
+On the project table, both standby readings were about 4,000 counts, clear readings were 214–254, and blocked readings briefly reached 837–846. The commissioned table uses an off edge of 3,400 and an on edge of 1,500 on both channels. Measure again before using those cutoffs on another board.
+
+Rebuild with the commissioned settings and flash with motor power off. On the bench, verify one active-high 150 ms POWER pulse on a cold boot, no POWER pulse when the display is already confirmed on, and return to input after each pulse. When the display is confirmed on, the Pico resets it once on boot. A score of 9 stays visible for two seconds before the Pico presses RESET. A USB reconnect without a Pico reboot preserves the scores. During normal play the runner writes observed scores to `~/.local/state/ece459/scoreboard.jsonl` and prints the totals in the terminal.

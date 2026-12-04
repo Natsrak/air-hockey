@@ -7,5 +7,6 @@
   "park_timeout_s": 10,
   "recovery_timeout_s": 60,
   "limit_debounce_us": 2000,
+  "scoreboard_power_adc": null,
   "board": "rp2040:rp2040:rpipicow"
 }
