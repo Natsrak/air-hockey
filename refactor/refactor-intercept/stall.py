@@ -1,6 +1,7 @@
 """Detect sustained loss or repeated policy destinations during continuous play."""
-import math
 import random
+
+from air_hockey_control.planner import distance_xy
 
 
 class PuckStall:
@@ -23,7 +24,7 @@ class PuckStall:
         self.last_puck, self.last_seen = tuple(puck[:2]), stamp
         self.loss_handled = False
         if (self.stationary_at is None
-                or math.dist(self.last_puck, self.stationary_at) > self.TOLERANCE_M):
+                or distance_xy(self.last_puck, self.stationary_at) > self.TOLERANCE_M):
             self.stationary_at = self.last_puck
             self.repeat_handled = False
             self._clear_destinations()
@@ -31,7 +32,7 @@ class PuckStall:
     def request(self, destination, stamp):
         if self.last_seen != stamp or self.repeat_handled:
             return
-        if self.destination is None or math.dist(destination, self.destination) > self.TOLERANCE_M:
+        if self.destination is None or distance_xy(destination, self.destination) > self.TOLERANCE_M:
             self.destination, self.destination_since = tuple(destination), stamp
             self.repeated = False
         else:
