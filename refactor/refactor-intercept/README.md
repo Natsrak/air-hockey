@@ -8,18 +8,18 @@ bash run_continuous.sh
 
 Edit the launcher’s model path, serial port, camera, and session duration at the top of [run_continuous.sh](../run_continuous.sh). A model path in the script can be absolute or relative to the launcher. The model stays separate from the runtime and can be changed without rebuilding firmware. Use `bash run_continuous.sh validate` to check settings without opening devices. The live runner supports 8- and 12-input policies. Models requiring the 16-input `opponent_position_v1` schema are rejected before motion. Goal events and score counters remain zero in this runner.
 
-For normal RL play, the main launcher defaults to `continuous`. Use `--trigger-mode` or the launcher’s `TRIGGER_MODE` to select a mode explicitly. The JSON mode applies when running the Python entry point directly, supplying `--config`, running scored trials or Deterministic, or using `run_continuous_legacy.sh`. Modes that use a trigger position read `trigger_y_mm` from JSON or the launcher override.
+For normal RL and deterministic play, the main launcher defaults to `continuous`. Use `--trigger-mode` or the launcher’s `TRIGGER_MODE` to select a mode explicitly. The JSON mode applies when running the Python entry point directly, supplying `--config`, running scored trials, or using `run_continuous_legacy.sh`. Modes that use a trigger position read `trigger_y_mm` from JSON or the launcher override.
 
 | `trigger_mode` | When policy control starts |
 | --- | --- |
-| `continuous` | A reliably tracked puck anywhere in the eligible camera area starts RL control, including stationary and outgoing pucks. |
+| `continuous` | A reliably tracked puck anywhere in the eligible camera area starts control, including stationary and outgoing pucks. |
 | `crossing` | The puck arms beyond the trigger, then starts on an incoming crossing. |
 | `visible` | A reliable puck on the defensive side of both the trigger and return lines starts control. If the measured puck passes the return line toward the opponent’s half, the paddle returns to center. Requires continuous mode. |
 | `approach` | A measured incoming puck starts control anywhere in the eligible area. |
 
 For `match_2d_v4` exports, the live runner accepts the 12-input `goal_v1` contract and maps the two actions to X/Y targets. It runs the selected trigger mode and does not supply live score events.
 
-Continuous play keeps the model’s normal decision cadence and the 1D tracker’s near-paddle exclusion. When a brief tracking gap outlasts `tracking_grace_ms` or a predicted puck leaves the rink, the gantry finishes the motion already sent to the Pico and waits for a reliable measurement. The model resumes from the gantry’s current position. Startup and fault recovery still park.
+Continuous play keeps the controller’s normal decision cadence and the 1D tracker’s near-paddle exclusion. The paddle stays at its last target between moves. After one second without a reliable puck estimate, or one second of requests within 10 mm of the same destination while the puck also stays within 10 mm, the paddle waits for the current move to settle and moves to a random interior position away from the last puck fix. X-only models recover along the defensive line. A fresh puck fix rearms the loss trigger, and puck movement rearms the repeated-destination trigger. The console reports each recovery. Startup and fault recovery still park.
 
 The launcher sets its listed options explicitly. Other settings, including tracking grace and goal-directed speed, come from `settings.json`. To use only JSON settings, call `python3 refactor-intercept/intercept.py` from the root and set `execute` in that file. With `execute` off, the runner uses a virtual stationary mallet and leaves the serial port closed. Relative model paths in JSON are resolved beside that JSON file. Workspace clamping is available for 2D policies and applies to execution targets while retaining trained observation and action scaling. `seconds: 0` allows continuous sessions until Ctrl+C. Keep `log` set to `null` for terminal-only output. Set `PRINT_DECISIONS="true"` in the launcher to see every policy decision.
 
@@ -123,9 +123,9 @@ the rail keepout and allowed gantry workspace, then set `geometry_verified` to
 `true` in the deployed configuration. Use `DETERMINISTIC_CONFIG=/path/to/file.json`
 to select a separate verified file. Camera-only validation leaves serial closed.
 After checking timed decisions on the Jetson, start a powered session with
-`CONTROLLER=deterministic bash run_continuous.sh`. For Deterministic, visible mode starts planning on a reliably tracked incoming
-puck anywhere in view. It also stages and strikes stalled pucks in the
-defensive area. The touchscreen selects this mode when launching Deterministic.
+`CONTROLLER=deterministic bash run_continuous.sh`. The touchscreen uses the same
+continuous default. Choose `--trigger-mode visible` for trial-based play that
+starts on incoming pucks anywhere in view and stages stalled pucks in the defensive area.
 Deterministic parks at Y = 100 mm by default. Set `defense_y_mm` in an existing
 hardware configuration to update its parking position. Stalled-puck detection
 uses 200 ms of position stability to tolerate camera velocity jitter.
@@ -134,9 +134,9 @@ The Jetson terminal labels queued decisions as `stage`, `goal_strike`, or
 Pico accepted a strike trajectory.
 
 If planning runs out of time for a camera frame, the runner logs
-`deterministic_plan_skipped` and tries the next fresh observation in the same
-trial. For the rest of that trial it aims at the center of the goal opening
-while continuing to consider direct and bank shots.
+`deterministic_plan_skipped` and tries the next fresh observation. It aims at
+the center of the goal opening until the next trial or continuous-play stall
+recovery, while continuing to consider direct and bank shots.
 
 Set `CONTROLLER=rl MODEL=/path/to/model.npz` to select an RL model. The touchscreen
 launcher can pass those same environment variables. See the

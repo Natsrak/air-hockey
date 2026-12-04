@@ -16,7 +16,7 @@ bash run_continuous.sh
 
 For a device-free configuration check, run `bash run_continuous.sh validate`. Normal startup checks CONFIG and the workspace, homes, calibrates in the home corner, applies the model limits, and parks. The terminal shows startup progress, trial transitions, move acknowledgements, and faults. The launcher creates no log files with the shipped settings. Press Ctrl+C to request STOP.
 
-During normal RL play the model reacts as long as the tracker supplies a usable puck estimate. The gantry finishes its current move when tracking expires and resumes model control when the puck is reliably tracked again. To run the previous launcher behavior, use `bash run_continuous_legacy.sh`. To pick another mode from the main launcher, pass `--trigger-mode` or set `TRIGGER_MODE` in the launcher. See the [interception README](refactor-intercept/README.md) for mode details.
+During normal RL or deterministic play, the controller starts on a reliable puck estimate and stays at the last target between moves. After sustained tracking loss or repeated destinations with a stationary puck, the paddle makes one random recovery move away from the last puck fix. Use `bash run_continuous_legacy.sh` for the previous launcher behavior. To pick another mode from the main launcher, pass `--trigger-mode` or set `TRIGGER_MODE` in the launcher. See the [interception README](refactor-intercept/README.md) for mode details.
 
 ## Configuration
 
@@ -60,7 +60,7 @@ The updated Pico sketch lets automatic STOP requests preserve a limit HOME even 
 
 | Fault | Existing source behavior | Refactored behavior |
 | --- | --- | --- |
-| Missing or ambiguous puck | The runner uses tracking grace and can return to center after losing a trial in continuous mode. | Preserve this behavior and count repeated losses. |
+| Missing or ambiguous puck | The runner uses tracking grace and can return to center after losing a trial. | In continuous play, use one random recovery move after sustained loss and resume on a reliable puck estimate. |
 | Camera read failure, replaced capture, changed geometry, or stale frame | The runner raises on capture change or frame age above 120 ms, including frames that become stale during processing. | End the trial, pause policy moves, and recalibrate on capture or geometry changes. |
 | Known planner rejection | A matching `no_solution`, `out_of_bounds`, `too_fast`, `too_hard`, `bad_time`, or `too_late` clears the pending move. The previous accepted trajectory remains active. | Preserve the accepted trajectory and summarize repeated rejections. |
 | Lost MOVE acknowledgement, incomplete protocol sequence, stale telemetry, or malformed serial frame | The controller worker records an error, exits, and attempts STOP. DONE or PREEMPTED before ACCEPTED also fails the worker. | Report telemetry age and pending ID. Drop the interrupted move, attempt STOP, and require fresh idle, homed telemetry before parking. |

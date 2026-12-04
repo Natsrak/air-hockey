@@ -100,8 +100,6 @@ def launch(launcher, selection, demo):
         cwd = None
     else:
         command = ["bash", str(launcher)]
-        if selection.model is None:
-            command.extend(("--trigger-mode", "visible"))
         cwd = str(launcher.parent)
 
     print(f"Launching {selection.name}", flush=True)

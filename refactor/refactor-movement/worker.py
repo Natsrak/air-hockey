@@ -201,14 +201,23 @@ class Controller:
                     and abs(self.y_reference.target-y) < .00001
                     and abs(mallet[2]) <= .00001 and abs(mallet[3]) <= .00001)
 
-    def search_forward(self, distance_m, duration):
-        """Queue one slow, rest-to-rest move toward +Y from fresh idle telemetry."""
+    def idle_position(self, now):
+        """Return the gantry position only after the worker and Pico have settled."""
         with self.lock:
-            (x, y, vx, vy), _ = self.snapshot(self.clock())
+            (x, y, vx, vy), _ = self.snapshot(now)
             if (self.pending is not None or self.queued is not None
                     or self.state.get('moving') is not False or 'move_id' in self.state
                     or self.state_at <= self.accepted_at or abs(vx) > 1e-5 or abs(vy) > 1e-5):
                 return None
+            return x, y
+
+    def search_forward(self, distance_m, duration):
+        """Queue one slow, rest-to-rest move toward +Y from fresh idle telemetry."""
+        with self.lock:
+            position = self.idle_position(self.clock())
+            if position is None:
+                return None
+            x, y = position
             lo, hi = self.meta['y_min'], self.meta['y_max']
             if self.workspace:
                 lo = max(lo, self.workspace['ymin']/1000)

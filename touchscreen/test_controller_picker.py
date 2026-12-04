@@ -17,13 +17,13 @@ def test_builtin_available_with_empty_or_missing_model_folder(tmp_path):
     assert choices[2].model == tmp_path / 'Deterministic.npz'
 
 
-def test_launch_selects_visible_mode_only_for_deterministic(tmp_path, monkeypatch):
+def test_launch_uses_default_play_modes_for_both_controllers(tmp_path, monkeypatch):
     monkeypatch.setenv('MODEL', 'stale.npz')
     monkeypatch.setenv('CONTROLLER', 'stale-mode')
     script = tmp_path / 'launch.sh'
     script.write_text('printf "%s\\n" "$CONTROLLER" "${MODEL-unset}" "$#" "$@"\n')
     model = tmp_path / 'a model.npz'
-    expected = [(picker.Selection(None), 'deterministic\nunset\n2\n--trigger-mode\nvisible\n'),
+    expected = [(picker.Selection(None), 'deterministic\nunset\n0\n'),
                 (picker.Selection(model), f'rl\n{model}\n0\n')]
     for selection, output in expected:
         process = picker.launch(script, selection, demo=False)

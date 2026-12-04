@@ -6,7 +6,7 @@ CONTROLLER="${CONTROLLER:-rl}"
 MODEL="${MODEL:-$HOME/models/xy_i05_seed202.npz}"
 PORT="${PICO_PORT:-auto}"  # Or set the gantry Pico's USB serial path.
 CAMERA="${CAMERA:-/dev/video0}"
-# Blank defaults normal RL play to continuous. Other runs use settings.json.
+# Blank defaults normal play to continuous. Scored runs use settings.json.
 TRIGGER_MODE=""  # continuous, crossing, approach, or visible
 TRIGGER_Y_MM=""
 GOAL_DIRECTED_SPEED_M_S=""  # Blank uses JSON. Set 0.2 to aim at goal, or 0 to disable.
@@ -40,7 +40,7 @@ case "$CONTROLLER" in
     *) printf 'CONTROLLER must be rl or deterministic.\n' >&2; exit 2 ;;
 esac
 
-options=(--seconds "$SECONDS_TO_RUN"
+options=(--seconds "$SECONDS_TO_RUN" --continuous-play-default
     --port "$PORT" --source "$CAMERA")
 if [[ -n "$TRIGGER_MODE" ]]; then
     options+=(--trigger-mode "$TRIGGER_MODE")
@@ -52,7 +52,6 @@ if [[ "$CONTROLLER" == rl && -n "$GOAL_DIRECTED_SPEED_M_S" ]]; then
     options+=(--goal-directed-speed-m-s "$GOAL_DIRECTED_SPEED_M_S")
 fi
 if [[ "$CONTROLLER" == rl ]]; then
-    options+=(--continuous-play-default)
     case "$CAMERA_INTERCEPT_TIMING" in
         '') ;;
         true) options+=(--camera-intercept-timing) ;;

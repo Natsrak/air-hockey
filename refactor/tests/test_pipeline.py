@@ -22,6 +22,7 @@ sys.path.insert(0, str(ROOT / 'refactor-intercept'))
 import intercept
 from transport import SerialGantry
 from worker import Controller
+from stall import PuckStall, recovery_target
 from tools.compare_trajectories import compare
 
 
@@ -364,6 +365,121 @@ class PipelineTests(unittest.TestCase):
                                  settings, None, lambda **event: events.append(event), 10.11, 10.)
         self.assertAlmostEqual(observe.call_args.args[-1], policy.meta['defense_y'] + .100)
         self.assertEqual([event['event'] for event in events], ['shot_started', 'decision', 'decision'])
+
+    def test_continuous_loss_recovery_waits_for_idle_and_rearms_for_both_controllers(self):
+        corner = [.10, .58]
+        readings = [None]*22 + [corner]*4 + [None]*28 + [corner]*4 + [None]*28 + [corner]*4
+        for mode in ('rl', 'deterministic'):
+            with self.subTest(controller=mode):
+                argv = ['intercept.py', '--controller', mode, '--trigger-mode', 'continuous']
+                with patch.object(sys, 'argv', argv):
+                    args = intercept.parse_args()
+                policy, settings, _, _ = intercept.configure(args)
+                policy.meta.update(episode_seconds=.12, control_period=.04)
+                frames = iter(readings)
+                camera = SimpleNamespace(received=0., max_age_s=.12)
+
+                def read(divisor):
+                    camera.received += .05
+                    return next(frames)
+
+                camera.read = read
+                execution = dict(policy.meta, y_min=.2)
+                controller = unittest.mock.Mock(workspace=WORKSPACE)
+                controller.drain_events.return_value = []
+                controller.snapshot.return_value = ((.30, .35, 0., 0.), None)
+                controller.idle_position.side_effect = lambda t: (.30, .35) if t >= 2.48 else None
+                controller.settled_at.side_effect = lambda target, t: t >= 2.60
+                controller.target.return_value = True
+                events = []
+                if mode == 'deterministic':
+                    play = policy.play(execution)
+                    play.decide = unittest.mock.Mock(return_value=None)
+                else:
+                    play = None
+                with patch.object(intercept.time, 'monotonic', side_effect=lambda: camera.received), \
+                        patch.object(policy, 'play', return_value=play, create=True), \
+                        patch.object(intercept.vision, 'observe',
+                                     side_effect=lambda puck, *_: dict(puck_xy_m=puck)):
+                    intercept.run_trials(
+                        args, policy, execution, camera, {'matrix': np.eye(3)}, settings, controller,
+                        lambda event, **fields: events.append((event, camera.received, fields)),
+                        len(readings)*.05-.001, 10.,
+                    )
+                names = [name for name, _, _ in events]
+                self.assertEqual(names.count('shot_started'), 1)
+                self.assertEqual(names.count('stall_recovery_complete'), 2)
+                self.assertNotIn('returning_to_center', names)
+                self.assertNotIn('puck_search_started', names)
+                recoveries = [(stamp, fields) for name, stamp, fields in events if name == 'stall_recovery_queued']
+                self.assertEqual(len(recoveries), 2)
+                self.assertAlmostEqual(recoveries[0][0], 2.5)
+                for _, recovery in recoveries:
+                    self.assertEqual(recovery['reason'], 'puck_lost')
+                    x, y = recovery['target_m']
+                    hi_y = min(execution['y_max'], WORKSPACE['ymax']/1000)
+                    self.assertGreater(x, (execution['x_min']+execution['x_max'])/2)
+                    self.assertLess(x, min(execution['x_max'], WORKSPACE['xmax']/1000))
+                    self.assertGreater(y, execution['y_min'])
+                    self.assertLess(y, (execution['y_min']+hi_y)/2)
+                if play:
+                    self.assertGreater(play.decide.call_count, 2)
+                    self.assertTrue(all(call.args[5] == 1.5 for call in play.decide.call_args_list))
+
+    def test_repeat_stall_counts_requests_suppressed_by_controller(self):
+        with patch.object(sys, 'argv', ['intercept.py', '--trigger-mode', 'continuous']):
+            args = intercept.parse_args()
+        policy, settings, _, _ = intercept.configure(args)
+        camera = SimpleNamespace(received=0., max_age_s=.12)
+
+        def read(divisor):
+            camera.received += .05
+
+        camera.read = read
+        controller = unittest.mock.Mock(workspace=WORKSPACE)
+        controller.drain_events.return_value = []
+        controller.snapshot.return_value = ((.30, .35, 0., 0.), None)
+        controller.idle_position.return_value = (.30, .35)
+        controller.settled_at.return_value = True
+        same_target = [.12, .22]
+        controller.target.side_effect = lambda target, **options: target != same_target
+        events = []
+        with patch.object(intercept.time, 'monotonic', side_effect=lambda: camera.received), \
+                patch.object(policy, 'target', return_value=same_target), \
+                patch.object(intercept.vision, 'observe', return_value=dict(puck_xy_m=[.10, .22])):
+            intercept.run_trials(args, policy, policy.meta, camera, {'matrix': np.eye(3)},
+                                 settings, controller, lambda event, **kw: events.append((event, kw)), 3., 10.)
+        self.assertTrue(all(not info['queued'] for event, info in events if event == 'decision'))
+        [recovery] = [info for event, info in events if event == 'stall_recovery_queued']
+        self.assertEqual(recovery['reason'], 'repeated_destination')
+        self.assertGreater(recovery['target_m'][0], policy.mid)
+
+    def test_repeat_stall_requires_stationary_puck_and_rearms_on_movement(self):
+        stall = PuckStall()
+        for i in range(12):
+            stamp = i/10
+            stall.observe((.10+i*.012, .3), stamp)
+            stall.request((.30, .30), stamp)
+            self.assertIsNone(stall.reason(stamp))
+        for start, puck in ((2., (.10, .3)), (5., (.12, .3))):
+            for i in range(12):
+                stamp = start+i/10
+                stall.observe(puck, stamp)
+                stall.request((.30+i*.0005, .30), stamp)
+            self.assertEqual(stall.reason(stamp), 'repeated_destination')
+            stall.handled('repeated_destination')
+            stall.observe(puck, stamp+.1)
+            self.assertIsNone(stall.reason(stamp+.1))
+
+    def test_one_dimensional_recovery_moves_along_the_defensive_line(self):
+        limits = dict(x_min=.02, x_max=.64, defense_y=.207645)
+        with patch('stall.random.uniform', side_effect=lambda lo, hi: (lo + hi)/2):
+            high_x = recovery_target((.12, .4), limits, WORKSPACE, is_2d=False)
+            low_x = recovery_target((.58, .4), limits, WORKSPACE, is_2d=False)
+        self.assertLess(WORKSPACE['xmin']/1000, low_x)
+        self.assertLess(low_x, .33)
+        self.assertLess(.33, high_x)
+        self.assertLess(high_x, WORKSPACE['xmax']/1000)
 
     def test_tracking_loss_discards_only_the_unsent_target(self):
         peer = SerialPeer()

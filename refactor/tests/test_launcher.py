@@ -21,7 +21,9 @@ MODEL = SOURCE.parents[1] / 'decision_making/hardware/models/good/good_npz/CAMPA
     (SOURCE.name, 'rl', ['--benchmark'], 'visible'),
     (SOURCE.name, 'rl', ['--score-source=scoreboard:source'], 'visible'),
     (SOURCE.name, 'rl', ['--config', str(SOURCE.parent / 'refactor-intercept/settings.json')], 'visible'),
-    (SOURCE.name, 'deterministic', [], 'visible'),
+    (SOURCE.name, 'deterministic', [], 'continuous'),
+    (SOURCE.name, 'deterministic', ['--benchmark'], 'visible'),
+    (SOURCE.name, 'deterministic', ['--trigger-mode', 'visible'], 'visible'),
 ])
 def test_launcher_validation_selects_expected_mode(script, controller, options, mode):
     env = dict(os.environ, MODEL=str(MODEL), CONTROLLER=controller,
@@ -35,7 +37,7 @@ def test_launcher_validation_selects_expected_mode(script, controller, options, 
 
 
 @pytest.mark.parametrize(('controller', 'options'), [
-    ('deterministic', []),
+    ('deterministic', ['--benchmark']),
     ('rl', ['--benchmark']),
     ('rl', ['--no-continuous']),
 ])
@@ -47,7 +49,7 @@ def test_explicit_continuous_play_rejects_incompatible_runs(controller, options)
         env=env, capture_output=True, text=True,
     )
     assert result.returncode == 1
-    assert 'Continuous play requires continuous RL control without scored trials' in result.stderr
+    assert 'Continuous play requires continuous mode without scored trials' in result.stderr
 
 
 def test_older_settings_launch_rl_and_deterministic(tmp_path):

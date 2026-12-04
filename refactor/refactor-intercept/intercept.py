@@ -20,6 +20,7 @@ sys.path.extend(str(ROOT / name) for name in ('refactor-vision', 'refactor-movem
 import homing
 import movement
 from policy import Policy, PuckTracker, PuckCoast
+from stall import PuckStall, recovery_target
 from trajectory_video import VideoRecorder
 import vision
 from worker import Controller, MotionFault
@@ -141,6 +142,8 @@ def run_trials(args, policy, execution, camera, profile, settings, controller, e
     trial_horizon = args.trial_seconds if score else m['episode_seconds']
     search_sent = False
     armed = False
+    stall = PuckStall() if args.continuous_play and controller else None
+    recovery_move = recovery_started = None
     next_decision = start
     planning_budget = min(.075, .60 * watchdog_s)
     center_goal_only = False
@@ -161,6 +164,11 @@ def run_trials(args, policy, execution, camera, profile, settings, controller, e
         if controller:
             controller.check()
             for event in controller.drain_events():
+                if event['event'] == 'move_rejected' and recovery_move is not None:
+                    recovery_xy = recovery_move if policy.is_2d else (recovery_move, execution['defense_y'])
+                    if recovery_xy == (event['target_x_m'], event['target_y_m']):
+                        emit('stall_recovery_rejected', target_m=recovery_move, reason=event['reason'])
+                        recovery_move = None
                 if play:
                     if event['event'] in ('move_rejected', 'camera_timing_skipped'):
                         play.rejected()
@@ -225,14 +233,41 @@ def run_trials(args, policy, execution, camera, profile, settings, controller, e
         now = time.monotonic()
         if now-received > camera.max_age_s:
             raise CameraFault('Puck observation became stale during processing')
-        if args.continuous_play and puck is None:
-            if coast.last is not None:
-                if controller:
+        if args.continuous_play:
+            if puck is None and coast.last is not None:
+                if controller and recovery_move is None:
                     controller.discard_unsent_target()
                 coast = PuckCoast(args.tracking_grace_ms/1000.)
                 next_decision = now
                 emit(event='puck_tracking_lost', tracking_age_ms=tracking_age*1000, **video_source())
-            continue
+            if stall:
+                stall.observe(measured_puck, received)
+                if recovery_move is not None:
+                    if not controller.settled_at(recovery_move, now):
+                        if now - recovery_started >= park_timeout:
+                            raise MotionFault('Stall recovery move timed out')
+                        continue
+                    emit('stall_recovery_complete', target_m=recovery_move)
+                    recovery_move = None
+                reason = stall.reason(received)
+                if shot_start is not None and reason:
+                    if controller.idle_position(now) is not None:
+                        target = recovery_target(stall.last_puck, execution, controller.workspace, policy.is_2d)
+                        if target is None:
+                            stall.handled(reason)
+                            emit('stall_recovery_unavailable', reason=reason)
+                        elif controller.target(target):
+                            recovery_move, recovery_started = target, now
+                            stall.handled(reason)
+                            next_decision = now
+                            center_goal_only = False
+                            if play:
+                                play.reset()
+                            emit('stall_recovery_queued', reason=reason, target_m=target,
+                                 last_puck_m=stall.last_puck, **video_source())
+                    continue
+            if puck is None:
+                continue
         if shot_start is not None and puck is None:
             if (not play and args.control_when_visible and policy.is_2d and controller and args.occlusion_search_mm
                     and tracking_age is not None and tracking_age >= args.tracking_grace_ms/1000):
@@ -345,9 +380,9 @@ def run_trials(args, policy, execution, camera, profile, settings, controller, e
                             # Leave time for the final collision check and the serial worker.
                             plan_until = min(now + planning_budget, fresh_until - .010)
                             try:
+                                horizon = 1.5 if args.continuous_play else min(1.5, trial_horizon - elapsed)
                                 decision = play.decide(measured_puck, mallet, received, now,
-                                                       lead + planning_reserve,
-                                                       min(1.5, trial_horizon - elapsed), settled,
+                                                       lead + planning_reserve, horizon, settled,
                                                        deadline=plan_until, center_only=center_goal_only)
                                 if time.monotonic() >= plan_until:
                                     raise PlanningTimeout()
@@ -362,7 +397,8 @@ def run_trials(args, policy, execution, camera, profile, settings, controller, e
                                 continue
                             finished = time.monotonic()
                             log_deterministic_decision(decision, play, controller, args, now, received,
-                                                       finished, measured_puck, emit, fresh_until=fresh_until)
+                                                       finished, measured_puck, emit, fresh_until=fresh_until,
+                                                       on_request=stall.request if stall else None)
                         continue
                     observation = policy.observation(puck, mallet, reference, elapsed)
                     inference_start = time.monotonic()
@@ -403,8 +439,12 @@ def run_trials(args, policy, execution, camera, profile, settings, controller, e
                         move_options = dict(move_options, decision_id=trace['decision_id'])
                         if 'timing_skipped' not in timing:
                             trace['queue_requested_monotonic_s'] = time.monotonic()
-                    queued = (controller.target(target, **move_options)
-                              if controller and 'timing_skipped' not in timing else False)
+                    queued = False
+                    if controller and 'timing_skipped' not in timing:
+                        if stall:
+                            stall.request(target[:2] if policy.is_2d else (target, execution['defense_y']),
+                                          received)
+                        queued = controller.target(target, **move_options)
                     entry = dict(event='decision', monotonic_s=now, elapsed_s=elapsed,
                                  target_clamped=target != requested_target,
                                  requested_target_m=requested_target,
@@ -422,7 +462,7 @@ def run_trials(args, policy, execution, camera, profile, settings, controller, e
 
 
 def log_deterministic_decision(decision, play, controller, args, now, received, finished, puck, emit,
-                               fresh_until=math.inf):
+                               fresh_until=math.inf, on_request=None):
     fields = dict(event='decision', controller='deterministic', monotonic_s=now,
                   planning_ms=(finished - now) * 1000, frame_age_ms=(now-received) * 1000,
                   queued=False, puck_stalled=play.is_stalled(received))
@@ -444,6 +484,8 @@ def log_deterministic_decision(decision, play, controller, args, now, received, 
                 if path is not None and clears_puck(path, finished - received + lead, duration,
                                                      legs, play.planner.table.contact_radius):
                     if time.monotonic() < fresh_until:
+                        if on_request:
+                            on_request(move.target, received)
                         fields['queued'] = controller.target((*move.target, *move.velocity),
                                                              arrival_deadline=deadline)
                     else:
@@ -452,6 +494,8 @@ def log_deterministic_decision(decision, play, controller, args, now, received, 
             # Pico reserves a few milliseconds to hand off before starting the cubic.
             duration = move.duration + .005
             if controller:
+                if on_request:
+                    on_request(move.target, received)
                 fields['queued'] = controller.target((*move.target, *move.velocity),
                                                      arrival_duration=duration)
         if fields['queued']:
@@ -484,6 +528,8 @@ class Diagnostics:
         'pico_reconnect_uptime',
         'automatic_rehome', 'automatic_rehome_complete', 'puck_search_started',
         'puck_search_reacquired', 'score_source_error', 'trial_score', 'deterministic_plan_skipped',
+        'stall_recovery_queued', 'stall_recovery_complete', 'stall_recovery_rejected',
+        'stall_recovery_unavailable',
     }
 
     def __init__(self, path, print_decisions, paddle_only=False):
@@ -617,9 +663,7 @@ def configure(args):
         value = getattr(args, key)
         if type(value) not in (float, int) or not math.isfinite(value):
             raise ValueError(f'interception.{key} must be numeric and finite')
-    supports_continuous_play = (
-        args.controller == 'rl' and args.continuous and not (args.benchmark or args.score_source)
-    )
+    supports_continuous_play = args.continuous and not (args.benchmark or args.score_source)
     if args.trigger_mode is None:
         args.trigger_mode = ('continuous' if use_launcher_default and supports_continuous_play
                              else settings['trigger_mode'])
@@ -627,7 +671,7 @@ def configure(args):
         raise ValueError('trigger_mode must be continuous, crossing, visible, or approach')
     args.continuous_play = args.trigger_mode == 'continuous'
     if args.continuous_play and not supports_continuous_play:
-        raise ValueError('Continuous play requires continuous RL control without scored trials')
+        raise ValueError('Continuous play requires continuous mode without scored trials')
     args.control_when_visible = args.trigger_mode == 'visible'
     args.start_on_approach = args.trigger_mode == 'approach'
     if args.control_when_visible and not args.continuous:

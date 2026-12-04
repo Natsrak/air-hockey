@@ -80,7 +80,7 @@ font already on the panel. Set `--font` to its font ID if needed. The panel
 should be controlled by one picker or touch test process at a time.
 
 An existing picker can add the same built-in entry by starting the launcher
-with `CONTROLLER=deterministic` and `--trigger-mode visible`, without passing a model path. For an RL entry, use
+with `CONTROLLER=deterministic`. For an RL entry, use
 `CONTROLLER=rl` and `MODEL=/path/to/model.npz`. The
 [deterministic runner instructions](../refactor/refactor-intercept/README.md#deterministic-controller)
 describe geometry verification and benchmark logging.
