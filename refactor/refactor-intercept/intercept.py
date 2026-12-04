@@ -29,6 +29,9 @@ from air_hockey_control.runtime import Deterministic
 from air_hockey_control.scoring import ScoreTrials, open_source
 
 
+STALL_RECOVERY_HOLD_S = .25
+
+
 class CameraFault(RuntimeError):
     pass
 
@@ -144,6 +147,7 @@ def run_trials(args, policy, execution, camera, profile, settings, controller, e
     armed = False
     stall = PuckStall() if args.continuous_play and controller else None
     recovery_move = recovery_started = None
+    recovery_hold_until = start
     next_decision = start
     planning_budget = min(.075, .60 * watchdog_s)
     center_goal_only = False
@@ -247,8 +251,11 @@ def run_trials(args, policy, execution, camera, profile, settings, controller, e
                         if now - recovery_started >= park_timeout:
                             raise MotionFault('Stall recovery move timed out')
                         continue
-                    emit('stall_recovery_complete', target_m=recovery_move)
+                    recovery_hold_until = now + STALL_RECOVERY_HOLD_S
+                    emit('stall_recovery_complete', target_m=recovery_move, hold_s=STALL_RECOVERY_HOLD_S)
                     recovery_move = None
+                if now < recovery_hold_until:
+                    continue
                 reason = stall.reason(received)
                 if shot_start is not None and reason:
                     if controller.idle_position(now) is not None:

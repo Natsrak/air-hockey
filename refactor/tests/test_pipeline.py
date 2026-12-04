@@ -440,7 +440,7 @@ class PipelineTests(unittest.TestCase):
         controller.drain_events.return_value = []
         controller.snapshot.return_value = ((.30, .35, 0., 0.), None)
         controller.idle_position.return_value = (.30, .35)
-        controller.settled_at.return_value = True
+        controller.settled_at.side_effect = lambda target, stamp: stamp >= 1.35
         same_target = [.12, .22]
         controller.target.side_effect = lambda target, **options: target != same_target
         events = []
@@ -453,6 +453,13 @@ class PipelineTests(unittest.TestCase):
         [recovery] = [info for event, info in events if event == 'stall_recovery_queued']
         self.assertEqual(recovery['reason'], 'repeated_destination')
         self.assertGreater(recovery['target_m'][0], policy.mid)
+        [arrival] = [info for event, info in events if event == 'stall_recovery_complete']
+        self.assertEqual(arrival['hold_s'], .25)
+        arrival_stamp = controller.settled_at.call_args.args[1]
+        arrival_index = next(i for i, (event, _) in enumerate(events) if event == 'stall_recovery_complete')
+        next_decision = next(info for event, info in events[arrival_index+1:] if event == 'decision')
+        self.assertGreaterEqual(next_decision['monotonic_s'], arrival_stamp + .25)
+        self.assertLess(next_decision['monotonic_s'], arrival_stamp + .31)
 
     def test_repeat_stall_requires_stationary_puck_and_rearms_on_movement(self):
         stall = PuckStall()
