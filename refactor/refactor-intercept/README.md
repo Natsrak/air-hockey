@@ -149,7 +149,7 @@ feeds against the deterministic controller and one or more exported models.
 
 ```sh
 .venv/bin/python -m decision_making.rl.benchmark_deterministic \
-  --model decision_making/hardware/models/good/xy_i05_seed202.npz \
+  --model decision_making/hardware/models/good/good_npz/CAMPAIGN_1/xy_i05_seed202.npz \
   --seeds 10 --output comparison.json
 ```
 

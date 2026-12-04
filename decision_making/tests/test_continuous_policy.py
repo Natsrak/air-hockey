@@ -247,7 +247,7 @@ def test_launcher(tmp_path):
     model = tmp_path/'my model.npz'
     model.touch()
     for arg, expected in [('./my model.npz', model), (str(model), model),
-                          ('interception_1d_banks.npz', script.parent/'models/interception_1d_banks.npz')]:
+                          ('interception_1d_banks.npz', script.parent/'models/bad/interception_1d_banks.npz')]:
         result = subprocess.run(['bash', str(script), arg, '--port', 'custom', '--seconds', '5'], cwd=str(tmp_path), env=env, text=True, capture_output=True)
         assert result.returncode == 0, result.stderr
         argv = result.stdout.splitlines()

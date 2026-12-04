@@ -250,27 +250,125 @@ SLURM logs are in the submission directory (`train_JOB.out`,
 `sweep_ARRAY_TASK.out`); trial output lives under `decision_making/runs/sweeps`.
 Use shared persistent storage with sufficient space for checkpoint/source copies.
 
-## Future self-play
+## Seed 402 full-rally self-play
 
-`self_play.sbatch` is an explicit launcher template, not a working self-play
-algorithm. It fails immediately unless `SELF_PLAY_MODULE` names an implemented
-Python module accepting `--device` and your additional CLI arguments.
+The learner inherits the Campaign 2 seed 402 actor, with a fresh critic and
+optimizer. Seed 401 and the original 402 are frozen. The two simulated mallets
+share one physics step. A four-rally schedule balances the learner's end and
+the serving end separately. Each start uses the viewer's 0.16 m/s wide serve
+from 22–34 cm inside the serving half.
 
-The existing two-mallet environment exposes four joint actions and a
-robot-perspective reward. A single PPO agent controlling all four outputs can
-learn to make the opponent cooperate. Before using this launcher, implement:
+Every task uses the same rewards:
 
-- A robot-only two-action wrapper that obtains opponent actions from a frozen
-  policy, with explicit opponent observations and coordinate/action transforms.
-- An opponent snapshot pool and sampling schedule, with no opponent gradient
-  updates during a robot rollout.
-- Training checkpoints containing opponent-pool metadata and sampling RNG state.
-- Evaluation against fixed opponents with win/draw/loss and goal-difference metrics.
+| Event | Learner reward |
+| --- | --- |
+| Goal scored or conceded | +10 / −10 |
+| Distinct learner contact | +0.03 |
+| First outgoing trajectory after a contact | Up to +0.20 with the existing goal-alignment curve |
+| Puck behind the learner's mallet in its half | −0.05/s |
+| Learner in the quarter nearest midfield | Linearly up to −0.10/s |
+| Learner deep in either back corner | Up to −0.10/s, ramped over the final 14 cm at the side and 18 cm at the end |
+| Puck stall anywhere or learner mallet stall in a back corner | −0.10/s once either clock passes 1 s |
 
-Once implemented, invoke `SELF_PLAY_MODULE=decision_making.rl.train_self_play
-sbatch decision_making/cluster/self_play.sbatch ...`. That example module does
-not exist yet. Scripted-opponent `match_2d` training and transfer/scratch campaigns
-are available separately; see [MATCH_CAMPAIGNS.md](MATCH_CAMPAIGNS.md).
+The stall clock resets after 5 mm of puck displacement or 10 mm of mallet
+displacement. The mallet clock also resets outside the back corners. The stall
+rate is charged once when both stall. A goal or 2 s of stall terminates the
+rally. The 10 s time limit truncates it and PPO bootstraps the final observation.
+
+The screening array is **192 tasks** (two frozen opponents × eight combinations
+of learning rate, discount and exploration standard deviation × 12 training
+seeds). Each gets 262,144 learner steps, with evaluation every 65,536 steps.
+Selection ranks recipes by their mean screening goal differential across
+replicates and advances the best eligible checkpoint from up to four distinct
+recipes per opponent. Eligibility requires greater than 95% contact in each
+slow-feed band. Each continuation restores the promoted checkpoint and stops
+after five evaluations without an eligible gain of 0.03 goals per rally.
+An interrupted or walltime-limited task can be resubmitted with the same stage,
+array index and output path. It restores PPO state at the last checkpoint and
+starts a fresh rally.
+
+Final evaluation uses independent full rallies against both original frozen
+opponents, with sides and serves balanced. The slow-shot guardrail reuses the
+360 slow and very-slow feeds in the Campaign 2 held-out suite. Reports include
+goals scored and conceded, stalls, timeouts, shaped reward, and the tested
+checkpoint path and hash. The ranking declares a winner only when an eligible
+finalist beats original 402 on goal differential.
+
+Run the following from the repository root. The manifest command only writes a
+plan. Submit the arrays only when ready, and use a shared output path visible
+from every node. Check the account's partition and concurrency limits before
+choosing a throttle. The example uses the project's `compsci` partition, with
+one CPU rollout worker per task.
+
+```bash
+OUT=/path/to/shared/self-play-402
+.venv/bin/python -m decision_making.rl.train_self_play manifest --output "$OUT"
+
+# First submit this array, then wait for all 192 screening results.
+sbatch --array=0-191%32 decision_making/cluster/self_play.sbatch screen --output "$OUT"
+
+# For a full eight-model shortlist. Adjust the ranges if selection reports fewer.
+.venv/bin/python -m decision_making.rl.train_self_play select --output "$OUT"
+sbatch --array=0-7 decision_making/cluster/self_play.sbatch continue --output "$OUT"
+
+# After continuation completes, evaluate the original 402 and all finalists.
+sbatch --array=0-8 decision_making/cluster/self_play.sbatch final --output "$OUT"
+
+# After final evaluation completes.
+.venv/bin/python -m decision_making.rl.train_self_play rank --output "$OUT"
+```
+
+## Task 185 corner-recovery self-play
+
+Use `--campaign task185` to start every learner from the original screening
+checkpoint for task 185. The learner uses a fresh critic and exploration state,
+and plays only frozen task 185. The same eight PPO settings from the seed 402
+sweep run with 24 training seeds each. Screening steps, evaluation intervals,
+checkpoint resumption and continuation patience carry over.
+
+Training and `view_policy --self_play` share the same rally environment. Starts
+are 65% regular serves, 12.5% side-rail feeds, 12.5% end-rail feeds and 10%
+stationary corner pucks. A side-rail feed travels parallel to a side wall on the
+learner's half. An end-rail feed starts between the center of the learner's
+goal and the chosen corner, just inside the end line, and travels sideways.
+Each moving feed chooses equally among the 0.12–0.30, 0.30–0.60, 0.60–1.40
+and 1.40–6.00 m/s speed bands. Stationary starts use the deepest legal diagonal
+position in the rounded corner. Corner and physical side are balanced in
+expectation during training. Evaluation uses paired seeds and an exact start mix.
+
+Goals are +10/−10 and the outgoing aim bonus is up to +0.20. The learner pays
+−0.10/s while the puck is behind it on its own half, up to −0.10/s in the third
+nearest midfield and up to −0.50/s deep in its own corner, even while retrieving
+the puck. A near-motionless learner in its own corner costs −0.50/s after one
+second and ends the rally with an additional −7 at two seconds. Only mallet
+stalls count. An opponent corner stall truncates the rally with zero added
+penalty, and the learner keeps its rollout and bootstraps the final observation.
+A goal takes priority on the same tick, then a learner stall, then an opponent
+stall. The 10-second cap is unchanged.
+
+Use a fresh, shared output directory. The frozen baseline job supplies the
+screening and final stall rates. Eligibility requires strictly fewer learner
+stalls on the matching evaluation set and greater than 95% contact in each
+slow-shot band. Opponent stalls are reported separately as truncations. Among
+eligible checkpoints, select by goal differential. Advance up to one per PPO
+setting, then compare finalists and original 185 on the independent final set.
+
+```bash
+OUT=/path/to/shared/self-play-185
+.venv/bin/python -m decision_making.rl.train_self_play manifest --campaign task185 --output "$OUT"
+
+# Submit only after inspecting the local viewer and approving the sweep.
+BASE=$(sbatch --parsable --array=0 decision_making/cluster/self_play.sbatch baseline --campaign task185 --output "$OUT")
+sbatch --dependency="afterok:${BASE%%;*}" --array=0-191 decision_making/cluster/self_play.sbatch screen --campaign task185 --output "$OUT"
+
+# After screening. Adjust the array ranges if fewer than eight candidates qualify.
+.venv/bin/python -m decision_making.rl.train_self_play select --campaign task185 --output "$OUT"
+sbatch --array=0-7 decision_making/cluster/self_play.sbatch continue --campaign task185 --output "$OUT"
+
+# After continuation.
+sbatch --array=0-8 decision_making/cluster/self_play.sbatch final --campaign task185 --output "$OUT"
+.venv/bin/python -m decision_making.rl.train_self_play rank --campaign task185 --output "$OUT"
+```
 
 ## Staged transfer campaigns
 

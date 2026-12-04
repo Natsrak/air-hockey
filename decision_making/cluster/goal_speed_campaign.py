@@ -9,7 +9,7 @@ from .experiments import REPO, checksum, code_fingerprint, initialization, read,
 
 
 WORKFLOW = 'goal-speed-fine-tune'
-PARENT_DIRECTORY = REPO / 'decision_making/hardware/models/good_pt'
+PARENT_DIRECTORY = REPO / 'decision_making/hardware/models/good/good_pt/CAMPAIGN_2'
 PARENT_TEMPLATE = 'xy_campaign2_ppo00_original_reward_seed{seed}.pt'
 PARENT_HASHES = {
     401: 'f7c0618fdfddc075ff839d6bdd2cf68768efb59542c162bf2f4f023b655161cb',

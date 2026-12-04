@@ -9,7 +9,7 @@
   },
   "source": {
     "mode": "transfer",
-    "source": "decision_making/hardware/models/good_pt/xy_first_contact_placement_seed103.pt",
+    "source": "decision_making/hardware/models/good/good_pt/CAMPAIGN_1/xy_first_contact_placement_seed103.pt",
     "source_sha256": "cdd182e70eafdfc293247035d081af79e464c985e421282a17283812e4fb1b2e",
     "reset_exploration": true
   },

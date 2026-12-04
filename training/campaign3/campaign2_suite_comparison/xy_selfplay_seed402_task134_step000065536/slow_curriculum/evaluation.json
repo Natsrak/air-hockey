@@ -1,0 +1,3543 @@
+{
+  "format_version": 1,
+  "suite": [
+    {
+      "seed": 92040000,
+      "scenario": "fast",
+      "shot_type": "direct",
+      "fast_band": 2
+    },
+    {
+      "seed": 92040001,
+      "scenario": "slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040002,
+      "scenario": "ordinary",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040003,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040004,
+      "scenario": "slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040005,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040006,
+      "scenario": "fast",
+      "shot_type": "direct",
+      "fast_band": 1
+    },
+    {
+      "seed": 92040007,
+      "scenario": "ordinary",
+      "shot_type": "right_bank"
+    },
+    {
+      "seed": 92040008,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040009,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040010,
+      "scenario": "fast",
+      "shot_type": "direct",
+      "fast_band": 0
+    },
+    {
+      "seed": 92040011,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040012,
+      "scenario": "slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040013,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040014,
+      "scenario": "fast",
+      "shot_type": "right_bank",
+      "fast_band": 0
+    },
+    {
+      "seed": 92040015,
+      "scenario": "fast",
+      "shot_type": "left_bank",
+      "fast_band": 0
+    },
+    {
+      "seed": 92040016,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040017,
+      "scenario": "fast",
+      "shot_type": "right_bank",
+      "fast_band": 2
+    },
+    {
+      "seed": 92040018,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040019,
+      "scenario": "slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040020,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040021,
+      "scenario": "ordinary",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040022,
+      "scenario": "fast",
+      "shot_type": "left_bank",
+      "fast_band": 2
+    },
+    {
+      "seed": 92040023,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040024,
+      "scenario": "ordinary",
+      "shot_type": "left_bank"
+    },
+    {
+      "seed": 92040025,
+      "scenario": "fast",
+      "shot_type": "right_bank",
+      "fast_band": 0
+    },
+    {
+      "seed": 92040026,
+      "scenario": "slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040027,
+      "scenario": "slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040028,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040029,
+      "scenario": "slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040030,
+      "scenario": "ordinary",
+      "shot_type": "right_bank"
+    },
+    {
+      "seed": 92040031,
+      "scenario": "slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040032,
+      "scenario": "slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040033,
+      "scenario": "ordinary",
+      "shot_type": "left_bank"
+    },
+    {
+      "seed": 92040034,
+      "scenario": "ordinary",
+      "shot_type": "right_bank"
+    },
+    {
+      "seed": 92040035,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040036,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040037,
+      "scenario": "slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040038,
+      "scenario": "slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040039,
+      "scenario": "ordinary",
+      "shot_type": "left_bank"
+    },
+    {
+      "seed": 92040040,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040041,
+      "scenario": "fast",
+      "shot_type": "direct",
+      "fast_band": 0
+    },
+    {
+      "seed": 92040042,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040043,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040044,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040045,
+      "scenario": "slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040046,
+      "scenario": "fast",
+      "shot_type": "left_bank",
+      "fast_band": 0
+    },
+    {
+      "seed": 92040047,
+      "scenario": "slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040048,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040049,
+      "scenario": "fast",
+      "shot_type": "right_bank",
+      "fast_band": 1
+    },
+    {
+      "seed": 92040050,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040051,
+      "scenario": "slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040052,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040053,
+      "scenario": "ordinary",
+      "shot_type": "right_bank"
+    },
+    {
+      "seed": 92040054,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040055,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040056,
+      "scenario": "slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040057,
+      "scenario": "fast",
+      "shot_type": "right_bank",
+      "fast_band": 0
+    },
+    {
+      "seed": 92040058,
+      "scenario": "fast",
+      "shot_type": "right_bank",
+      "fast_band": 1
+    },
+    {
+      "seed": 92040059,
+      "scenario": "ordinary",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040060,
+      "scenario": "fast",
+      "shot_type": "left_bank",
+      "fast_band": 2
+    },
+    {
+      "seed": 92040061,
+      "scenario": "fast",
+      "shot_type": "right_bank",
+      "fast_band": 0
+    },
+    {
+      "seed": 92040062,
+      "scenario": "ordinary",
+      "shot_type": "left_bank"
+    },
+    {
+      "seed": 92040063,
+      "scenario": "fast",
+      "shot_type": "direct",
+      "fast_band": 0
+    },
+    {
+      "seed": 92040064,
+      "scenario": "slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040065,
+      "scenario": "ordinary",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040066,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040067,
+      "scenario": "ordinary",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040068,
+      "scenario": "fast",
+      "shot_type": "right_bank",
+      "fast_band": 0
+    },
+    {
+      "seed": 92040069,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040070,
+      "scenario": "ordinary",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040071,
+      "scenario": "fast",
+      "shot_type": "left_bank",
+      "fast_band": 0
+    },
+    {
+      "seed": 92040072,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040073,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040074,
+      "scenario": "slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040075,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040076,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040077,
+      "scenario": "fast",
+      "shot_type": "direct",
+      "fast_band": 0
+    },
+    {
+      "seed": 92040078,
+      "scenario": "fast",
+      "shot_type": "right_bank",
+      "fast_band": 0
+    },
+    {
+      "seed": 92040079,
+      "scenario": "ordinary",
+      "shot_type": "left_bank"
+    },
+    {
+      "seed": 92040080,
+      "scenario": "slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040081,
+      "scenario": "ordinary",
+      "shot_type": "right_bank"
+    },
+    {
+      "seed": 92040082,
+      "scenario": "ordinary",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040083,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040084,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040085,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040086,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040087,
+      "scenario": "slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040088,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040089,
+      "scenario": "ordinary",
+      "shot_type": "left_bank"
+    },
+    {
+      "seed": 92040090,
+      "scenario": "fast",
+      "shot_type": "left_bank",
+      "fast_band": 2
+    },
+    {
+      "seed": 92040091,
+      "scenario": "slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040092,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040093,
+      "scenario": "slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040094,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040095,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040096,
+      "scenario": "slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040097,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040098,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040099,
+      "scenario": "slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040100,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040101,
+      "scenario": "slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040102,
+      "scenario": "ordinary",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040103,
+      "scenario": "ordinary",
+      "shot_type": "right_bank"
+    },
+    {
+      "seed": 92040104,
+      "scenario": "slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040105,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040106,
+      "scenario": "fast",
+      "shot_type": "right_bank",
+      "fast_band": 2
+    },
+    {
+      "seed": 92040107,
+      "scenario": "fast",
+      "shot_type": "right_bank",
+      "fast_band": 2
+    },
+    {
+      "seed": 92040108,
+      "scenario": "ordinary",
+      "shot_type": "left_bank"
+    },
+    {
+      "seed": 92040109,
+      "scenario": "slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040110,
+      "scenario": "ordinary",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040111,
+      "scenario": "fast",
+      "shot_type": "direct",
+      "fast_band": 1
+    },
+    {
+      "seed": 92040112,
+      "scenario": "fast",
+      "shot_type": "right_bank",
+      "fast_band": 1
+    },
+    {
+      "seed": 92040113,
+      "scenario": "ordinary",
+      "shot_type": "right_bank"
+    },
+    {
+      "seed": 92040114,
+      "scenario": "slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040115,
+      "scenario": "ordinary",
+      "shot_type": "right_bank"
+    },
+    {
+      "seed": 92040116,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040117,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040118,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040119,
+      "scenario": "ordinary",
+      "shot_type": "right_bank"
+    },
+    {
+      "seed": 92040120,
+      "scenario": "slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040121,
+      "scenario": "ordinary",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040122,
+      "scenario": "slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040123,
+      "scenario": "slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040124,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040125,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040126,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040127,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040128,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040129,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040130,
+      "scenario": "fast",
+      "shot_type": "left_bank",
+      "fast_band": 0
+    },
+    {
+      "seed": 92040131,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040132,
+      "scenario": "fast",
+      "shot_type": "left_bank",
+      "fast_band": 1
+    },
+    {
+      "seed": 92040133,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040134,
+      "scenario": "slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040135,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040136,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040137,
+      "scenario": "ordinary",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040138,
+      "scenario": "slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040139,
+      "scenario": "ordinary",
+      "shot_type": "right_bank"
+    },
+    {
+      "seed": 92040140,
+      "scenario": "slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040141,
+      "scenario": "ordinary",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040142,
+      "scenario": "fast",
+      "shot_type": "direct",
+      "fast_band": 0
+    },
+    {
+      "seed": 92040143,
+      "scenario": "slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040144,
+      "scenario": "ordinary",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040145,
+      "scenario": "fast",
+      "shot_type": "left_bank",
+      "fast_band": 2
+    },
+    {
+      "seed": 92040146,
+      "scenario": "slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040147,
+      "scenario": "slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040148,
+      "scenario": "slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040149,
+      "scenario": "ordinary",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040150,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040151,
+      "scenario": "ordinary",
+      "shot_type": "right_bank"
+    },
+    {
+      "seed": 92040152,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040153,
+      "scenario": "slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040154,
+      "scenario": "fast",
+      "shot_type": "direct",
+      "fast_band": 0
+    },
+    {
+      "seed": 92040155,
+      "scenario": "slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040156,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040157,
+      "scenario": "ordinary",
+      "shot_type": "right_bank"
+    },
+    {
+      "seed": 92040158,
+      "scenario": "ordinary",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040159,
+      "scenario": "slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040160,
+      "scenario": "fast",
+      "shot_type": "left_bank",
+      "fast_band": 0
+    },
+    {
+      "seed": 92040161,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040162,
+      "scenario": "fast",
+      "shot_type": "direct",
+      "fast_band": 2
+    },
+    {
+      "seed": 92040163,
+      "scenario": "ordinary",
+      "shot_type": "left_bank"
+    },
+    {
+      "seed": 92040164,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040165,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040166,
+      "scenario": "fast",
+      "shot_type": "direct",
+      "fast_band": 0
+    },
+    {
+      "seed": 92040167,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040168,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040169,
+      "scenario": "slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040170,
+      "scenario": "ordinary",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040171,
+      "scenario": "fast",
+      "shot_type": "direct",
+      "fast_band": 0
+    },
+    {
+      "seed": 92040172,
+      "scenario": "slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040173,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040174,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040175,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040176,
+      "scenario": "ordinary",
+      "shot_type": "left_bank"
+    },
+    {
+      "seed": 92040177,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040178,
+      "scenario": "ordinary",
+      "shot_type": "left_bank"
+    },
+    {
+      "seed": 92040179,
+      "scenario": "slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040180,
+      "scenario": "slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040181,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040182,
+      "scenario": "slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040183,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040184,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040185,
+      "scenario": "fast",
+      "shot_type": "right_bank",
+      "fast_band": 2
+    },
+    {
+      "seed": 92040186,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040187,
+      "scenario": "fast",
+      "shot_type": "direct",
+      "fast_band": 1
+    },
+    {
+      "seed": 92040188,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040189,
+      "scenario": "fast",
+      "shot_type": "direct",
+      "fast_band": 1
+    },
+    {
+      "seed": 92040190,
+      "scenario": "slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040191,
+      "scenario": "ordinary",
+      "shot_type": "right_bank"
+    },
+    {
+      "seed": 92040192,
+      "scenario": "fast",
+      "shot_type": "right_bank",
+      "fast_band": 2
+    },
+    {
+      "seed": 92040193,
+      "scenario": "fast",
+      "shot_type": "direct",
+      "fast_band": 1
+    },
+    {
+      "seed": 92040194,
+      "scenario": "slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040195,
+      "scenario": "ordinary",
+      "shot_type": "left_bank"
+    },
+    {
+      "seed": 92040196,
+      "scenario": "slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040197,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040198,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040199,
+      "scenario": "ordinary",
+      "shot_type": "right_bank"
+    },
+    {
+      "seed": 92040200,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040201,
+      "scenario": "slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040202,
+      "scenario": "slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040203,
+      "scenario": "slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040204,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040205,
+      "scenario": "fast",
+      "shot_type": "direct",
+      "fast_band": 2
+    },
+    {
+      "seed": 92040206,
+      "scenario": "slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040207,
+      "scenario": "fast",
+      "shot_type": "direct",
+      "fast_band": 2
+    },
+    {
+      "seed": 92040208,
+      "scenario": "ordinary",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040209,
+      "scenario": "ordinary",
+      "shot_type": "left_bank"
+    },
+    {
+      "seed": 92040210,
+      "scenario": "fast",
+      "shot_type": "right_bank",
+      "fast_band": 0
+    },
+    {
+      "seed": 92040211,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040212,
+      "scenario": "fast",
+      "shot_type": "left_bank",
+      "fast_band": 0
+    },
+    {
+      "seed": 92040213,
+      "scenario": "ordinary",
+      "shot_type": "left_bank"
+    },
+    {
+      "seed": 92040214,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040215,
+      "scenario": "fast",
+      "shot_type": "right_bank",
+      "fast_band": 2
+    },
+    {
+      "seed": 92040216,
+      "scenario": "fast",
+      "shot_type": "left_bank",
+      "fast_band": 1
+    },
+    {
+      "seed": 92040217,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040218,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040219,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040220,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040221,
+      "scenario": "slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040222,
+      "scenario": "ordinary",
+      "shot_type": "right_bank"
+    },
+    {
+      "seed": 92040223,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040224,
+      "scenario": "ordinary",
+      "shot_type": "right_bank"
+    },
+    {
+      "seed": 92040225,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040226,
+      "scenario": "ordinary",
+      "shot_type": "left_bank"
+    },
+    {
+      "seed": 92040227,
+      "scenario": "ordinary",
+      "shot_type": "right_bank"
+    },
+    {
+      "seed": 92040228,
+      "scenario": "ordinary",
+      "shot_type": "left_bank"
+    },
+    {
+      "seed": 92040229,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040230,
+      "scenario": "ordinary",
+      "shot_type": "left_bank"
+    },
+    {
+      "seed": 92040231,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040232,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040233,
+      "scenario": "ordinary",
+      "shot_type": "right_bank"
+    },
+    {
+      "seed": 92040234,
+      "scenario": "ordinary",
+      "shot_type": "left_bank"
+    },
+    {
+      "seed": 92040235,
+      "scenario": "fast",
+      "shot_type": "right_bank",
+      "fast_band": 0
+    },
+    {
+      "seed": 92040236,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040237,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040238,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040239,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040240,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040241,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040242,
+      "scenario": "ordinary",
+      "shot_type": "right_bank"
+    },
+    {
+      "seed": 92040243,
+      "scenario": "slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040244,
+      "scenario": "ordinary",
+      "shot_type": "right_bank"
+    },
+    {
+      "seed": 92040245,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040246,
+      "scenario": "fast",
+      "shot_type": "left_bank",
+      "fast_band": 1
+    },
+    {
+      "seed": 92040247,
+      "scenario": "slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040248,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040249,
+      "scenario": "slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040250,
+      "scenario": "ordinary",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040251,
+      "scenario": "ordinary",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040252,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040253,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040254,
+      "scenario": "ordinary",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040255,
+      "scenario": "slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040256,
+      "scenario": "fast",
+      "shot_type": "left_bank",
+      "fast_band": 0
+    },
+    {
+      "seed": 92040257,
+      "scenario": "ordinary",
+      "shot_type": "left_bank"
+    },
+    {
+      "seed": 92040258,
+      "scenario": "ordinary",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040259,
+      "scenario": "slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040260,
+      "scenario": "ordinary",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040261,
+      "scenario": "ordinary",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040262,
+      "scenario": "slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040263,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040264,
+      "scenario": "ordinary",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040265,
+      "scenario": "slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040266,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040267,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040268,
+      "scenario": "fast",
+      "shot_type": "direct",
+      "fast_band": 2
+    },
+    {
+      "seed": 92040269,
+      "scenario": "slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040270,
+      "scenario": "ordinary",
+      "shot_type": "right_bank"
+    },
+    {
+      "seed": 92040271,
+      "scenario": "slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040272,
+      "scenario": "slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040273,
+      "scenario": "slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040274,
+      "scenario": "ordinary",
+      "shot_type": "left_bank"
+    },
+    {
+      "seed": 92040275,
+      "scenario": "fast",
+      "shot_type": "direct",
+      "fast_band": 1
+    },
+    {
+      "seed": 92040276,
+      "scenario": "ordinary",
+      "shot_type": "left_bank"
+    },
+    {
+      "seed": 92040277,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040278,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040279,
+      "scenario": "ordinary",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040280,
+      "scenario": "ordinary",
+      "shot_type": "right_bank"
+    },
+    {
+      "seed": 92040281,
+      "scenario": "slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040282,
+      "scenario": "fast",
+      "shot_type": "left_bank",
+      "fast_band": 1
+    },
+    {
+      "seed": 92040283,
+      "scenario": "ordinary",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040284,
+      "scenario": "fast",
+      "shot_type": "right_bank",
+      "fast_band": 1
+    },
+    {
+      "seed": 92040285,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040286,
+      "scenario": "ordinary",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040287,
+      "scenario": "slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040288,
+      "scenario": "ordinary",
+      "shot_type": "left_bank"
+    },
+    {
+      "seed": 92040289,
+      "scenario": "fast",
+      "shot_type": "left_bank",
+      "fast_band": 0
+    },
+    {
+      "seed": 92040290,
+      "scenario": "ordinary",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040291,
+      "scenario": "slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040292,
+      "scenario": "slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040293,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040294,
+      "scenario": "slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040295,
+      "scenario": "fast",
+      "shot_type": "left_bank",
+      "fast_band": 2
+    },
+    {
+      "seed": 92040296,
+      "scenario": "fast",
+      "shot_type": "direct",
+      "fast_band": 0
+    },
+    {
+      "seed": 92040297,
+      "scenario": "slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040298,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040299,
+      "scenario": "slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040300,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040301,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040302,
+      "scenario": "slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040303,
+      "scenario": "slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040304,
+      "scenario": "slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040305,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040306,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040307,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040308,
+      "scenario": "slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040309,
+      "scenario": "slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040310,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040311,
+      "scenario": "fast",
+      "shot_type": "direct",
+      "fast_band": 2
+    },
+    {
+      "seed": 92040312,
+      "scenario": "ordinary",
+      "shot_type": "right_bank"
+    },
+    {
+      "seed": 92040313,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040314,
+      "scenario": "fast",
+      "shot_type": "right_bank",
+      "fast_band": 2
+    },
+    {
+      "seed": 92040315,
+      "scenario": "fast",
+      "shot_type": "direct",
+      "fast_band": 1
+    },
+    {
+      "seed": 92040316,
+      "scenario": "ordinary",
+      "shot_type": "right_bank"
+    },
+    {
+      "seed": 92040317,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040318,
+      "scenario": "slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040319,
+      "scenario": "ordinary",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040320,
+      "scenario": "ordinary",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040321,
+      "scenario": "fast",
+      "shot_type": "left_bank",
+      "fast_band": 0
+    },
+    {
+      "seed": 92040322,
+      "scenario": "fast",
+      "shot_type": "direct",
+      "fast_band": 2
+    },
+    {
+      "seed": 92040323,
+      "scenario": "slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040324,
+      "scenario": "slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040325,
+      "scenario": "slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040326,
+      "scenario": "fast",
+      "shot_type": "left_bank",
+      "fast_band": 1
+    },
+    {
+      "seed": 92040327,
+      "scenario": "ordinary",
+      "shot_type": "left_bank"
+    },
+    {
+      "seed": 92040328,
+      "scenario": "ordinary",
+      "shot_type": "right_bank"
+    },
+    {
+      "seed": 92040329,
+      "scenario": "ordinary",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040330,
+      "scenario": "ordinary",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040331,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040332,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040333,
+      "scenario": "ordinary",
+      "shot_type": "left_bank"
+    },
+    {
+      "seed": 92040334,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040335,
+      "scenario": "slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040336,
+      "scenario": "slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040337,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040338,
+      "scenario": "ordinary",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040339,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040340,
+      "scenario": "slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040341,
+      "scenario": "slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040342,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040343,
+      "scenario": "ordinary",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040344,
+      "scenario": "slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040345,
+      "scenario": "fast",
+      "shot_type": "left_bank",
+      "fast_band": 1
+    },
+    {
+      "seed": 92040346,
+      "scenario": "fast",
+      "shot_type": "direct",
+      "fast_band": 1
+    },
+    {
+      "seed": 92040347,
+      "scenario": "fast",
+      "shot_type": "left_bank",
+      "fast_band": 2
+    },
+    {
+      "seed": 92040348,
+      "scenario": "slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040349,
+      "scenario": "ordinary",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040350,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040351,
+      "scenario": "slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040352,
+      "scenario": "fast",
+      "shot_type": "right_bank",
+      "fast_band": 1
+    },
+    {
+      "seed": 92040353,
+      "scenario": "ordinary",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040354,
+      "scenario": "ordinary",
+      "shot_type": "right_bank"
+    },
+    {
+      "seed": 92040355,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040356,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040357,
+      "scenario": "slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040358,
+      "scenario": "ordinary",
+      "shot_type": "right_bank"
+    },
+    {
+      "seed": 92040359,
+      "scenario": "fast",
+      "shot_type": "left_bank",
+      "fast_band": 1
+    },
+    {
+      "seed": 92040360,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040361,
+      "scenario": "slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040362,
+      "scenario": "fast",
+      "shot_type": "right_bank",
+      "fast_band": 1
+    },
+    {
+      "seed": 92040363,
+      "scenario": "ordinary",
+      "shot_type": "left_bank"
+    },
+    {
+      "seed": 92040364,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040365,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040366,
+      "scenario": "slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040367,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040368,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040369,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040370,
+      "scenario": "fast",
+      "shot_type": "left_bank",
+      "fast_band": 2
+    },
+    {
+      "seed": 92040371,
+      "scenario": "slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040372,
+      "scenario": "ordinary",
+      "shot_type": "right_bank"
+    },
+    {
+      "seed": 92040373,
+      "scenario": "ordinary",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040374,
+      "scenario": "slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040375,
+      "scenario": "ordinary",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040376,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040377,
+      "scenario": "ordinary",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040378,
+      "scenario": "slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040379,
+      "scenario": "slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040380,
+      "scenario": "fast",
+      "shot_type": "direct",
+      "fast_band": 0
+    },
+    {
+      "seed": 92040381,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040382,
+      "scenario": "slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040383,
+      "scenario": "ordinary",
+      "shot_type": "left_bank"
+    },
+    {
+      "seed": 92040384,
+      "scenario": "slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040385,
+      "scenario": "ordinary",
+      "shot_type": "right_bank"
+    },
+    {
+      "seed": 92040386,
+      "scenario": "ordinary",
+      "shot_type": "right_bank"
+    },
+    {
+      "seed": 92040387,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040388,
+      "scenario": "slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040389,
+      "scenario": "slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040390,
+      "scenario": "fast",
+      "shot_type": "direct",
+      "fast_band": 1
+    },
+    {
+      "seed": 92040391,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040392,
+      "scenario": "slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040393,
+      "scenario": "slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040394,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040395,
+      "scenario": "ordinary",
+      "shot_type": "left_bank"
+    },
+    {
+      "seed": 92040396,
+      "scenario": "ordinary",
+      "shot_type": "right_bank"
+    },
+    {
+      "seed": 92040397,
+      "scenario": "fast",
+      "shot_type": "right_bank",
+      "fast_band": 0
+    },
+    {
+      "seed": 92040398,
+      "scenario": "fast",
+      "shot_type": "left_bank",
+      "fast_band": 0
+    },
+    {
+      "seed": 92040399,
+      "scenario": "fast",
+      "shot_type": "right_bank",
+      "fast_band": 1
+    },
+    {
+      "seed": 92040400,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040401,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040402,
+      "scenario": "ordinary",
+      "shot_type": "left_bank"
+    },
+    {
+      "seed": 92040403,
+      "scenario": "slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040404,
+      "scenario": "ordinary",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040405,
+      "scenario": "slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040406,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040407,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040408,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040409,
+      "scenario": "slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040410,
+      "scenario": "ordinary",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040411,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040412,
+      "scenario": "fast",
+      "shot_type": "direct",
+      "fast_band": 1
+    },
+    {
+      "seed": 92040413,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040414,
+      "scenario": "ordinary",
+      "shot_type": "left_bank"
+    },
+    {
+      "seed": 92040415,
+      "scenario": "slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040416,
+      "scenario": "ordinary",
+      "shot_type": "left_bank"
+    },
+    {
+      "seed": 92040417,
+      "scenario": "ordinary",
+      "shot_type": "left_bank"
+    },
+    {
+      "seed": 92040418,
+      "scenario": "fast",
+      "shot_type": "left_bank",
+      "fast_band": 1
+    },
+    {
+      "seed": 92040419,
+      "scenario": "fast",
+      "shot_type": "right_bank",
+      "fast_band": 1
+    },
+    {
+      "seed": 92040420,
+      "scenario": "slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040421,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040422,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040423,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040424,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040425,
+      "scenario": "fast",
+      "shot_type": "right_bank",
+      "fast_band": 2
+    },
+    {
+      "seed": 92040426,
+      "scenario": "fast",
+      "shot_type": "left_bank",
+      "fast_band": 1
+    },
+    {
+      "seed": 92040427,
+      "scenario": "ordinary",
+      "shot_type": "left_bank"
+    },
+    {
+      "seed": 92040428,
+      "scenario": "slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040429,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040430,
+      "scenario": "slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040431,
+      "scenario": "ordinary",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040432,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040433,
+      "scenario": "fast",
+      "shot_type": "right_bank",
+      "fast_band": 2
+    },
+    {
+      "seed": 92040434,
+      "scenario": "slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040435,
+      "scenario": "slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040436,
+      "scenario": "ordinary",
+      "shot_type": "left_bank"
+    },
+    {
+      "seed": 92040437,
+      "scenario": "ordinary",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040438,
+      "scenario": "slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040439,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040440,
+      "scenario": "ordinary",
+      "shot_type": "right_bank"
+    },
+    {
+      "seed": 92040441,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040442,
+      "scenario": "ordinary",
+      "shot_type": "left_bank"
+    },
+    {
+      "seed": 92040443,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040444,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040445,
+      "scenario": "slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040446,
+      "scenario": "slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040447,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040448,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040449,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040450,
+      "scenario": "fast",
+      "shot_type": "direct",
+      "fast_band": 2
+    },
+    {
+      "seed": 92040451,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040452,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040453,
+      "scenario": "ordinary",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040454,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040455,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040456,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040457,
+      "scenario": "fast",
+      "shot_type": "direct",
+      "fast_band": 2
+    },
+    {
+      "seed": 92040458,
+      "scenario": "fast",
+      "shot_type": "direct",
+      "fast_band": 0
+    },
+    {
+      "seed": 92040459,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040460,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040461,
+      "scenario": "ordinary",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040462,
+      "scenario": "slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040463,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040464,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040465,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040466,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040467,
+      "scenario": "slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040468,
+      "scenario": "fast",
+      "shot_type": "right_bank",
+      "fast_band": 1
+    },
+    {
+      "seed": 92040469,
+      "scenario": "ordinary",
+      "shot_type": "right_bank"
+    },
+    {
+      "seed": 92040470,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040471,
+      "scenario": "slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040472,
+      "scenario": "slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040473,
+      "scenario": "slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040474,
+      "scenario": "slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040475,
+      "scenario": "slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040476,
+      "scenario": "fast",
+      "shot_type": "direct",
+      "fast_band": 0
+    },
+    {
+      "seed": 92040477,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040478,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040479,
+      "scenario": "ordinary",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040480,
+      "scenario": "slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040481,
+      "scenario": "fast",
+      "shot_type": "direct",
+      "fast_band": 1
+    },
+    {
+      "seed": 92040482,
+      "scenario": "slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040483,
+      "scenario": "slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040484,
+      "scenario": "slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040485,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040486,
+      "scenario": "fast",
+      "shot_type": "right_bank",
+      "fast_band": 0
+    },
+    {
+      "seed": 92040487,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040488,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040489,
+      "scenario": "slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040490,
+      "scenario": "slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040491,
+      "scenario": "slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040492,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040493,
+      "scenario": "fast",
+      "shot_type": "direct",
+      "fast_band": 2
+    },
+    {
+      "seed": 92040494,
+      "scenario": "slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040495,
+      "scenario": "ordinary",
+      "shot_type": "right_bank"
+    },
+    {
+      "seed": 92040496,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040497,
+      "scenario": "slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040498,
+      "scenario": "ordinary",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040499,
+      "scenario": "ordinary",
+      "shot_type": "left_bank"
+    },
+    {
+      "seed": 92040500,
+      "scenario": "fast",
+      "shot_type": "direct",
+      "fast_band": 1
+    },
+    {
+      "seed": 92040501,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040502,
+      "scenario": "ordinary",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040503,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040504,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040505,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040506,
+      "scenario": "ordinary",
+      "shot_type": "left_bank"
+    },
+    {
+      "seed": 92040507,
+      "scenario": "ordinary",
+      "shot_type": "left_bank"
+    },
+    {
+      "seed": 92040508,
+      "scenario": "fast",
+      "shot_type": "direct",
+      "fast_band": 1
+    },
+    {
+      "seed": 92040509,
+      "scenario": "fast",
+      "shot_type": "left_bank",
+      "fast_band": 1
+    },
+    {
+      "seed": 92040510,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040511,
+      "scenario": "slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040512,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040513,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040514,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040515,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040516,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040517,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040518,
+      "scenario": "fast",
+      "shot_type": "left_bank",
+      "fast_band": 2
+    },
+    {
+      "seed": 92040519,
+      "scenario": "slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040520,
+      "scenario": "slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040521,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040522,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040523,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040524,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040525,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040526,
+      "scenario": "slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040527,
+      "scenario": "ordinary",
+      "shot_type": "right_bank"
+    },
+    {
+      "seed": 92040528,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040529,
+      "scenario": "slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040530,
+      "scenario": "ordinary",
+      "shot_type": "left_bank"
+    },
+    {
+      "seed": 92040531,
+      "scenario": "slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040532,
+      "scenario": "ordinary",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040533,
+      "scenario": "ordinary",
+      "shot_type": "right_bank"
+    },
+    {
+      "seed": 92040534,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040535,
+      "scenario": "fast",
+      "shot_type": "direct",
+      "fast_band": 2
+    },
+    {
+      "seed": 92040536,
+      "scenario": "ordinary",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040537,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040538,
+      "scenario": "ordinary",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040539,
+      "scenario": "ordinary",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040540,
+      "scenario": "fast",
+      "shot_type": "left_bank",
+      "fast_band": 2
+    },
+    {
+      "seed": 92040541,
+      "scenario": "slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040542,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040543,
+      "scenario": "fast",
+      "shot_type": "right_bank",
+      "fast_band": 2
+    },
+    {
+      "seed": 92040544,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040545,
+      "scenario": "ordinary",
+      "shot_type": "left_bank"
+    },
+    {
+      "seed": 92040546,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040547,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040548,
+      "scenario": "slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040549,
+      "scenario": "slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040550,
+      "scenario": "slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040551,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040552,
+      "scenario": "slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040553,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040554,
+      "scenario": "fast",
+      "shot_type": "direct",
+      "fast_band": 2
+    },
+    {
+      "seed": 92040555,
+      "scenario": "ordinary",
+      "shot_type": "right_bank"
+    },
+    {
+      "seed": 92040556,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040557,
+      "scenario": "ordinary",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040558,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040559,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040560,
+      "scenario": "ordinary",
+      "shot_type": "right_bank"
+    },
+    {
+      "seed": 92040561,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040562,
+      "scenario": "ordinary",
+      "shot_type": "right_bank"
+    },
+    {
+      "seed": 92040563,
+      "scenario": "ordinary",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040564,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040565,
+      "scenario": "slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040566,
+      "scenario": "fast",
+      "shot_type": "direct",
+      "fast_band": 1
+    },
+    {
+      "seed": 92040567,
+      "scenario": "ordinary",
+      "shot_type": "left_bank"
+    },
+    {
+      "seed": 92040568,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040569,
+      "scenario": "ordinary",
+      "shot_type": "left_bank"
+    },
+    {
+      "seed": 92040570,
+      "scenario": "ordinary",
+      "shot_type": "left_bank"
+    },
+    {
+      "seed": 92040571,
+      "scenario": "fast",
+      "shot_type": "direct",
+      "fast_band": 0
+    },
+    {
+      "seed": 92040572,
+      "scenario": "slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040573,
+      "scenario": "slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040574,
+      "scenario": "slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040575,
+      "scenario": "slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040576,
+      "scenario": "slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040577,
+      "scenario": "fast",
+      "shot_type": "right_bank",
+      "fast_band": 1
+    },
+    {
+      "seed": 92040578,
+      "scenario": "fast",
+      "shot_type": "direct",
+      "fast_band": 2
+    },
+    {
+      "seed": 92040579,
+      "scenario": "slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040580,
+      "scenario": "fast",
+      "shot_type": "direct",
+      "fast_band": 2
+    },
+    {
+      "seed": 92040581,
+      "scenario": "slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040582,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040583,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040584,
+      "scenario": "slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040585,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040586,
+      "scenario": "ordinary",
+      "shot_type": "right_bank"
+    },
+    {
+      "seed": 92040587,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040588,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040589,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040590,
+      "scenario": "ordinary",
+      "shot_type": "right_bank"
+    },
+    {
+      "seed": 92040591,
+      "scenario": "slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040592,
+      "scenario": "fast",
+      "shot_type": "left_bank",
+      "fast_band": 2
+    },
+    {
+      "seed": 92040593,
+      "scenario": "ordinary",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040594,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040595,
+      "scenario": "slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040596,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040597,
+      "scenario": "ordinary",
+      "shot_type": "left_bank"
+    },
+    {
+      "seed": 92040598,
+      "scenario": "very_slow",
+      "shot_type": "direct"
+    },
+    {
+      "seed": 92040599,
+      "scenario": "fast",
+      "shot_type": "direct",
+      "fast_band": 0
+    }
+  ],
+  "config": {
+    "interface_version": 3,
+    "environment": "interception_2d",
+    "seed": 103,
+    "environment_kwargs": {
+      "frame_skip": 10,
+      "episode_seconds": 3.0,
+      "defense_y": 0.207645,
+      "render_mode": null,
+      "limits": {
+        "x_min": 0.061864,
+        "x_max": 0.6010759999999999,
+        "max_speed": 1.5,
+        "max_acceleration": 11.0,
+        "max_acceleration_x": 11.0,
+        "max_acceleration_y": 7.0
+      },
+      "shot_mixture": {
+        "direct": 0.4,
+        "left_bank": 0.3,
+        "right_bank": 0.3
+      },
+      "shot_speed_range": [
+        0.6,
+        1.4
+      ],
+      "launch_y_range": [
+        0.75,
+        1.15
+      ],
+      "shot_seconds": 3.0,
+      "continuous": false,
+      "recovery_delay": [
+        0.1,
+        0.8
+      ],
+      "randomize_mallet": true,
+      "initial_recovery_seconds": [
+        0.0,
+        0.0
+      ],
+      "first_contact_shaping": {
+        "direction_bonus": 0.0,
+        "placement_bonus": 0.0
+      },
+      "workspace": {
+        "bounds_m": [
+          [
+            0.059864,
+            0.603076
+          ],
+          [
+            0.060245,
+            0.634445
+          ]
+        ],
+        "margin_m": 0.002
+      },
+      "scenario_mixture": {
+        "very_slow": 0.35,
+        "slow": 0.25,
+        "ordinary": 0.23,
+        "fast": 0.17
+      },
+      "action_mode": "xy",
+      "possession_stationary_probability": 0.5,
+      "rejection_penalty_per_second": 0.5,
+      "slow_feed_seconds": 5.0
+    },
+    "network": {
+      "hidden_sizes": [
+        32,
+        32
+      ],
+      "initial_std": 0.8
+    },
+    "ppo": {
+      "learning_rate": 0.0008556182681308288,
+      "gamma": 0.97,
+      "gae_lambda": 0.9636600917037358,
+      "clip_epsilon": 0.22705515413149296,
+      "rollout_steps": 2048,
+      "update_epochs": 5,
+      "batch_size": 32,
+      "value_loss_coefficient": 0.5,
+      "max_grad_norm": 0.5
+    },
+    "training": {
+      "total_steps": 1000000,
+      "evaluate_every_updates": 10,
+      "evaluation_seed_start": 92010000,
+      "evaluation_episodes": 32,
+      "checkpoint_every_updates": 10,
+      "diagnostics": true
+    },
+    "early_stopping": {
+      "enabled": false,
+      "target_success_rate": 0.98,
+      "consecutive_evaluations": 5,
+      "minimum_steps": 40000
+    }
+  },
+  "candidates": [
+    {
+      "id": "xy_selfplay_seed402_task134_step000065536",
+      "checkpoint": "/Users/jonahwolf/Documents/Cool Projects/ECE459/decision_making/hardware/models/good/good_pt/CAMPAIGN_3/xy_selfplay_seed402_task134_step000065536.pt",
+      "checkpoint_sha256": "e05d7031006a3dae59f31e27e05b12c0d37317f42f542800114f11c9ac100641",
+      "policy_sha256": "d30f3b701113eca7a002ec6d55670813db3915f206eb2356051234b136f09f43",
+      "evaluation_suite_id": "351eda8b708ad041188903cfdaa9f7fde55336dc63d03228b2644e340918002c",
+      "validation": {
+        "mean_return": 0.9723666666666668,
+        "success_rate": 0.9816666666666667,
+        "goal_scored_rate": 0.0,
+        "goal_conceded_rate": 0.0,
+        "timeout_rate": 0.013333333333333334,
+        "contact_rate": 0.9816666666666667,
+        "successful_return_rate": 0.0,
+        "mean_length": 23.805,
+        "opponentward_hit_rate": 0.8416666666666667,
+        "projected_goal_mouth_hit_rate": 0.07,
+        "mean_first_contact_bonus": 0.0,
+        "mean_contact_count": 0.9816666666666667,
+        "command_rejection_rate": 0.01883357837989218,
+        "mean_clearance_time": null,
+        "mean_incoming_speed": 2.1927914335891345,
+        "mean_launch_speed": 1.0545550807000863,
+        "incoming_region_reached_rate": 0.37333333333333335,
+        "mean_path_length_m": 0.32318305898251565,
+        "mean_stationary_seconds": 0.010009999999999998,
+        "mean_task_reward_total": 0.9766666666666667,
+        "mean_rejection_penalty_total": -0.004299999999999996,
+        "rejection_reasons": {
+          "planner_no_solution": 269
+        },
+        "by_shot": {
+          "direct": {
+            "mean_return": 0.9725492341356675,
+            "success_rate": 0.9803063457330415,
+            "goal_scored_rate": 0.0,
+            "goal_conceded_rate": 0.0,
+            "timeout_rate": 0.01312910284463895,
+            "contact_rate": 0.9803063457330415,
+            "successful_return_rate": 0.0,
+            "mean_length": 21.829321663019694,
+            "opponentward_hit_rate": 0.9540481400437637,
+            "projected_goal_mouth_hit_rate": 0.09190371991247265,
+            "mean_first_contact_bonus": 0.0,
+            "mean_contact_count": 0.9803063457330415,
+            "command_rejection_rate": 0.005513231756214916,
+            "mean_clearance_time": null,
+            "mean_incoming_speed": 2.2366512063933603,
+            "mean_launch_speed": 0.7131766707825649,
+            "incoming_region_reached_rate": 0.20787746170678337,
+            "mean_path_length_m": 0.2970041033272194,
+            "mean_stationary_seconds": 0.009925601750547047,
+            "mean_task_reward_total": 0.973741794310722,
+            "mean_rejection_penalty_total": -0.0011925601750547054,
+            "rejection_reasons": {
+              "planner_no_solution": 55
+            }
+          },
+          "left_bank": {
+            "mean_return": 0.9630555555555556,
+            "success_rate": 0.9722222222222222,
+            "goal_scored_rate": 0.0,
+            "goal_conceded_rate": 0.0,
+            "timeout_rate": 0.027777777777777776,
+            "contact_rate": 0.9722222222222222,
+            "successful_return_rate": 0.0,
+            "mean_length": 33.05555555555556,
+            "opponentward_hit_rate": 0.4861111111111111,
+            "projected_goal_mouth_hit_rate": 0.0,
+            "mean_first_contact_bonus": 0.0,
+            "mean_contact_count": 0.9722222222222222,
+            "command_rejection_rate": 0.02857142857142857,
+            "mean_clearance_time": null,
+            "mean_incoming_speed": 2.1226900922263603,
+            "mean_launch_speed": 2.098874290903952,
+            "incoming_region_reached_rate": 0.8888888888888888,
+            "mean_path_length_m": 0.4449101557389146,
+            "mean_stationary_seconds": 0.010361111111111111,
+            "mean_task_reward_total": 0.9722222222222222,
+            "mean_rejection_penalty_total": -0.00916666666666661,
+            "rejection_reasons": {
+              "planner_no_solution": 68
+            }
+          },
+          "right_bank": {
+            "mean_return": 0.9806338028169012,
+            "success_rate": 1.0,
+            "goal_scored_rate": 0.0,
+            "goal_conceded_rate": 0.0,
+            "timeout_rate": 0.0,
+            "contact_rate": 1.0,
+            "successful_return_rate": 0.0,
+            "mean_length": 27.140845070422536,
+            "opponentward_hit_rate": 0.4788732394366197,
+            "projected_goal_mouth_hit_rate": 0.0,
+            "mean_first_contact_bonus": 0.0,
+            "mean_contact_count": 1.0,
+            "command_rejection_rate": 0.07576543850544888,
+            "mean_clearance_time": null,
+            "mean_incoming_speed": 2.197711547909382,
+            "mean_launch_speed": 2.1928501539061296,
+            "incoming_region_reached_rate": 0.9154929577464789,
+            "mean_path_length_m": 0.36824547825025744,
+            "mean_stationary_seconds": 0.010197183098591548,
+            "mean_task_reward_total": 1.0,
+            "mean_rejection_penalty_total": -0.019366197183098604,
+            "rejection_reasons": {
+              "planner_no_solution": 146
+            }
+          }
+        },
+        "by_scenario": {
+          "fast": {
+            "mean_return": 0.8525686274509803,
+            "success_rate": 0.8921568627450981,
+            "goal_scored_rate": 0.0,
+            "goal_conceded_rate": 0.0,
+            "timeout_rate": 0.0784313725490196,
+            "contact_rate": 0.8921568627450981,
+            "successful_return_rate": 0.0,
+            "mean_length": 31.88235294117647,
+            "opponentward_hit_rate": 0.37254901960784315,
+            "projected_goal_mouth_hit_rate": 0.00980392156862745,
+            "mean_first_contact_bonus": 0.0,
+            "mean_contact_count": 0.8921568627450981,
+            "command_rejection_rate": 0.03290282902829028,
+            "mean_clearance_time": null,
+            "mean_incoming_speed": 3.6034223661178397,
+            "mean_launch_speed": 3.7278883802764526,
+            "incoming_region_reached_rate": 1.0,
+            "mean_path_length_m": 0.37879456579482224,
+            "mean_stationary_seconds": 0.010294117647058823,
+            "mean_task_reward_total": 0.8627450980392157,
+            "mean_rejection_penalty_total": -0.010176470588235257,
+            "rejection_reasons": {
+              "planner_no_solution": 107
+            }
+          },
+          "ordinary": {
+            "mean_return": 0.9889710144927537,
+            "success_rate": 1.0,
+            "goal_scored_rate": 0.0,
+            "goal_conceded_rate": 0.0,
+            "timeout_rate": 0.0,
+            "contact_rate": 1.0,
+            "successful_return_rate": 0.0,
+            "mean_length": 28.594202898550726,
+            "opponentward_hit_rate": 0.7753623188405797,
+            "projected_goal_mouth_hit_rate": 0.021739130434782608,
+            "mean_first_contact_bonus": 0.0,
+            "mean_contact_count": 1.0,
+            "command_rejection_rate": 0.04054738976178408,
+            "mean_clearance_time": null,
+            "mean_incoming_speed": 1.0134114736061175,
+            "mean_launch_speed": 1.018623380360772,
+            "incoming_region_reached_rate": 0.8840579710144928,
+            "mean_path_length_m": 0.41345145995158156,
+            "mean_stationary_seconds": 0.010188405797101448,
+            "mean_task_reward_total": 1.0,
+            "mean_rejection_penalty_total": -0.011028985507246385,
+            "rejection_reasons": {
+              "planner_no_solution": 160
+            }
+          },
+          "slow": {
+            "mean_return": 0.9998666666666668,
+            "success_rate": 1.0,
+            "goal_scored_rate": 0.0,
+            "goal_conceded_rate": 0.0,
+            "timeout_rate": 0.0,
+            "contact_rate": 1.0,
+            "successful_return_rate": 0.0,
+            "mean_length": 20.013333333333332,
+            "opponentward_hit_rate": 1.0,
+            "projected_goal_mouth_hit_rate": 0.09333333333333334,
+            "mean_first_contact_bonus": 0.0,
+            "mean_contact_count": 1.0,
+            "command_rejection_rate": 0.0006662225183211193,
+            "mean_clearance_time": null,
+            "mean_incoming_speed": null,
+            "mean_launch_speed": 0.4601968982288671,
+            "incoming_region_reached_rate": 0.0,
+            "mean_path_length_m": 0.27830440170781484,
+            "mean_stationary_seconds": 0.00992,
+            "mean_task_reward_total": 1.0,
+            "mean_rejection_penalty_total": -0.00013333333333333345,
+            "rejection_reasons": {
+              "planner_no_solution": 2
+            }
+          },
+          "very_slow": {
+            "mean_return": 1.0,
+            "success_rate": 1.0,
+            "goal_scored_rate": 0.0,
+            "goal_conceded_rate": 0.0,
+            "timeout_rate": 0.0,
+            "contact_rate": 1.0,
+            "successful_return_rate": 0.0,
+            "mean_length": 19.442857142857143,
+            "opponentward_hit_rate": 1.0,
+            "projected_goal_mouth_hit_rate": 0.11428571428571428,
+            "mean_first_contact_bonus": 0.0,
+            "mean_contact_count": 1.0,
+            "command_rejection_rate": 0.0,
+            "mean_clearance_time": null,
+            "mean_incoming_speed": null,
+            "mean_launch_speed": 0.2042327257511285,
+            "incoming_region_reached_rate": 0.0,
+            "mean_path_length_m": 0.26890870451879534,
+            "mean_stationary_seconds": 0.009819047619047616,
+            "mean_task_reward_total": 1.0,
+            "mean_rejection_penalty_total": 0.0,
+            "rejection_reasons": {}
+          }
+        },
+        "by_fast_band": {
+          "0": {
+            "mean_return": 0.9580882352941177,
+            "success_rate": 0.9705882352941176,
+            "goal_scored_rate": 0.0,
+            "goal_conceded_rate": 0.0,
+            "timeout_rate": 0.029411764705882353,
+            "contact_rate": 0.9705882352941176,
+            "successful_return_rate": 0.0,
+            "mean_length": 28.970588235294116,
+            "opponentward_hit_rate": 0.4411764705882353,
+            "projected_goal_mouth_hit_rate": 0.029411764705882353,
+            "mean_first_contact_bonus": 0.0,
+            "mean_contact_count": 0.9705882352941176,
+            "command_rejection_rate": 0.04467005076142132,
+            "mean_clearance_time": null,
+            "mean_incoming_speed": 2.158015432766517,
+            "mean_launch_speed": 2.237130332463011,
+            "incoming_region_reached_rate": 1.0,
+            "mean_path_length_m": 0.35252932700231865,
+            "mean_stationary_seconds": 0.010294117647058823,
+            "mean_task_reward_total": 0.9705882352941176,
+            "mean_rejection_penalty_total": -0.012500000000000006,
+            "rejection_reasons": {
+              "planner_no_solution": 44
+            }
+          },
+          "1": {
+            "mean_return": 0.9026176470588235,
+            "success_rate": 0.9411764705882353,
+            "goal_scored_rate": 0.0,
+            "goal_conceded_rate": 0.0,
+            "timeout_rate": 0.029411764705882353,
+            "contact_rate": 0.9411764705882353,
+            "successful_return_rate": 0.0,
+            "mean_length": 25.794117647058822,
+            "opponentward_hit_rate": 0.38235294117647056,
+            "projected_goal_mouth_hit_rate": 0.0,
+            "mean_first_contact_bonus": 0.0,
+            "mean_contact_count": 0.9411764705882353,
+            "command_rejection_rate": 0.03534777651083238,
+            "mean_clearance_time": null,
+            "mean_incoming_speed": 3.5501007468201538,
+            "mean_launch_speed": 3.683661814593663,
+            "incoming_region_reached_rate": 1.0,
+            "mean_path_length_m": 0.32951826461495237,
+            "mean_stationary_seconds": 0.010176470588235296,
+            "mean_task_reward_total": 0.9117647058823529,
+            "mean_rejection_penalty_total": -0.009147058823529418,
+            "rejection_reasons": {
+              "planner_no_solution": 31
+            }
+          },
+          "2": {
+            "mean_return": 0.6970000000000002,
+            "success_rate": 0.7647058823529411,
+            "goal_scored_rate": 0.0,
+            "goal_conceded_rate": 0.0,
+            "timeout_rate": 0.17647058823529413,
+            "contact_rate": 0.7647058823529411,
+            "successful_return_rate": 0.0,
+            "mean_length": 40.88235294117647,
+            "opponentward_hit_rate": 0.29411764705882354,
+            "projected_goal_mouth_hit_rate": 0.0,
+            "mean_first_contact_bonus": 0.0,
+            "mean_contact_count": 0.7647058823529411,
+            "command_rejection_rate": 0.02302158273381295,
+            "mean_clearance_time": null,
+            "mean_incoming_speed": 5.102150918766852,
+            "mean_launch_speed": 5.262872993772687,
+            "incoming_region_reached_rate": 1.0,
+            "mean_path_length_m": 0.45433610576719585,
+            "mean_stationary_seconds": 0.010411764705882353,
+            "mean_task_reward_total": 0.7058823529411765,
+            "mean_rejection_penalty_total": -0.008882352941176347,
+            "rejection_reasons": {
+              "planner_no_solution": 32
+            }
+          }
+        },
+        "bootstrap_95_percent_intervals": {
+          "mean_return": [
+            0.9595218749999999,
+            0.9843402916666669
+          ],
+          "success_rate": [
+            0.9716666666666667,
+            0.99
+          ],
+          "goal_conceded_rate": [
+            0.0,
+            0.0
+          ],
+          "contact_rate": [
+            0.9732916666666667,
+            0.99
+          ],
+          "opponentward_hit_rate": [
+            0.8216666666666667,
+            0.8600416666666666
+          ],
+          "projected_goal_mouth_hit_rate": [
+            0.04833333333333333,
+            0.09
+          ]
+        }
+      },
+      "episode_records": "/Users/jonahwolf/Documents/Cool Projects/ECE459/training/campaign3/campaign2_suite_comparison/xy_selfplay_seed402_task134_step000065536/slow_curriculum/episodes_0000.json"
+    }
+  ],
+  "distances": [
+    [
+      0.0
+    ]
+  ],
+  "diversity_metric": "mean squared normalized action disagreement",
+  "probe_count": 0,
+  "observations_seen": 0
+}

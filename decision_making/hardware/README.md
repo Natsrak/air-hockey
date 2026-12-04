@@ -12,7 +12,7 @@ Powered telemetry is checked against the running firmware's workspace with
 the trained target rectangle alone no longer aborts physical execution.
 Full planned paths, including braking, must remain inside the firmware workspace.
 
-`models/new_d3w128_interception.npz` has explicit deployment overrides of
+`models/bad/new_d3w128_interception.npz` has explicit deployment overrides of
 11 m/s² per motor and X, and 7 m/s² Y. Its actor weights and trained target
 bounds are unchanged. The artifact records original training accelerations
 (7/7/7) in `deployment_override_provenance`; these overrides change execution
@@ -63,7 +63,7 @@ the previously documented temporary `/private/tmp` key may no longer exist.
 cd ~/air-hockey-intercept
 python3 -c 'import cv2, numpy, serial; print("Dependencies OK")'
 ls firmware/gantry.ino.uf2 firmware/build.json puckIntercept/jetson_camera.json
-ls decision_making/hardware/models/interception_1d_banks_size_8.npz
+ls decision_making/hardware/models/bad/interception_1d_banks_size_8.npz
 ls /dev/ttyACM* /dev/video*
 ```
 
@@ -201,7 +201,7 @@ It does not require changing or flashing the Pico firmware. The configured
 interrupt/HOME-only safety firmware used by the existing interception runner is
 required. Do not run another camera or serial controller process simultaneously.
 
-**The bundled `models/interception_1d_banks.npz` is a legacy version-1 actor and
+**The bundled `models/bad/interception_1d_banks.npz` is a legacy version-1 actor and
 is rejected by the current runner. Retrain with the version-3 configs and export
 a new artifact before running the commands below.** Its historical source was:
 
@@ -240,7 +240,7 @@ On the Jetson, start with camera-only logging:
 ```sh
 cd ~/air-hockey-intercept
 python3 -m decision_making.hardware.run_policy \
-  decision_making/hardware/models/interception_1d_banks_size_8.npz \
+  decision_making/hardware/models/bad/interception_1d_banks_size_8.npz \
   --config puckIntercept/jetson_camera.json --source /dev/video0 \
   --seconds 60 --log policy-camera.jsonl
 ```
@@ -253,7 +253,7 @@ For one powered trial, with the normal physical homing prerequisites satisfied:
 
 ```sh
 python3 -m decision_making.hardware.run_policy \
-  decision_making/hardware/models/interception_1d_banks_size_8.npz \
+  decision_making/hardware/models/bad/interception_1d_banks_size_8.npz \
   --config puckIntercept/jetson_camera.json --source /dev/video0 \
   --execute --port /dev/ttyACM0 --seconds 60 --log policy-powered.jsonl
 ```
@@ -311,7 +311,7 @@ For camera-only continuous operation, use Python directly (omit `--execute`):
 
 ```sh
 python3 -m decision_making.hardware.run_policy \
-  decision_making/hardware/models/interception_1d_banks_size_8.npz \
+  decision_making/hardware/models/bad/interception_1d_banks_size_8.npz \
   --continuous --seconds 0 --config puckIntercept/jetson_camera.json
 ```
 

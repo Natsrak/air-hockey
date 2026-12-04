@@ -36,7 +36,7 @@ class WorkspaceClampTests(unittest.TestCase):
             constrain_target([.3, float('nan')], self.model)
 
     def test_bundled_actor_mapping_preserved(self):
-        path = Path(__file__).resolve().parents[1]/'hardware/models/interception_2d_slow.npz'
+        path = Path(__file__).resolve().parents[1]/'hardware/models/bad/interception_2d_slow.npz'
         policy = Policy(path)
         before = policy.target([0., -1.])
         limits = runtime_limits(policy.meta, self.hardware, True)
