@@ -11,7 +11,7 @@ from decision_making.hardware.observations import PositionHistory
 from decision_making.rl.match_2d_env import Match2DEnv
 from decision_making.rl.return_2d_env import Return2DEnv
 from decision_making.rl.corner_starts import START_TYPES
-from decision_making.rl.self_play_env import CornerSelfPlayEnv
+from decision_making.rl.self_play_env import AttackSelfPlayEnv, CornerSelfPlayEnv
 from decision_making.rl.two_mallet_table import TwoMalletTable, puck_spawn_position, slow_serve
 
 
@@ -310,14 +310,15 @@ class LiveTwoMalletTable:
 
 
 class LiveTrainingTable:
-    """Play frozen checkpoints through the same rally rules as the task 185 sweep."""
+    """Play frozen checkpoints through the selected sweep's rally rules."""
 
     learner_color = (.12, .85, .75, 1.)
     opponent_color = (.96, .38, .27, 1.)
 
-    def __init__(self, agent, env, seed, opponent_agent, opponent_env):
-        self.env = CornerSelfPlayEnv(agent, env.training_config, opponent_agent,
-                                    opponent_env.training_config)
+    def __init__(self, agent, env, seed, opponent_agent, opponent_env, *, campaign4=False):
+        env_class = AttackSelfPlayEnv if campaign4 else CornerSelfPlayEnv
+        self.start_types = ('serve',) if campaign4 else START_TYPES
+        self.env = env_class(agent, env.training_config, opponent_agent, opponent_env.training_config)
         self.drags = [PuckDrag(table.physics) for table in self.env.tables]
         for far, table in enumerate(self.env.tables):
             model = table.physics.model
@@ -441,13 +442,13 @@ def rink_pointer(view, cursor, window_size, framebuffer, viewport):
 
 
 def run_interactive(agent, env, *, seed, speed, interactive_mallet=False,
-                    opponent_agent=None, opponent_env=None):
+                    opponent_agent=None, opponent_env=None, campaign4=False):
     """Own the GLFW window and advance physics at the saved simulation timestep."""
     import glfw
 
     self_play = opponent_agent is not None
     if self_play:
-        live = LiveTrainingTable(agent, env, seed, opponent_agent, opponent_env)
+        live = LiveTrainingTable(agent, env, seed, opponent_agent, opponent_env, campaign4=campaign4)
     elif interactive_mallet:
         live = LiveTwoMalletTable(agent, env, seed)
     else:
@@ -529,8 +530,8 @@ def run_interactive(agent, env, *, seed, speed, interactive_mallet=False,
             if interactive_mallet and key == glfw.KEY_M:
                 live.toggle_drag()
             if self_play:
-                if glfw.KEY_1 <= key <= glfw.KEY_4:
-                    live.reset(start=START_TYPES[key - glfw.KEY_1], learner_far=live.far)
+                if glfw.KEY_1 <= key < glfw.KEY_1 + len(live.start_types):
+                    live.reset(start=live.start_types[key - glfw.KEY_1], learner_far=live.far)
                 elif key == glfw.KEY_N:
                     live.reset()
                 elif key == glfw.KEY_TAB:
@@ -575,8 +576,8 @@ def run_interactive(agent, env, *, seed, speed, interactive_mallet=False,
                 font, position = mujoco.mjtFont.mjFONT_NORMAL, mujoco.mjtGridPos.mjGRID_TOPLEFT
                 mujoco.mjr_overlay(font, position, header, *live.display(), context)
                 previous_rally = f'Previous: {live.previous}' if live.previous else 'Drag and release the puck'
-                controls = (previous_rally + '\n1 Wide serve   2 Side rail   3 End rail   4 Stationary'
-                            '\nN Next rally   Tab Switch ends')
+                starts = '1 Wide serve' if campaign4 else '1 Wide serve   2 Side rail   3 End rail   4 Stationary'
+                controls = f'{previous_rally}\n{starts}\nN Next rally   Tab Switch ends'
                 mujoco.mjr_overlay(font, position, footer, controls, '', context)
             else:
                 controls = ('Press and drag the puck\nRelease to throw' if not interactive_mallet or drag is puck else
