@@ -118,14 +118,17 @@ def status_text(environment, episode, seed, total, info, paused=False, launch=No
 
 
 def play(agent, env, environment, *, viewer=None, episodes=5, seed_start=10000,
-         speed=1., hold_seconds=.75, commands=None, reset_options=None):
+         speed=1., hold_seconds=.75, commands=None, reset_options=None, scripted=False):
     """Run identical deterministic policy steps with or without a viewer."""
     commands = commands if commands is not None else SimpleQueue()
     episode, seed = 1, seed_start
     def reset(seed):
         obs, info = env.reset(seed=seed, options=reset_options)
         launch = None
-        if reset_options is not None:
+        if scripted:
+            info = dict(info, state={'time': 0.}, shot={'shot_type': info['shot']},
+                        controller_mode='scripted rally')
+        elif reset_options is not None:
             state = info['state']
             launch = dict(puck_position=(state['puck_x'], state['puck_y']),
                           puck_velocity=(state['puck_vx'], state['puck_vy']),
@@ -159,7 +162,12 @@ def play(agent, env, environment, *, viewer=None, episodes=5, seed_start=10000,
             total, finished = 0., False
         sim_before = env.physics.data.time
         if not paused and not finished:
-            obs, reward, terminated, truncated, info = env.step(agent.predict(obs))
+            obs, reward, terminated, truncated, step_info = env.step(agent.predict(obs))
+            if scripted:
+                info = dict(step_info, state={'time': float(env.physics.data.time)},
+                            shot=info['shot'], controller_mode=env.script.mode)
+            else:
+                info = step_info
             total += float(reward)
             finished = terminated or truncated
             if finished:
@@ -200,6 +208,14 @@ def main(argv=None):
                               help='play two frozen policies in continuous rallies')
     parser.add_argument('--opponent', type=Path,
                         help='second checkpoint or run for --self_play (defaults to the first)')
+    parser.add_argument('--scripted-manifest', type=Path,
+                        help='play against the scripted mallet using the campaign manifest')
+    parser.add_argument('--human-opponent', action='store_true',
+                        help='use the calibrated force-driven human-style opponent')
+    parser.add_argument('--difficulty', type=int, choices=range(1, 5),
+                        help='scripted difficulty level (default: 4)')
+    parser.add_argument('--scripted-shot', choices=('direct', 'left_bank', 'right_bank'),
+                        help='choose a specific opening shot')
     parser.add_argument('--rail', choices=('left', 'right'), help='straight shot beside a side rail')
     parser.add_argument('--rail-gap', type=float, help='puck-edge clearance in meters (default: .005)')
     parser.add_argument('--launch-y', type=float, help='rail shot starting y in meters (default: .65)')
@@ -229,6 +245,13 @@ def main(argv=None):
             args.rail, args.rail_gap, args.launch_y, args.shot_speed,
             args.puck_position, args.puck_velocity, args.mallet_x)):
         parser.error('Interactive modes use pointer input and do not accept launch options')
+    if args.scripted_manifest is None and (args.difficulty is not None or args.scripted_shot is not None
+                                            or args.human_opponent):
+        parser.error('Scripted-opponent options require --scripted-manifest')
+    if args.scripted_manifest is not None and (interactive or any(value is not None for value in (
+            args.rail, args.rail_gap, args.launch_y, args.shot_speed,
+            args.puck_position, args.puck_velocity, args.mallet_x))):
+        parser.error('--scripted-manifest uses calibrated two-mallet rallies')
     try:
         checkpoint = resolve_checkpoint(args.path, args.checkpoint)
         opponent_checkpoint = (resolve_checkpoint(args.opponent, args.checkpoint)
@@ -236,8 +259,29 @@ def main(argv=None):
     except FileNotFoundError as exc:
         parser.error(str(exc))
     agent, config = load_agent(checkpoint, device=args.device)
-    env = make_env(config)
-    print(f"Loaded {checkpoint}\nEnvironment: {config['environment']} | "
+    environment = config['environment']
+    if args.scripted_manifest:
+        from decision_making.rl.scripted_curriculum import ScriptedRallyEnv
+        try:
+            manifest = json.loads(args.scripted_manifest.read_text())
+            opponent = manifest.get('spec', {}).get('opponent', 'gantry')
+            if opponent == 'aggressive_human':
+                catalog = manifest['catalogs']['held_out']
+            elif args.human_opponent:
+                opponent, catalog = 'human', manifest['human_catalog']
+            else:
+                catalog = manifest['catalogs']['held_out']
+            phase = (args.difficulty or 4) - 1
+            if args.scripted_shot is not None and args.scripted_shot not in catalog[phase]:
+                parser.error('The selected shot is unavailable at this difficulty')
+        except (OSError, ValueError, KeyError, IndexError, TypeError) as exc:
+            parser.error(f'Could not read scripted campaign catalog: {exc}')
+        env = ScriptedRallyEnv(agent, config, catalog, opponent=opponent)
+        env.set_phase(phase)
+        environment = f'Scripted {opponent} opponent | difficulty {phase + 1}'
+    else:
+        env = make_env(config)
+    print(f"Loaded {checkpoint}\nEnvironment: {environment} | "
           f"observations: {env.observation_space.shape[0]} | actions: {env.action_space.shape[0]}",
           flush=True)
     kwargs = dict(episodes=args.episodes, seed_start=args.seed_start, speed=args.speed,
@@ -261,11 +305,16 @@ def main(argv=None):
                 parser.error(str(exc))
             return
         try:
-            kwargs['reset_options'] = shot_options(args, env, config['environment'])
+            if args.scripted_manifest:
+                # A passive MuJoCo viewer binds one model/data pair when opened.
+                kwargs.update(scripted=True, reset_options=dict(learner_far=False, shot=args.scripted_shot))
+                env.reset(seed=args.seed_start, options=kwargs['reset_options'])
+            else:
+                kwargs['reset_options'] = shot_options(args, env, environment)
         except ValueError as exc:
             parser.error(str(exc))
         if args.headless:
-            play(agent, env, config['environment'], **kwargs)
+            play(agent, env, environment, **kwargs)
         else:
             import mujoco.viewer
             commands = SimpleQueue()
@@ -277,7 +326,7 @@ def main(argv=None):
                     viewer.cam.distance = 1.8
                     viewer.cam.azimuth = 90
                     viewer.cam.elevation = -90
-                play(agent, env, config['environment'], viewer=viewer, commands=commands, **kwargs)
+                play(agent, env, environment, viewer=viewer, commands=commands, **kwargs)
     except KeyboardInterrupt:
         pass
     finally:

@@ -63,6 +63,7 @@ class PolicyMallet:
 
     def reset(self):
         self.puck_history = PositionHistory()
+        self.commands = self.rejections = 0
         self.motion.reset(self.env._center())
         return self.side.position(self.motion.state()[0])
 
@@ -75,7 +76,9 @@ class PolicyMallet:
     def command(self, puck, timestamp, action=None):
         if action is None:
             action = self.agent.predict(self.observation(puck, timestamp))
-        self.motion.command(self.env._action_target(np.clip(action, -1., 1.)))
+        accepted = self.motion.command(self.env._action_target(np.clip(action, -1., 1.)))
+        self.commands += 1
+        self.rejections += not accepted
 
     def advance(self, dt):
         position, _ = self.motion.advance(dt)
@@ -85,7 +88,8 @@ class PolicyMallet:
 class TwoMalletTable:
     """Run both controllers and resolve their contacts in one MuJoCo step."""
 
-    def __init__(self, agent, env, *, opponent_agent=None, opponent_env=None):
+    def __init__(self, agent, env, *, opponent_agent=None, opponent_env=None,
+                 near_controller=PolicyMallet, far_controller=PolicyMallet):
         if (opponent_agent is None) != (opponent_env is None):
             raise ValueError('Provide both the opponent policy and its environment')
         if opponent_env is env:
@@ -93,9 +97,9 @@ class TwoMalletTable:
         self.physics = AirHockeyPhysics(env.physics.model_path, two_mallets=True)
         self.dt = float(self.physics.model.opt.timestep)
         self.center = self.physics.model.geom('table').pos[:2].copy()
-        self.robot = PolicyMallet(agent, env, TableSide(self.center))
+        self.robot = near_controller(agent, env, TableSide(self.center))
         far_side = TableSide(self.center, opposite=True)
-        self.opponent = (PolicyMallet(opponent_agent, opponent_env, far_side)
+        self.opponent = (far_controller(opponent_agent, opponent_env, far_side)
                          if opponent_agent is not None else None)
         if self.opponent is not None:
             bounds = np.sort(far_side.position(opponent_env.bounds.T), axis=0).T
@@ -109,6 +113,8 @@ class TwoMalletTable:
                 source = controller.env.physics.model.joint(f'mallet_{axis}').dofadr[0]
                 target = self.physics.model.joint(f'{body}_{axis}').dofadr[0]
                 self.physics.model.dof_damping[target] = controller.env.physics.model.dof_damping[source]
+            if hasattr(controller, 'bind_force_drive'):
+                controller.bind_force_drive(self.physics, body)
         self.reset()
 
     def reset(self):

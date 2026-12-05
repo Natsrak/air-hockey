@@ -41,18 +41,19 @@ class SelfPlayEnv(gym.Env):
         for far in (False, True):
             learner_env = make_env(config)
             opponent_env = make_env(opponent_config)
-            if far:
-                table = TwoMalletTable(opponent, opponent_env, opponent_agent=learner,
-                                       opponent_env=learner_env)
-            else:
-                table = TwoMalletTable(learner, learner_env, opponent_agent=opponent,
-                                       opponent_env=opponent_env)
-            self.tables.append(table)
+            self.tables.append(self.make_table(far, learner, learner_env, opponent, opponent_env))
         self.action_space = learner_env.action_space
         self.observation_space = learner_env.observation_space
         self.frame_skip = learner_env.frame_skip
         self.episode_index = 0
         self.finished = True
+
+    def make_table(self, far, learner, learner_env, opponent, opponent_env):
+        if far:
+            return TwoMalletTable(opponent, opponent_env, opponent_agent=learner,
+                                  opponent_env=learner_env)
+        return TwoMalletTable(learner, learner_env, opponent_agent=opponent,
+                              opponent_env=opponent_env)
 
     def reset(self, *, seed=None, options=None):
         super().reset(seed=seed)

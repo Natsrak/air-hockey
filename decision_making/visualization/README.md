@@ -57,6 +57,16 @@ feed, or **4** for a stationary corner puck. **N** starts another sampled rally
 and **Tab** switches the learner's end. Dragging the puck pauses the rally until
 release. Without `--opponent`, both sides use the same checkpoint.
 
+## Watch a scripted opponent
+
+Use `--scripted-manifest` with a scripted campaign manifest and a compatible
+checkpoint. The viewer plays calibrated two-mallet rallies. Add
+`--human-opponent` with a manifest produced by
+`decision_making.rl.compare_scripted_opponents` to use the force-driven mallet.
+The same comparison manifest also supports the gantry opponent when you omit
+the flag. Both modes accept `--difficulty 1` through `--difficulty 4` and
+`--scripted-shot` to choose the opening shot. On macOS, launch with `mjpython`.
+
 ## Seeded playback
 
 From the repository root, list your saved runs:
