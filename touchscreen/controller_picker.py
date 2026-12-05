@@ -82,7 +82,7 @@ def output_lines(process, messages):
         messages.put(None)
 
 
-def launch(launcher, selection, demo):
+def launch(launcher, selection, demo, *, scoreboard_game=False, reset_scoreboard=False):
     env = dict(os.environ, PYTHONUNBUFFERED="1")
     if selection.model is None:
         env["CONTROLLER"] = "deterministic"
@@ -100,6 +100,10 @@ def launch(launcher, selection, demo):
         cwd = None
     else:
         command = ["bash", str(launcher)]
+        if scoreboard_game:
+            command.append("--scoreboard-game")
+        if reset_scoreboard:
+            command.append("--reset-scoreboard")
         cwd = str(launcher.parent)
 
     print(f"Launching {selection.name}", flush=True)
@@ -127,6 +131,11 @@ class RunnerStatus:
         self.last_line = ""
         self.paused = False
         self.eof = False
+        self.ready = False
+        self.score = None
+        self.score_state = ""
+        self.score_current = False
+        self.final_score = None
 
     def consume(self, line):
         if line is None:
@@ -136,6 +145,8 @@ class RunnerStatus:
             self.last_line = line
         if line.startswith("Interception failed:"):
             self.reason = line.partition(":")[2].strip()
+        elif line.startswith("READY "):
+            self.ready = True
         try:
             event = json.loads(line[len("PICO SAFETY "):] if line.startswith("PICO SAFETY ") else line)
         except ValueError:
@@ -143,7 +154,20 @@ class RunnerStatus:
         if not isinstance(event, dict):
             return
         kind = event.get("event")
-        if kind in ("limit_recovery_settling", "limit_recovery_started"):
+        if kind == "ready":
+            self.ready = True
+        elif kind == "scoreboard":
+            self.score_state = event.get("state")
+            totals = event.get("robot"), event.get("opponent")
+            self.score_current = (self.score_state in ("playing", "won")
+                                  and all(type(value) is int and 0 <= value <= 9 for value in totals))
+            if self.score_current:
+                self.score = totals
+                if self.score_state == "won" and totals.count(9) == 1:
+                    self.final_score = totals
+        elif kind in ("pico_usb_lost", "scoreboard_read_failed"):
+            self.score_current = False
+        elif kind in ("limit_recovery_settling", "limit_recovery_started"):
             mask = event.get("switch_mask")
             if isinstance(mask, int):
                 self.mask = mask

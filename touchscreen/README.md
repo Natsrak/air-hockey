@@ -88,14 +88,21 @@ describe geometry verification and benchmark logging.
 ## Home screen with models and music
 
 `home_screen.py` adds pages to the picker. The home page shows the title and
-two tiles. **Start a game** opens the controller list, which launches and stops
-the runner exactly as `controller_picker.py` does and reuses its code. **Music**
+two tiles. **Start a game** opens the controller list and launches a scoreboard
+game with the selected controller. **Music**
 opens a now-playing card (Play/Stop, Next, Vol-, Vol+) and one tile per
 playlist. A playlist page lists its songs: tap one to play from there, or
 **Shuffle** the playlist. While the robot plays, the running page keeps the
 music card, so songs can be skipped mid-game, and **Playlists and songs** opens
 the music pages without stopping the robot. **< Game** returns to the running
 page. Taps on the bottom **Stop robot** area stop the runner, as before.
+
+The game screen shows **Robot** and **You** at the top. If the Pico disconnects,
+**Last score** marks the last confirmed totals until synchronization resumes.
+At 9, the runner stops the robot and the touchscreen shows the final score.
+**Play again** resets the physical scoreboard to 0–0 and relaunches the same
+model. **Menu** returns home, with a reset on the next game launch. The full
+flow requires version 2 scoreboard firmware and the current Jetson runner.
 
 Each subfolder of `~/hockey_music` is a playlist, and **All songs** combines
 them. Display titles come from `Artist - Title.mp3` file names, without tags
@@ -109,7 +116,7 @@ The `scp -r` line creates `~/hockey_music` from a local folder of playlist
 subfolders. If `~/hockey_music` already exists, copy the subfolders into it instead.
 
 ```sh
-scp touchscreen/{home_screen,controller_picker,music_player,touch_test}.py jetson@192.168.55.1:touchscreen/
+scp touchscreen/{home_screen,controller_picker,music_player,touch_test,record_benchmark}.py jetson@192.168.55.1:touchscreen/
 scp -r /path/to/music jetson@192.168.55.1:hockey_music
 python3 ~/touchscreen/music_player.py --check
 python3 ~/touchscreen/home_screen.py /dev/ttyUSB0
@@ -165,3 +172,10 @@ sudo rm /etc/systemd/system/model-picker.service.d/home-screen.conf
 sudo systemctl daemon-reload
 sudo systemctl restart model-picker
 ```
+
+**Benchmarks** opens a paged menu of recording tools. **Trajectory planning**
+uses the existing model picker with RL models and records a 30-second run.
+Deploy `record_benchmark.py` alongside the other touchscreen scripts. See the
+[benchmark workflow](../benchmarks/README.md#record-from-the-touchscreen-and-import-on-the-mac)
+for Mac import and training. Add future benchmark entries to `BENCHMARKS`
+in `home_screen.py` with the title, script filename, duration, and whether it needs model selection.

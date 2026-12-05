@@ -20,7 +20,12 @@ def schedule(suite, config=None):
         from decision_making.rl.patricks_env import schedule as patricks_schedule
         return [dict(seed=start+i, **options) for i, options in enumerate(patricks_schedule(count))]
     if (config or {}).get('environment') == 'match_2d':
-        incoming = config.get('environment_kwargs', {}).get('incoming_shots')
+        settings = config.get('environment_kwargs', {})
+        if settings.get('recorded_episodes'):
+            from decision_making.rl.recorded_shots import evaluation_options, read_episodes
+            return [dict(seed=start+i, **options) for i, options in enumerate(
+                evaluation_options(read_episodes(settings['recorded_episodes']), count))]
+        incoming = settings.get('incoming_shots')
         if incoming:
             mixture = incoming['mixture']
             kinds = sorted(mixture)

@@ -85,3 +85,71 @@ open -a "QuickTime Player" "$video"
 
 The CSV and plots stay in the run's report folder. Omit `--video-speed 0.25`
 to export at real-time speed.
+
+## Record from the touchscreen and import on the Mac
+
+On the Jetson touchscreen, tap **Benchmarks → Trajectory planning**, select
+an exported RL model, then tap **Record 30 s**. Play once the countdown starts.
+**Stop robot** ends the run early. The capture is saved to
+`~/benchmark-captures/` and takes about 1 GB for 30 seconds at the current
+camera settings. The touchscreen and the latest refactor runner must both be
+deployed. The recorder can also be run directly on the Jetson:
+
+```sh
+python3 ~/touchscreen/record_benchmark.py \
+  --launcher ~/refactor/run_continuous.sh --model ~/models/xy_i05_seed202.npz
+```
+
+From the Mac repo root, import the latest completed capture and open the
+quarter-speed trajectory overlay. The importer uses OpenCV and MuJoCo in
+the local Python environment.
+
+```sh
+.venv/bin/python tools/import_benchmark.py --open
+```
+
+Use `--host user@hostname` for another Jetson, `--capture trajectory-capture.ID`
+for a specific run, or `--local PATH` for an original capture already copied
+to the Mac. When setting a custom touchscreen `--benchmark-root`, also pass
+the corresponding `--remote-root` to the importer. Completed captures can be
+removed manually from the Jetson after verifying the local copy.
+
+Inside the local capture, `benchmark-report/review.json` lists candidate IDs,
+MP4 playback times, tracking issues, and the reason a shot is awaiting review
+or could not be reconstructed. Review the clip in QuickTime. To confirm that
+a shot scored or dismiss it, save `benchmark-report/labels.json` next to the
+review, for example:
+
+```json
+{"1:3411": "goal", "1:3799": "reject"}
+```
+
+Rerun the importer for that capture to update the report and `episodes.jsonl`.
+A confirmed goal still needs enough footage and telemetry to pass the physics
+comparison. Hardware and tracking faults are listed as diagnostics.
+
+### Replay and train
+
+Copy `decision_making/rl/configs/match_2d_recorded.json` to a working config
+and replace its example `recorded_episodes` path with one or more nonempty
+episode files. Run these from the repo root:
+
+```sh
+.venv/bin/python -m decision_making.rl.recorded_shots path/to/working-config.json
+.venv/bin/python -m decision_making.rl.train_ppo --config path/to/working-config.json
+```
+
+The replay holds the robot's initial motion and reports the result. PPO
+controls the mallet immediately and reports `goal_conceded_rate`. For a
+held-out evaluation, use `--evaluation-config path/to/held-out-config.json`
+with whole capture sessions excluded from training. Set
+`training.evaluation_episodes` to at least the number of shots you want it
+to cover. The policy observes the normal match features. The recorded shot
+sets the initial puck and robot state. The physics engine advances the shot
+and resolves contacts.
+
+To fine-tune a compatible existing policy, use the
+[actor transfer command](../decision_making/rl/README.md) with its training
+`.pt` checkpoint and the recorded-shot config. Match the policy's network,
+action mode, control period, workspace, and motion limits. The Jetson
+`.npz` is an inference export and does not contain the training checkpoint.

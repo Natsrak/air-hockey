@@ -1,3 +1,4 @@
+import json
 import signal
 from pathlib import Path
 from types import SimpleNamespace
@@ -94,7 +95,8 @@ def test_home_to_models_launch_and_stop(tmp_path, monkeypatch):
     app, panel, _ = make_app(tmp_path, monkeypatch,
                              [center(home.HOME_PLAY), second_row, center(home.LAUNCH), stop])
     app.run()
-    start.assert_called_once_with(tmp_path / "launch.sh", Selection(tmp_path / "net_a.npz"), False)
+    start.assert_called_once_with(tmp_path / "launch.sh", Selection(tmp_path / "net_a.npz"), False,
+                                  scoreboard_game=True, reset_scoreboard=False)
     child.send_signal.assert_any_call(signal.SIGINT)
     assert app.page == "stopping"
     assert any('"net a"' in command for command in panel.commands)
@@ -144,6 +146,58 @@ def test_running_page_music_buttons_do_not_stop_the_robot(tmp_path, monkeypatch)
     assert app.page == "running"
     assert player.calls[1] == ("play", "All songs", 0, True)
     child.send_signal.assert_called_once_with(signal.SIGINT)  # only from the exit cleanup
+
+
+def test_now_playing_shows_the_artist_only_on_the_music_page(tmp_path, monkeypatch):
+    app, panel, player = make_app(tmp_path, monkeypatch, [])
+    playlist = library()[-1]
+    player.play(playlist.tracks, name=playlist.name)
+    app.status = home.RunnerStatus({})
+    app.show("running")
+    assert any('"Energy"' in command for command in panel.commands)
+    assert all('"Artist"' not in command for command in panel.commands)
+    panel.commands.clear()
+    app.show("music")
+    assert any('"Artist"' in command for command in panel.commands)
+
+
+def test_game_score_survives_disconnect_then_finished_game_can_replay(tmp_path, monkeypatch):
+    before, after = Mock(), Mock()
+    before.poll.return_value = None
+    start = Mock(side_effect=[before, after])
+    monkeypatch.setattr(home, "launch", start)
+    monkeypatch.setattr(home, "Thread", Mock())
+    app, panel, _ = make_app(tmp_path, monkeypatch, [])
+    model = Selection(tmp_path / "net_a.npz")
+    app.selected = model
+    app.start_run()
+
+    def update(event, **fields):
+        app.messages.put(json.dumps(dict(event=event, **fields)))
+        app.service_runner()
+
+    update("scoreboard", state="playing", robot=4, opponent=8)
+    assert app.shown["score"] == ("Live score", (4, 8))
+    update("pico_usb_lost")
+    assert app.shown["score"] == ("Last score", (4, 8))
+    update("scoreboard", state="playing", robot=4, opponent=8)
+    assert app.shown["score"] == ("Live score", (4, 8))
+    app.open_music()
+    update("scoreboard", state="won", robot=4, opponent=9)
+    assert app.page == "music"  # The runner must finish STOP and cleanup first.
+    before.poll.return_value = 0
+    app.messages.put(None)
+    app.service_runner()
+    assert app.page == "finished"
+    assert any('"You win!"' in command for command in panel.commands)
+    assert app.status.final_score == (4, 9)
+    app.tap(*center(home.PLAY_AGAIN))
+    start.assert_called_with(tmp_path / "launch.sh", model, False,
+                             scoreboard_game=True, reset_scoreboard=True)
+    assert app.page == "running"
+    assert app.shown["score"] == ("Waiting for score", None)
+    update("scoreboard", state="playing", robot=0, opponent=0)
+    assert app.shown["score"] == ("Live score", (0, 0))
 
 
 def test_text_is_ascii_and_cut_to_fit():
@@ -209,3 +263,41 @@ def test_music_pages_open_mid_game_without_stopping_the_robot(tmp_path, monkeypa
     assert ("play", "Christmas", 0, False) in player.calls
     assert any('"< Game"' in command for command in panel.commands)
     child.send_signal.assert_called_once_with(signal.SIGINT)  # only from the exit cleanup
+
+def test_benchmark_menu_pages_and_keeps_recording_separate(tmp_path, monkeypatch):
+    process = Mock()
+    process.poll.return_value = None
+    start = Mock(return_value=process)
+    monkeypatch.setattr(home.subprocess, "Popen", start)
+    monkeypatch.setattr(home, "Thread", Mock())
+    monkeypatch.setattr(home, "BENCHMARKS", home.BENCHMARKS + tuple(
+        home.Benchmark(f"Future {i}", f"record_{i}.py", i + 10, False) for i in range(4)))
+    app, panel, _ = make_app(tmp_path, monkeypatch, [])
+    app.tap(*center(home.HOME_BENCHMARKS))
+    assert app.page == "benchmarks"
+    app.tap(*center(home.MODEL_NEXT))
+    assert any('"Future 3"' in cmd for cmd in panel.commands)
+    app.tap(*center(home.model_row_box(0)))
+    assert app.page == "benchmark_confirm"
+    app.tap(*center(home.BACK))
+    app.tap(*center(home.MODEL_PREV))
+    app.tap(*center(home.model_row_box(0)))
+    assert len(app.choices) == 1 and app.choices[0].model.name == "net_a.npz"
+    app.tap(*center(home.model_row_box(0)))
+    app.tap(*center(home.LAUNCH))
+    command = start.call_args.args[0]
+    assert any(arg.endswith("record_benchmark.py") for arg in command)
+    assert command[command.index("--seconds") + 1] == "30"
+    assert app.benchmark_ready_at is None
+    app.messages.put('{"event": "ready"}')
+    app.service_runner()
+    assert app.benchmark_ready_at is not None
+    app.tap(*center(home.STOP))
+    process.send_signal.assert_called_once_with(signal.SIGINT)
+    app.messages.put('{"event": "benchmark_saved", "capture": "trajectory-capture.test"}')
+    app.messages.put(None)
+    process.poll.return_value = 0
+    app.service_runner()
+    assert app.page == "benchmark_saved"
+    app.tap(*center(home.BACK))
+    assert app.page == "benchmarks"

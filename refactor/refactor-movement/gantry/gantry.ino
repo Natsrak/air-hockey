@@ -277,7 +277,7 @@ static void cmdConfig(long id) {
   d["move_y_floor"] = true;
   d["trajectory_trace_version"] = 1;
   d["homing_config"] = home_settings::DIGEST;
-  d["scoreboard_version"] = 1;
+  d["scoreboard_version"] = 2;
   send(d);
 }
 
@@ -499,6 +499,17 @@ static void handleLine(const char *s, uint64_t rxUs) {
     score["id"] = id;
     scoreboardSnapshot(score.as<JsonObject>());
     return send(score);
+  }
+  if (!strcmp(cmd, "SCORE_SET")) {
+    if (!d["robot"].is<unsigned>() || !d["opponent"].is<unsigned>())
+      return reply(id, "ERROR", "bad_score");
+    if (!scoreboardRestore(d["robot"].as<unsigned>(), d["opponent"].as<unsigned>()))
+      return reply(id, "ERROR", "score_restore_rejected");
+    return reply(id, "ACCEPTED");
+  }
+  if (!strcmp(cmd, "SCORE_RESET")) {
+    if (!scoreboardReset()) return reply(id, "ERROR", "score_reset_rejected");
+    return reply(id, "ACCEPTED");
   }
 
   if (homeBusy() && strcmp(cmd,"STOP") && strcmp(cmd,"STATE") && strcmp(cmd,"SWITCHES") && strcmp(cmd,"CONFIG") && strcmp(cmd,"STREAM"))

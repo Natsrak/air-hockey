@@ -10,18 +10,24 @@ from ~/hockey_music, one playlist per subfolder, through music_player.py.
 """
 
 import argparse
+import json
 from pathlib import Path
 from queue import Empty, Queue
 import signal
+import subprocess
 import sys
+from time import monotonic
+from typing import NamedTuple
 from threading import Thread
 
 if __package__:
     from .controller_picker import RunnerStatus, launch, load_choices, output_lines, switch_names
+    from .record_benchmark import DURATION as BENCHMARK_SECONDS, DEFAULT_ROOT as BENCHMARK_ROOT
     from .music_player import DEFAULT_MUSIC, Player, ascii_text, load_library
     from .touch_test import send, touch_messages
 else:
     from controller_picker import RunnerStatus, launch, load_choices, output_lines, switch_names
+    from record_benchmark import DURATION as BENCHMARK_SECONDS, DEFAULT_ROOT as BENCHMARK_ROOT
     from music_player import DEFAULT_MUSIC, Player, ascii_text, load_library
     from touch_test import send, touch_messages
 
@@ -51,7 +57,7 @@ RINK = rgb(16, 28, 56)
 SHADOW = rgb(20, 50, 100)
 ACCENTS = (GOLD, CYAN, RED, PINK, GREEN)
 
-# 5x7 block letters for the home page title; the panel's built-in font is small.
+# 5x7 block glyphs for the title and scores; the panel's built-in font is small.
 GLYPHS = {
     "A": (".###.", "#...#", "#...#", "#####", "#...#", "#...#", "#...#"),
     "C": (".####", "#....", "#....", "#....", "#....", "#....", ".####"),
@@ -62,12 +68,34 @@ GLYPHS = {
     "O": (".###.", "#...#", "#...#", "#...#", "#...#", "#...#", ".###."),
     "R": ("####.", "#...#", "#...#", "####.", "#.#..", "#..#.", "#...#"),
     "Y": ("#...#", "#...#", ".#.#.", "..#..", "..#..", "..#..", "..#.."),
+    "0": (".###.", "#...#", "#...#", "#...#", "#...#", "#...#", ".###."),
+    "1": ("..#..", ".##..", "..#..", "..#..", "..#..", "..#..", ".###."),
+    "2": (".###.", "#...#", "....#", "...#.", "..#..", ".#...", "#####"),
+    "3": ("####.", "....#", "....#", ".###.", "....#", "....#", "####."),
+    "4": ("...#.", "..##.", ".#.#.", "#..#.", "#####", "...#.", "...#."),
+    "5": ("#####", "#....", "#....", "####.", "....#", "....#", "####."),
+    "6": (".###.", "#....", "#....", "####.", "#...#", "#...#", ".###."),
+    "7": ("#####", "....#", "...#.", "..#..", ".#...", ".#...", ".#..."),
+    "8": (".###.", "#...#", "#...#", ".###.", "#...#", "#...#", ".###."),
+    "9": (".###.", "#...#", "#...#", ".####", "....#", "....#", ".###."),
+    "-": (".....", ".....", ".....", ".###.", ".....", ".....", "....."),
 }
 
 # Layout boxes: (x, y, width, height). Drawing and touch handling share them.
 BACK = (8, 8, 84, 40)
-HOME_PLAY = (16, 268, 240, 88)
-HOME_MUSIC = (16, 372, 240, 88)
+HOME_PLAY = (16, 266, 240, 60)
+HOME_MUSIC = (16, 334, 240, 60)
+HOME_BENCHMARKS = (16, 402, 240, 60)
+class Benchmark(NamedTuple):
+    title: str
+    script: str
+    seconds: int
+    pick_model: bool
+
+
+# Scripts live beside this module and accept the recorder CLI.
+BENCHMARKS = (Benchmark("Trajectory planning", "record_benchmark.py", BENCHMARK_SECONDS, True),)
+
 MODEL_ROWS, MODEL_TOP, MODEL_STEP, MODEL_H = 4, 58, 72, 66
 MODEL_PREV, MODEL_NEXT = (8, 348, 124, 42), (140, 348, 124, 42)
 LAUNCH = (8, 398, 256, 74)
@@ -79,6 +107,9 @@ SONG_ROWS, SONG_TOP, SONG_STEP, SONG_H = 5, 108, 56, 50
 SONG_PREV, SONG_NEXT = (8, 390, 124, 40), (140, 390, 124, 40)
 SONG_TOGGLE, SONG_SKIP = (8, 436, 124, 40), (140, 436, 124, 40)
 RUN_MUSIC_Y = 168
+LIVE_SCORE = (8, 10, 256, 104)
+FINAL_SCORE = (8, 90, 256, 148)
+PLAY_AGAIN, WIN_MENU = (8, 328, 256, 68), (8, 412, 256, 60)
 STOP = (8, 398, 256, 74)  # On the running page, any tap at or below its top stops the robot.
 RUN_MUSIC_MENU = (8, 328, 256, 58)  # Opens the music pages; the robot keeps playing.
 
@@ -235,9 +266,9 @@ class Painter:
         self.card(*box, color, r=r)
         self.box_text(box, label, fg, color, lines)
 
-    def big(self, word, y, scale, color):
+    def big(self, word, y, scale, color, center=WIDTH // 2):
         """Block letters centered across the screen, merged into one fill per run of pixels."""
-        x = (WIDTH - (6 * len(word) - 1) * scale) // 2
+        x = center - (6 * len(word) - 1) * scale // 2
         for index, letter in enumerate(word):
             left = x + index * 6 * scale
             for row, bits in enumerate(GLYPHS[letter]):
@@ -269,6 +300,11 @@ class App:
         self.song_page = 0
         self.process = self.status = self.messages = None
         self.running_name = ""
+        self.reset_next_game = False
+        self.benchmark = None
+        self.benchmark_page = 0
+        self.benchmark_ready_at = None
+        self.saved_capture = None
         self.error_title = self.error_detail = ""
         self.shown = {}  # what draw_music_card and friends last put on screen
 
@@ -303,23 +339,49 @@ class App:
             return
         while True:
             try:
-                self.status.consume(self.messages.get_nowait())
+                line = self.messages.get_nowait()
+                self.status.consume(line)
+                if self.benchmark and self.status.ready and self.benchmark_ready_at is None:
+                    self.benchmark_ready_at = monotonic()
+                if self.benchmark and line and line.startswith('{"event": "benchmark_saved"'):
+                    self.saved_capture = json.loads(line)["capture"]
             except Empty:
                 break
+        if self.status.ready and not self.benchmark:
+            self.reset_next_game = False
         code = self.process.poll()
         if self.status.eof and code is not None:
             self.process = None
-            if self.page == "stopping" or code == 0:
+            if self.benchmark:
+                if code == 0 and self.saved_capture:
+                    self.show("benchmark_saved")
+                elif code == 130 and self.page == "stopping":
+                    self.show("benchmarks")
+                else:
+                    self.show_error("Capture failed", self.status.detail(code))
+            elif code == 0 and self.status.final_score and self.page != "stopping":
+                self.show("finished")
+            elif self.page == "stopping" or code == 0:
                 self.open_models()
             elif self.page != "error":
                 self.show_error("Run failed", self.status.detail(code))
             return
-        if self.status.paused and self.page in ("running", "music", "songs"):
+        if self.benchmark and self.page == "benchmark_running":
+            if self.status.paused:
+                self.show_error("Motion paused", self.status.detail())
+            else:
+                self.draw_benchmark_progress()
+        elif self.status.paused and self.page in ("running", "music", "songs"):
             self.show_error("Motion paused", self.status.detail())
+        elif self.page == "running":
+            self.draw_running_score()
+        elif self.page in ("music", "songs"):
+            self.draw_music_score()
 
     def start_run(self):
         try:
-            self.process = launch(self.args.launcher, self.selected, self.args.demo)
+            self.process = launch(self.args.launcher, self.selected, self.args.demo,
+                                  scoreboard_game=True, reset_scoreboard=self.reset_next_game)
         except OSError as error:
             print(error, file=sys.stderr)
             self.show_error("Launch failed", str(error))
@@ -329,6 +391,27 @@ class App:
         Thread(target=output_lines, args=(self.process, self.messages), daemon=True).start()
         self.running_name = model_label(self.selected)
         self.show("running")
+
+    def start_benchmark(self):
+        _, script, seconds, pick_model = self.benchmark
+        command = [sys.executable, "-u", str(Path(__file__).with_name(script)),
+                   "--launcher", str(self.args.launcher), "--seconds", str(seconds),
+                   "--root", str(getattr(self.args, "benchmark_root", BENCHMARK_ROOT))]
+        if pick_model:
+            command.extend(("--model", str(self.selected.model)))
+        if self.args.demo:
+            command = [sys.executable, "-u", "-c", 'import time; print(\'{"event": "ready"}\'); time.sleep(3); print(\'{"event": "benchmark_saved", "capture": "demo"}\')']
+        try:
+            self.process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                            encoding="utf-8", errors="replace", start_new_session=True)
+        except OSError as error:
+            self.show_error("Capture launch failed", str(error))
+            return
+        self.messages = Queue()
+        self.status = RunnerStatus(self.switches)
+        self.benchmark_ready_at = self.saved_capture = None
+        Thread(target=output_lines, args=(self.process, self.messages), daemon=True).start()
+        self.show("benchmark_running")
 
     def request_stop(self):
         self.process.send_signal(signal.SIGINT)
@@ -346,6 +429,8 @@ class App:
 
     def open_models(self):
         self.choices = load_choices(self.args.models)
+        if self.benchmark and self.benchmark.pick_model:
+            self.choices = [choice for choice in self.choices if choice.model is not None]
         self.model_page, self.selected = 0, None
         self.show("models")
 
@@ -364,9 +449,18 @@ class App:
         page = self.page
         if page == "error":
             if self.process is None:
-                self.open_models()
+                if self.benchmark:
+                    self.show("benchmarks")
+                else:
+                    self.open_models()
             else:
                 self.request_stop()
+        elif page == "benchmark_running":
+            if y >= STOP[1]:
+                self.request_stop()
+        elif page == "benchmark_saved":
+            if inside(BACK, x, y) or inside(LAUNCH, x, y):
+                self.show("benchmarks")
         elif page == "running":
             if y >= STOP[1]:
                 self.request_stop()
@@ -376,8 +470,17 @@ class App:
                 self.tap_music_card(RUN_MUSIC_Y, x, y)
         elif page == "stopping":
             pass
+        elif page == "finished":
+            if inside(PLAY_AGAIN, x, y):
+                self.reset_next_game = True
+                self.start_run()
+            elif inside(WIN_MENU, x, y):
+                self.reset_next_game = True
+                self.show("home")
         elif page != "home" and inside(BACK, x, y):
-            if page == "songs":
+            if page in ("models", "benchmark_confirm") and self.benchmark:
+                self.show("benchmarks")
+            elif page == "songs":
                 self.open_music()
             elif self.process is not None:
                 self.show("running")  # music opened mid-game returns to the game
@@ -388,9 +491,37 @@ class App:
 
     def tap_home(self, x, y):
         if inside(HOME_PLAY, x, y):
+            self.benchmark = None
             self.open_models()
         elif inside(HOME_MUSIC, x, y):
             self.open_music()
+        elif inside(HOME_BENCHMARKS, x, y):
+            self.benchmark_page = 0
+            self.show("benchmarks")
+
+    def tap_benchmarks(self, x, y):
+        for row, entry in enumerate(self.benchmark_rows()):
+            if inside(model_row_box(row), x, y):
+                self.benchmark = entry
+                if entry.pick_model:
+                    self.open_models()
+                else:
+                    self.show("benchmark_confirm")
+                return
+        if inside(MODEL_PREV, x, y) and self.benchmark_page:
+            self.benchmark_page -= 1
+            self.draw_benchmarks()
+        elif inside(MODEL_NEXT, x, y) and self.benchmark_page + 1 < pages_of(BENCHMARKS, MODEL_ROWS):
+            self.benchmark_page += 1
+            self.draw_benchmarks()
+
+    def tap_benchmark_confirm(self, x, y):
+        if inside(LAUNCH, x, y):
+            self.start_benchmark()
+
+    def benchmark_rows(self):
+        start = self.benchmark_page * MODEL_ROWS
+        return BENCHMARKS[start:start + MODEL_ROWS]
 
     def tap_models(self, x, y):
         for row in range(MODEL_ROWS):
@@ -405,7 +536,10 @@ class App:
             self.model_page, self.selected = self.model_page + 1, None
             self.draw_model_list()
         elif inside(LAUNCH, x, y) and self.selected is not None:
-            self.start_run()
+            if self.benchmark:
+                self.start_benchmark()
+            else:
+                self.start_run()
 
     def select_model(self, choice):
         old, self.selected = self.selected, choice
@@ -517,12 +651,25 @@ class App:
         paint.clear()
         game = self.page == "music" and self.process is not None
         paint.button(BACK, "< Game" if game else "< Back", CARD)
-        paint.text(100, 18, 120 if right else 164, title, TEXT, BG)
+        score_visible = self.process is not None and self.page in ("music", "songs")
+        paint.text(100, 18, 100 if score_visible else 120 if right else 164, title, TEXT, BG)
         if right:
             self.page_label(right)
+        if score_visible:
+            self.draw_music_score()
 
     def page_label(self, label):
-        self.paint.text(220, 18, 44, label, DIM, BG, align=2)
+        top = 28 if self.process is not None and self.page in ("music", "songs") else 18
+        self.paint.text(220, top, 44, label, DIM, BG, align=2)
+
+    def draw_music_score(self):
+        score = self.status.score if self.status else None
+        current = self.status.score_current if self.status else False
+        view = (score, current)
+        if view != self.shown.get("music_score"):
+            text = f"{score[0]} - {score[1]}" if score else "- - -"
+            self.paint.text(202, 5, 62, text, ICE if current else DIM, BG, align=2)
+            self.shown["music_score"] = view
 
     def draw_home(self):
         paint = self.paint
@@ -534,14 +681,61 @@ class App:
         self.draw_rink()
 
         paint.card(*HOME_PLAY, CARD)
-        paint.disc(52, 312, 22, PINK)
-        paint.ring(52, 312, 22, PINK_LIGHT)
-        paint.disc(52, 312, 10, PINK_LIGHT)
-        paint.text(88, 282, 160, "Start a game", TEXT, CARD)
-        paint.text(88, 302, 160, "Pick a model", DIM, CARD)
-        count = len(self.choices)
-        paint.text(88, 322, 160, f"{count} model{'s' if count != 1 else ''}", DIM, CARD)
+        paint.disc(52, 296, 16, PINK)
+        paint.ring(52, 296, 16, PINK_LIGHT)
+        paint.disc(52, 296, 7, PINK_LIGHT)
+        paint.text(88, 274, 160, "Start a game", TEXT, CARD)
+        paint.text(88, 298, 160, "Pick a model", DIM, CARD)
         self.draw_music_tile()
+        paint.card(*HOME_BENCHMARKS, CARD)
+        paint.ring(52, 432, 16, CYAN)
+        for x, y, end_x, end_y in ((42, 439, 48, 433), (48, 433, 54, 436), (54, 436, 63, 423)):
+            paint.line(x, y, end_x, end_y, CYAN)
+        paint.disc(63, 423, 2, ICE)
+        paint.text(88, 410, 160, "Benchmarks", TEXT, CARD)
+        paint.text(88, 434, 160, "Record a run", DIM, CARD)
+
+    def draw_benchmarks(self):
+        self.benchmark = None
+        self.header("Benchmarks")
+        for row, (title, _, seconds, _) in enumerate(self.benchmark_rows()):
+            x, y, w, h = model_row_box(row)
+            self.paint.card(x, y, w, h, CARD)
+            self.paint.text(x + 12, y + 10, w - 24, title, TEXT, CARD)
+            self.paint.text(x + 12, y + 34, w - 24, f"{seconds} s capture", DIM, CARD)
+        if self.benchmark_page:
+            self.paint.button(MODEL_PREV, "Previous", CARD_HI)
+        if self.benchmark_page + 1 < pages_of(BENCHMARKS, MODEL_ROWS):
+            self.paint.button(MODEL_NEXT, "Next", CARD_HI)
+
+    def draw_benchmark_confirm(self):
+        self.header("Benchmarks")
+        self.paint.text(16, 84, 240, self.benchmark.title, TEXT, BG, lines=2)
+        self.paint.button(LAUNCH, f"Record {self.benchmark.seconds} s", GREEN)
+
+    def draw_benchmark_running(self):
+        paint = self.paint
+        paint.clear()
+        paint.text(16, 24, 240, self.benchmark.title, ICE, BG)
+        if self.benchmark.pick_model:
+            paint.text(16, 64, 240, model_label(self.selected), DIM, BG, lines=2)
+        self.draw_benchmark_progress()
+        paint.button(STOP, "Stop robot", RED)
+
+    def draw_benchmark_progress(self):
+        started = self.benchmark_ready_at
+        remaining = None if started is None else max(0, self.benchmark.seconds - int(monotonic() - started))
+        message = ("Starting robot..." if remaining is None else
+                   f"Recording   {remaining} s" if remaining else "Saving capture...")
+        if message != self.shown.get("benchmark_progress"):
+            self.paint.fill(16, 152, 240, LINE_H, BG)
+            self.paint.text(16, 152, 240, message, TEXT, BG)
+            self.shown["benchmark_progress"] = message
+
+    def draw_benchmark_saved(self):
+        self.header("Capture saved")
+        self.paint.text(16, 85, 240, self.saved_capture, TEXT, BG, lines=4)
+        self.paint.button(LAUNCH, "Benchmarks", CARD_HI)
 
     def draw_rink(self):
         paint = self.paint
@@ -564,24 +758,23 @@ class App:
         x, y, w, h = HOME_MUSIC
         track = player.current
         if player.error:
-            view = (player.error, "", GOLD)
+            view = (player.error, GOLD)
         elif player.playing and track:
-            view = (track.title, player.name, DIM)
+            view = (track.title, DIM)
         else:
-            view = ("Pick songs", f"{len(self.library[0].tracks) if self.library else 0} songs", DIM)
+            view = ("Pick songs", DIM)
         shown = self.shown.get("tile")
         if shown is None:
             paint.card(x, y, w, h, CARD)
             for cx in (46, 70):
-                paint.disc(cx, y + 56, 8, GOLD)
-                paint.fill(cx + 4, y + 18, 4, 38, GOLD)
-            paint.fill(50, y + 18, 28, 7, GOLD)
-            paint.text(88, y + 14, 160, "Music", TEXT, CARD)
+                paint.disc(cx, y + 35, 6, GOLD)
+                paint.fill(cx + 3, y + 17, 3, 18, GOLD)
+            paint.fill(49, y + 17, 28, 5, GOLD)
+            paint.text(88, y + 8, 160, "Music", TEXT, CARD)
         if view != shown:
-            detail, extra, color = view
-            paint.fill(88, y + 34, 160, 2 * LINE_H, CARD)
-            paint.text(88, y + 34, 160, detail, color, CARD)
-            paint.text(88, y + 54, 160, extra, DIM, CARD)
+            detail, color = view
+            paint.fill(88, y + 32, 160, LINE_H, CARD)
+            paint.text(88, y + 32, 160, detail, color, CARD)
         self.shown["tile"] = view
 
     def draw_music_card(self, y):
@@ -614,7 +807,8 @@ class App:
             title, artist, color = song
             paint.fill(20, y + 32, 232, 3 * LINE_H + 2, CARD)
             paint.text(20, y + 32, 232, title, color, CARD, lines=2)
-            paint.text(20, y + 74, 232, artist, DIM, CARD)
+            if self.page != "running":
+                paint.text(20, y + 74, 232, artist, DIM, CARD)
         if player.playing != shown[3]:
             box = music_buttons(y)[0][1]
             paint.button(box, "Stop" if player.playing else "Play", RED if player.playing else GREEN, r=6)
@@ -624,6 +818,8 @@ class App:
         pages = pages_of(self.choices, MODEL_ROWS)
         self.header("Models", f"{self.model_page + 1}/{pages}" if pages > 1 else "")
         self.draw_model_list(clear=False)
+        if self.benchmark and not self.choices:
+            self.paint.text(16, 72, 240, "No RL models found", DIM, BG)
 
     def draw_model_list(self, clear=True):
         """Rows, page buttons and Launch; the header stays."""
@@ -667,7 +863,7 @@ class App:
         if self.selected is None:
             self.paint.button(LAUNCH, "Tap a model first", CARD, DIM)
         else:
-            self.paint.button(LAUNCH, "Start game", GREEN)
+            self.paint.button(LAUNCH, f"Record {self.benchmark.seconds} s" if self.benchmark else "Start game", GREEN)
 
     def draw_music(self):
         paint = self.paint
@@ -778,13 +974,52 @@ class App:
     def draw_running(self):
         paint = self.paint
         paint.clear()
-        paint.button((8, 10, 256, 48), "Robot is playing", GREEN)
-        paint.card(8, 68, 256, 90, CARD)
-        paint.text(20, 76, 232, "Model", DIM, CARD)
-        paint.text(20, 98, 232, self.running_name, TEXT, CARD, lines=2)
+        self.draw_running_score()
+        model_box = (8, 120, 256, 42)
+        paint.card(*model_box, CARD)
+        paint.box_text(model_box, self.running_name, DIM, CARD, lines=2, inset=10)
         self.draw_music_card(RUN_MUSIC_Y)
         paint.button(RUN_MUSIC_MENU, "Playlists and songs  >", CARD_HI)
         paint.button(STOP, "Stop robot", RED)
+
+    def draw_score(self, box, title, score, scale):
+        paint = self.paint
+        x, y, w, h = box
+        paint.card(x, y, w, h, CARD)
+        paint.text(x, y + 7, w, title, DIM, CARD, align=1)
+        paint.line(x + w // 2, y + 35, x + w // 2, y + h - 13, EDGE)
+        for index, (side, color) in enumerate((("Robot", CYAN), ("You", PINK_LIGHT))):
+            left = x + index * w // 2
+            paint.text(left, y + 30, w // 2, side, color, CARD, align=1)
+            paint.big(str(score[index]) if score else "-", y + 56, scale, color, center=left + w // 4)
+
+    def draw_running_score(self):
+        score = self.status.score
+        if self.status.final_score:
+            title, score = "Stopping robot", self.status.final_score
+        elif self.status.score_current:
+            title = "Live score"
+        elif score:
+            title = "Last score"
+        elif self.status.score_state in ("awaiting_restore", "awaiting_reset"):
+            title = "Reset scoreboard"
+        else:
+            title = "Waiting for score"
+        view = (title, score)
+        if view != self.shown.get("score"):
+            self.draw_score(LIVE_SCORE, title, score, 5)
+            self.shown["score"] = view
+
+    def draw_finished(self):
+        paint = self.paint
+        score = self.status.final_score
+        paint.clear()
+        won = score[1] == 9
+        paint.button((8, 10, 256, 62), "You win!" if won else "Robot wins!", GOLD if won else CYAN, BG)
+        self.draw_score(FINAL_SCORE, "Final score", score, 10)
+        paint.box_text((12, 252, 248, 54), self.running_name, DIM, BG, lines=2, inset=10)
+        paint.button(PLAY_AGAIN, "Play again", GREEN)
+        paint.button(WIN_MENU, "Menu", CARD_HI)
 
     def draw_stopping(self):
         paint = self.paint
@@ -797,8 +1032,11 @@ class App:
         paint = self.paint
         paint.clear()
         paint.button((8, 10, 256, 48), self.error_title, RED)
-        paint.card(8, 68, 256, 318, CARD)
-        paint.text(20, 80, 232, self.error_detail, TEXT, CARD, lines=14)
+        score = self.status.score if self.status else None
+        paint.card(8, 68, 256, 202 if score else 318, CARD)
+        paint.text(20, 80, 232, self.error_detail, TEXT, CARD, lines=9 if score else 14)
+        if score:
+            self.draw_score((8, 280, 256, 104), "Last score", score, 5)
         paint.button(STOP, "Tap to acknowledge", CARD_HI)
 
 
@@ -826,6 +1064,7 @@ def main():
     parser.add_argument("--launcher", type=Path,
                         default=local_launcher if local_launcher.is_file()
                         else Path.home() / "refactor/run_continuous.sh")
+    parser.add_argument("--benchmark-root", type=Path, default=BENCHMARK_ROOT)
     parser.add_argument("--music", type=Path, default=DEFAULT_MUSIC, help="music folder (default: ~/hockey_music)")
     parser.add_argument("--audio-card", default="Audio", help="ALSA card name of the speakers (default: Audio)")
     parser.add_argument("--mixer", default="PCM", help="amixer control for volume (default: PCM)")

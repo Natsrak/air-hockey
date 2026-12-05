@@ -8,10 +8,10 @@ constexpr uint16_t CLEAR = 180, BLOCKED = 757;
 static void startPlaying(Game &game) {
   game.begin(0);
   assert(game.update(1, CLEAR, CLEAR, false, false).button == Button::None);
-  assert(game.update(101, CLEAR, CLEAR, false, false).button == Button::Reset);
-  assert(game.update(250, CLEAR, CLEAR, true, false).event == Event::None);
+  const auto boot = game.update(101, CLEAR, CLEAR, false, false);
+  assert(boot.event == Event::AwaitingRestore && boot.button == Button::None);
   assert(!game.totalsKnown());
-  assert(game.update(251, CLEAR, CLEAR, false, false).event == Event::Reset);
+  assert(game.restore(0, 0).event == Event::Restored);
   assert(game.totalsKnown() && game.robot == 0 && game.opponent == 0);
 }
 
@@ -34,13 +34,15 @@ static void win(bool robotWins) {
   const uint32_t wonAt = time - 1500 + 204;
   assert(game.update(wonAt + 1000, BLOCKED, BLOCKED, false, false).event == Event::None);
   assert(game.update(wonAt + 1999, BLOCKED, BLOCKED, false, false).button == Button::None);
-  assert(game.update(wonAt + 2000, BLOCKED, BLOCKED, false, false).button == Button::Reset);
+  assert(game.update(wonAt + 5000, BLOCKED, BLOCKED, false, false).button == Button::None);
   assert(game.totalsKnown());
-  assert(game.update(wonAt + 2149, BLOCKED, BLOCKED, true, false).event == Event::None);
   assert((robotWins ? game.robot : game.opponent) == 9);
-  assert(game.update(wonAt + 2150, BLOCKED, BLOCKED, false, false).event == Event::Reset);
+  assert(game.newGame(wonAt + 5000).button == Button::Reset);
+  assert(game.newGame(wonAt + 5001).button == Button::None);
+  assert(game.update(wonAt + 5149, BLOCKED, BLOCKED, true, false).event == Event::None);
+  assert(game.update(wonAt + 5150, BLOCKED, BLOCKED, false, false).event == Event::Reset);
   assert(game.robot == 0 && game.opponent == 0);
-  assert(game.update(wonAt + 3000, BLOCKED, BLOCKED, false, false).event == Event::None);
+  assert(game.update(wonAt + 6000, BLOCKED, BLOCKED, false, false).event == Event::None);
 }
 
 int main() {
@@ -80,7 +82,8 @@ int main() {
   Game resetSettles(highStandby);
   resetSettles.begin(0);
   resetSettles.update(1, CLEAR, CLEAR, false, false);
-  assert(resetSettles.update(101, CLEAR, CLEAR, false, false).button == Button::Reset);
+  assert(resetSettles.update(101, CLEAR, CLEAR, false, false).event == Event::AwaitingRestore);
+  assert(resetSettles.newGame(101).button == Button::Reset);
   resetSettles.update(120, 4010, 4010, true, false);
   assert(resetSettles.update(251, 4010, 4010, false, false).event == Event::None);
   assert(!resetSettles.totalsKnown());
@@ -98,6 +101,35 @@ int main() {
   assert(reset.event == Event::Reset && reset.button == Button::None);
   assert(manual.robot == 0 && manual.opponent == 0);
   assert(manual.update(700, BLOCKED, CLEAR, false, false).event == Event::None);
+
+  Game reboot(MEASURED);
+  reboot.begin(0);
+  assert(reboot.restore(5, 3).event == Event::None);
+  reboot.update(0, CLEAR, CLEAR, false, false);
+  assert(reboot.update(100, CLEAR, CLEAR, false, false).event == Event::AwaitingRestore);
+  assert(reboot.restore(9, 9).event == Event::None);
+  assert(reboot.restore(10, 0).event == Event::None);
+  auto restored = reboot.restore(8, 4);
+  assert(restored.event == Event::Restored && restored.button == Button::None);
+  assert(reboot.robot == 8 && reboot.opponent == 4);
+  assert(reboot.restore(3, 2).event == Event::None);
+  reboot.update(200, CLEAR, CLEAR, false, false);
+  reboot.update(400, CLEAR, CLEAR, false, false);
+  reboot.update(401, BLOCKED, CLEAR, false, false);
+  assert(reboot.update(404, BLOCKED, CLEAR, false, false).event == Event::WinRobot);
+  assert(reboot.robot == 9 && reboot.opponent == 4);
+
+  Game finished(MEASURED);
+  finished.begin(0);
+  finished.update(0, CLEAR, CLEAR, false, false);
+  finished.update(100, CLEAR, CLEAR, false, false);
+  assert(finished.restore(4, 9).button == Button::None && finished.state == State::Won);
+  assert(finished.update(5000, CLEAR, CLEAR, false, false).button == Button::None);
+  finished.update(5100, 15, 15, false, false);
+  assert(finished.update(5200, 15, 15, false, false).event == Event::PowerOff);
+  finished.update(5300, CLEAR, CLEAR, false, false);
+  assert(finished.update(5400, CLEAR, CLEAR, false, false).event == Event::AwaitingReset);
+  assert(finished.restore(4, 9).event == Event::None);
 
   win(true);
   win(false);

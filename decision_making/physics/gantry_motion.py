@@ -142,6 +142,26 @@ class CubicGantry2D(CubicGantry1D):
         self.target = position.copy()
         self.elapsed = self.duration = 0.
 
+    def reset_moving(self, position, velocity):
+        """Initialize a measured state with a feasible brake if no new command arrives."""
+        self.reset(position)
+        vx, vy = np.asarray(velocity, dtype=float)
+        if (not np.isfinite((vx, vy)).all()
+                or max(abs(vx + vy), abs(vx - vy)) > self.limits.max_speed + 1e-9):
+            raise ValueError('Initial velocity outside gantry limits')
+        duration = max(abs(vx + vy) / self.limits.max_acceleration,
+                       abs(vx - vy) / self.limits.max_acceleration,
+                       abs(vx) / self.limits.max_acceleration_x,
+                       abs(vy) / self.limits.max_acceleration_y)
+        if duration == 0.:
+            return
+        target = np.asarray(position) + np.array([vx, vy]) * duration / 2
+        if np.any(target < self.bounds[:, 0]) or np.any(target > self.bounds[:, 1]):
+            raise ValueError('Initial velocity cannot brake within the gantry workspace')
+        self.target, self.duration = target, duration
+        self.coefficients[1] = (vx, vy)
+        self.coefficients[2] = -np.array([vx, vy]) / (2 * duration)
+
     def state(self):
         if self.remaining <= 0:
             return self.target.copy(), np.zeros(2)

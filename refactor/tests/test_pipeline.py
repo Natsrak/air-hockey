@@ -68,6 +68,16 @@ class SerialPeer:
             self.reply(dict(self.state, id=token))
         elif command == 'SCORE_STATE':
             self.reply(dict(self.scoreboard, id=token, type='scoreboard'))
+        elif command == 'SCORE_SET':
+            robot, opponent = packet['robot'], packet['opponent']
+            self.scoreboard.update(robot=robot, opponent=opponent, seq=self.scoreboard['seq'] + 1,
+                                   state='won' if max(robot, opponent) == 9 else 'playing')
+            self.reply(dict(status='ACCEPTED', id=token))
+        elif command == 'SCORE_RESET':
+            self.scoreboard.update(state='playing', robot=0, opponent=0, seq=self.scoreboard['seq'] + 1)
+            self.reply(dict(status='ACCEPTED', id=token))
+        elif command == 'STOP' and token is not None:
+            self.reply(dict(status='ACCEPTED', id=token))
         elif command == 'LIMITS':
             self.config.update({key: value for key, value in packet.items() if key.endswith(('ms', 'ms2'))})
             self.reply(dict(status='ACCEPTED', id=token))
@@ -216,6 +226,99 @@ class PipelineTests(unittest.TestCase):
             entries = [json.loads(line) for line in path.read_text().splitlines()]
         self.assertEqual([(entry['kind'], entry['robot']) for entry in entries], [('win', 9), ('reset', 0)])
         self.assertTrue(all(entry['received_utc'] for entry in entries))
+
+    def test_powered_scoreboard_restores_saved_totals_and_resets_only_on_request(self):
+        peer = SerialPeer()
+        peer.config['scoreboard_version'] = 2
+        peer.scoreboard.update(state='awaiting_restore', robot=None, opponent=None)
+        events = []
+        with tempfile.TemporaryDirectory() as directory:
+            journal = ScoreJournal(Path(directory) / 'score.jsonl')
+            journal.append(dict(kind='goal', robot=5, opponent=3))
+            journal.append(dict(kind='power_unknown'))
+            emit = lambda event, **fields: (journal.append(fields), events.append(fields))
+            restored = intercept.sync_scoreboard(client_with(peer), peer.config, emit, journal)
+            self.assertEqual((restored['robot'], restored['opponent']), (5, 3))
+            self.assertEqual([packet['cmd'] for packet in peer.sent],
+                             ['SCORE_STATE', 'SCORE_SET', 'SCORE_STATE'])
+            reset = intercept.sync_scoreboard(client_with(peer), peer.config, emit, journal, reset=True)
+            self.assertEqual((reset['robot'], reset['opponent']), (0, 0))
+            self.assertEqual(journal.latest_totals(), (0, 0))
+            self.assertEqual([packet['cmd'] for packet in peer.sent[-3:]],
+                             ['SCORE_STATE', 'SCORE_RESET', 'SCORE_STATE'])
+            journal.append(dict(kind='power_off', power='off'))
+            self.assertIsNone(journal.latest_totals())
+            peer.scoreboard.update(state='awaiting_restore', robot=None, opponent=None)
+            unknown = intercept.sync_scoreboard(client_with(peer), peer.config, emit, journal)
+            self.assertEqual(unknown['state'], 'awaiting_restore')
+            self.assertEqual(peer.sent[-1]['cmd'], 'SCORE_STATE')
+
+    def test_winning_goal_stops_worker_and_discards_the_queued_move(self):
+        class WinPeer(SerialPeer):
+            def write(self, data):
+                if json.loads(data)['cmd'] == 'STREAM':
+                    self.reply(self.state)
+                return super().write(data)
+
+        peer = WinPeer()
+        peer.state['scoreboard'] = dict(peer.scoreboard, seq=1, state='won',
+                                       robot=3, opponent=9, kind='win', side='opponent')
+        with patch.object(sys, 'argv', ['intercept.py']):
+            args = intercept.parse_args()
+        policy, _, _, _ = intercept.configure(args)
+        controller = Controller(client_with(peer), policy.meta, STATE, workspace=WORKSPACE, stop_on_win=True)
+        self.assertTrue(controller.target([.25, .22]))
+        controller.start()
+        self.assertTrue(controller.closed.wait(1))
+        controller.close()
+        self.assertIsNone(controller.error)
+        self.assertTrue(controller.game_over)
+        self.assertFalse(controller.target([.25, .22]))
+        self.assertEqual([packet['cmd'] for packet in peer.sent], ['STREAM', 'STOP'])
+        self.assertEqual(controller.drain_events()[0]['state'], 'won')
+
+    def test_restored_win_ends_the_game_before_homing_or_parking(self):
+        with patch.object(sys, 'argv', ['intercept.py', '--execute', '--scoreboard-game']):
+            args = intercept.parse_args()
+        policy, vision, motors, homing = intercept.configure(args)
+        limits = intercept.movement.motion_limits(policy.meta)
+        peer = SerialPeer()
+        peer.config['scoreboard_version'] = 2
+        peer.scoreboard.update(state='awaiting_restore', robot=None, opponent=None)
+        events = []
+        with tempfile.TemporaryDirectory() as directory:
+            journal = ScoreJournal(Path(directory) / 'score.jsonl')
+            journal.append(dict(kind='win', robot=4, opponent=9))
+            with patch.object(intercept.movement, 'connect', return_value=client_with(peer)), \
+                    patch.object(intercept, 'new_camera', return_value=SyntheticCamera()):
+                intercept.run(args, policy, vision, motors, homing, limits,
+                              lambda event, **fields: events.append((event, fields)), journal)
+        commands = [packet['cmd'] for packet in peer.sent]
+        self.assertNotIn('HOME', commands)
+        self.assertNotIn('MOVE', commands)
+        self.assertEqual(commands[-4:], ['SCORE_SET', 'SCORE_STATE', 'STOP', 'STATE'])
+        self.assertEqual(events[-1][1]['state'], 'won')
+
+    def test_game_stop_waits_for_idle_when_the_pico_must_finish_the_bounded_move(self):
+        class BrakingPeer(SerialPeer):
+            def write(self, data):
+                packet = json.loads(data)
+                if packet['cmd'] == 'STOP':
+                    self.sent.append(packet)
+                    self.state.update(moving=True, move_id=7)
+                    self.reply(dict(status='ERROR', id=packet['id'], reason='stop_leaves_bounds'))
+                    return len(data)
+                result = super().write(data)
+                self.state.pop('move_id', None)
+                self.state['moving'] = False
+                return result
+
+        peer = BrakingPeer()
+        client = client_with(peer)
+        intercept.movement.stop_game_motion(client)
+        state = intercept.movement.wait_stopped(client, 1)
+        self.assertEqual(state, dict(STATE, id=peer.sent[-1]['id']))
+        self.assertEqual([packet['cmd'] for packet in peer.sent], ['STOP', 'STATE', 'STATE'])
 
     def test_home_with_held_switch_and_transient_warning(self):
         class HeldSwitchPeer(SerialPeer):

@@ -17,6 +17,7 @@
 namespace {
 using scoreboard::Button;
 using scoreboard::Event;
+using scoreboard::Power;
 using scoreboard::State;
 
 constexpr unsigned RESET_PIN = 18, POWER_PIN = 19, ROBOT_PIN = 26, OPPONENT_PIN = 27;
@@ -75,6 +76,7 @@ bool pressButton(Button button) {
 struct Report {
   Event event;
   State state;
+  Power power;
   uint32_t sequence, time;
   uint8_t robot, opponent;
   bool known;
@@ -85,7 +87,7 @@ Report events[EVENT_COUNT];
 unsigned head = 0, count = 0;
 
 Report report(Event event, uint32_t now) {
-  return {event, game.state, sequence, now, game.robot, game.opponent, game.totalsKnown()};
+  return {event, game.state, game.power(), sequence, now, game.robot, game.opponent, game.totalsKnown()};
 }
 
 void enqueue(Event event, uint32_t now) {
@@ -94,12 +96,25 @@ void enqueue(Event event, uint32_t now) {
   events[(head + count++) % EVENT_COUNT] = report(event, now);
 }
 
+bool applyAction(scoreboard::Action action, uint32_t now) {
+  if (action.button == Button::Reset) resetButton = ResetButton{};
+  if (action.button != Button::None && !pressButton(action.button)) {
+    game.buttonFault();
+    enqueue(Event::ButtonFault, now);
+    return false;
+  }
+  if (action.event != Event::None) enqueue(action.event, now);
+  return action.button != Button::None || action.event != Event::None;
+}
+
 const char *stateName(State state) {
   switch (state) {
     case State::Uncalibrated: return "uncalibrated";
     case State::Boot: return "boot";
     case State::PowerPulse: return "power_pulse";
     case State::ResetPulse: return "reset_pulse";
+    case State::AwaitingRestore: return "awaiting_restore";
+    case State::AwaitingReset: return "awaiting_reset";
     case State::Playing: return "playing";
     case State::Won: return "won";
     case State::Offline: return "offline";
@@ -113,6 +128,7 @@ void serializeReport(JsonObject out, const Report &value) {
   out["seq"] = value.sequence;
   out["t_ms"] = value.time;
   out["state"] = stateName(value.state);
+  out["power"] = value.power == Power::On ? "on" : value.power == Power::Off ? "off" : "unknown";
   if (value.known) {
     out["robot"] = value.robot;
     out["opponent"] = value.opponent;
@@ -127,6 +143,8 @@ void serializeReport(JsonObject out, const Report &value) {
     case Event::PowerUnknown: out["kind"] = "power_unknown"; break;
     case Event::PowerOff: out["kind"] = "power_off"; break;
     case Event::AwaitingReset: out["kind"] = "awaiting_reset"; break;
+    case Event::AwaitingRestore: out["kind"] = "awaiting_restore"; break;
+    case Event::Restored: out["kind"] = "restored"; break;
     case Event::ButtonFault: out["kind"] = "button_fault"; break;
     default: out["kind"] = "snapshot"; break;
   }
@@ -172,13 +190,17 @@ void scoreboardPoll() {
   if (activePin == int(RESET_PIN)) resetButton = ResetButton{};
   else manualReset = resetButton.poll(now, gpio_get(RESET_PIN));
   if (gap) game.sampleGap(now);
-  const auto action = game.update(now, robotAdc, opponentAdc, activePin >= 0,
-                                  manualReset, resetButton.held);
-  if (action.button == Button::Reset) resetButton = ResetButton{};
-  if (action.button != Button::None && !pressButton(action.button)) {
-    game.buttonFault();
-    enqueue(Event::ButtonFault, now);
-  } else if (action.event != Event::None) enqueue(action.event, now);
+  applyAction(game.update(now, robotAdc, opponentAdc, activePin >= 0,
+                          manualReset, resetButton.held), now);
+}
+
+bool scoreboardRestore(unsigned robot, unsigned opponent) {
+  return applyAction(game.restore(robot, opponent), millis());
+}
+
+bool scoreboardReset() {
+  const uint32_t now = millis();
+  return drivenPin < 0 && !resetButton.held && applyAction(game.newGame(now), now);
 }
 
 void scoreboardSnapshot(JsonObject out) {

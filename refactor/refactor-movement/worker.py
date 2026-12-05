@@ -3,7 +3,8 @@ import json
 import math
 import threading
 import time
-from movement import send
+from movement import send, stop_game_motion
+from score_feed import winning_side
 
 
 class Reference:
@@ -71,7 +72,7 @@ class Controller:
     blocks. USB/OS failures can still prevent STOP; this is not a hardware watchdog.
     """
     def __init__(self, client, meta, initial_state, timeout=.12, clock=time.monotonic,
-                 workspace=None, stream_hz=20, connection_generation=0):
+                 workspace=None, stream_hz=20, connection_generation=0, stop_on_win=False):
         self.client, self.meta, self.clock, self.timeout = client, meta, clock, timeout
         self.workspace = dict(workspace) if workspace is not None else None
         validate_state(initial_state, meta, self.workspace)
@@ -94,6 +95,8 @@ class Controller:
         self.receive_buffer = b''
         self.stream_hz = stream_hz
         self.connection_generation = connection_generation
+        self.stop_on_win = stop_on_win
+        self.game_over = False
         self.traced_active = None
 
     def _send(self, packet):
@@ -119,6 +122,12 @@ class Controller:
             if now-self.state_at > self.timeout:
                 raise MotionFault('Stale controller telemetry')
             return validate_state(self.state, self.meta, self.workspace), self.reference.state(now)
+
+    def benchmark_state(self, after):
+        with self.lock:
+            if self.state_at <= after:
+                return None
+            return self.state_at, validate_state(self.state, self.meta, self.workspace)
 
     def target(self, x, goal=None, arrival_speed=0., arrival_deadline=None, arrival_duration=None,
                decision_id=None):
@@ -159,6 +168,8 @@ class Controller:
         request = (x, y, velocity, duration, arrival_deadline)
         with self.lock:
             self.check()
+            if self.game_over:
+                return False
             if not math.isfinite(x) or not self.meta['x_min'] <= x <= self.meta['x_max']:
                 raise ValueError('Target outside trained workspace')
             if self.pending is not None or self.queued is not None:
@@ -214,6 +225,8 @@ class Controller:
     def search_forward(self, distance_m, duration):
         """Queue one slow, rest-to-rest move toward +Y from fresh idle telemetry."""
         with self.lock:
+            if self.game_over:
+                return None
             position = self.idle_position(self.clock())
             if position is None:
                 return None
@@ -280,7 +293,10 @@ class Controller:
             if 'scoreboard' in message:
                 score = self.client.score_feed.receive(message['scoreboard'])
                 if score is not None:
-                    self.events.append(score)
+                    self.events.append(dict(score, monotonic_s=now))
+                    if self.stop_on_win and winning_side(score):
+                        self.game_over = True
+                        self.closed.set()
         if self.pending is not None and message.get('id') == self.pending['id']:
             if message.get('status') == 'ACCEPTED':
                 p = self.pending
@@ -387,7 +403,10 @@ class Controller:
                     self._trace(self.queued[5], 'trajectory_skip', reason='worker_stopped_before_dispatch')
                     self.queued = None
             try:
-                self.client.stop(force=self.force_stop)
+                if self.game_over:
+                    stop_game_motion(self.client, force=self.force_stop)
+                else:
+                    self.client.stop(force=self.force_stop)
             except Exception as error:
                 with self.lock:
                     self.error = (self.error or '')+'; STOP failed: '+str(error)

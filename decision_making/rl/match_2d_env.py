@@ -65,7 +65,7 @@ class Match2DEnv(AirHockeyEnv):
                  rejection_penalty_per_second=0., shaping=None, command_interval_ms=0, serve_curriculum=False, late_practice_probability=0.,
                  drill_schedule=None, practice_placement=None, defense_y=None,
                  opponent_mode='scripted', opponent_position=None, incoming_shots=None,
-                 reward_profile=None):
+                 reward_profile=None, recorded_episodes=None):
         from .rejection import validate_rate
         self.rejection_penalty_per_second = validate_rate(rejection_penalty_per_second)
         if not all(np.isfinite(v) and v > 0 for v in
@@ -101,6 +101,14 @@ class Match2DEnv(AirHockeyEnv):
         self.reward_profile = reward_profile
         self.fixed_opponent_position = opponent_position
         self.shot_sampler = None
+        self.recorded_shots = {}
+        self.recorded_shot_id = None
+        if recorded_episodes is not None:
+            if (opponent_mode != 'none' or incoming_shots is not None or shaping or serve_curriculum
+                    or vary_serves or reward_profile is not None or episode_seconds != 3.):
+                raise ValueError('Recorded shots require a 3-second match with no opponent or other drills')
+            from .recorded_shots import read_episodes
+            self.recorded_shots = read_episodes(recorded_episodes)
         super().__init__(frame_skip=frame_skip, limits=limits, workspace=workspace,
                          opponent_mode=opponent_mode)
         if defense_y is not None:
@@ -144,6 +152,17 @@ class Match2DEnv(AirHockeyEnv):
             from decision_making.physics.gantry_motion import VelocityGantry2D, TimedVelocityGantry2D
             motion_class = TimedVelocityGantry2D if action_mode == "xy_velocity_time" else VelocityGantry2D
             self.motion = motion_class(self.bounds, limits.max_speed, limits.max_acceleration, limits.max_acceleration_x, limits.max_acceleration_y)
+        radius = float(self.physics.model.geom('puck_geom').size[0])
+        for key, state in self.recorded_shots.items():
+            x, y = state['puck_position']
+            if not (radius <= x <= self.width-radius and radius <= y <= self.length-radius):
+                raise ValueError(f'Recorded puck is outside the playing surface in {key}')
+            try:
+                self.motion.reset_moving(state['mallet_position'], state['mallet_velocity'])
+            except ValueError as error:
+                raise ValueError(f'Invalid recorded mallet state in {key}: {error}') from error
+        if self.recorded_shots:
+            self.motion.reset(self.park)
         self.action_space = spaces.Box(-1., 1., (5 if action_mode == "xy_velocity_time" else 4 if action_mode == "xy_velocity" else 2,), dtype=np.float32)
         self.command_count = self.rejected_commands = 0
         if command_interval_ms not in (0, 20, 40, 80) or (command_interval_ms != 0 and action_mode != 'xy_velocity_time'):
@@ -260,7 +279,21 @@ class Match2DEnv(AirHockeyEnv):
             root = np.random.SeedSequence(seed, spawn_key=(9322,))
             self.practice_rngs = tuple(np.random.default_rng(child) for child in root.spawn(3))
         options = dict(options or {})
-        if self.shot_sampler is None:
+        recorded = None
+        if self.recorded_shots:
+            key = options.pop('recorded_shot_id', None)
+            if options:
+                raise ValueError('Recorded shots only accept a recorded_shot_id override')
+            if key is None:
+                key = tuple(self.recorded_shots)[self.np_random.integers(len(self.recorded_shots))]
+            if key not in self.recorded_shots:
+                raise ValueError(f'Unknown recorded shot {key}')
+            self.recorded_shot_id = key
+            recorded = self.recorded_shots[key]
+            options['server'] = 'opponent'
+            options['puck_position'] = recorded['puck_position']
+            options['puck_velocity'] = recorded['puck_velocity']
+        elif self.shot_sampler is None:
             options.setdefault('server', self.np_random.choice(['robot', 'opponent']))
         else:
             options['server'] = 'opponent'
@@ -358,6 +391,13 @@ class Match2DEnv(AirHockeyEnv):
         # that sequence after goals instead of re-seeding at the base reset.
         obs, _ = super().reset(seed=seed if self.shot_sampler is None else None, options=options)
         self.opponent_motion.reset(self.opponent_park)
+        if recorded is not None:
+            from decision_making.hardware.observations import PositionHistory
+            self.physics.reset(**recorded, opponent_position=self.opponent_park)
+            self.motion.reset_moving(recorded['mallet_position'], recorded['mallet_velocity'])
+            self.puck_history = PositionHistory()
+            self.puck_history.observe(-self.dt, recorded['puck_position'] - recorded['puck_velocity'] * self.dt)
+            obs = self._observation()
         return obs, self._info()
 
     def _reset_opponent_sensor(self, seed):
@@ -411,6 +451,10 @@ class Match2DEnv(AirHockeyEnv):
                     goals_conceded=self.score['opponent'], is_success=difference > 0,
                     outcome=('win' if difference > 0 else 'loss' if difference < 0 else 'draw')
                     if self._finished else None)
+        if self.recorded_shots:
+            info['recorded_shot_id'] = self.recorded_shot_id
+            if self._finished:
+                info['is_success'] = not self.goal_conceded
         info['opponent_present'] = self.opponent_mode != 'none'
         if self.action_mode in ('xy_velocity', 'xy_velocity_time') or self.reward_profile:
             info.update(command_count=self.command_count, rejected_commands=self.rejected_commands)
@@ -513,7 +557,7 @@ class Match2DEnv(AirHockeyEnv):
                 if self.shot_sampler is not None:
                     self._finish_shot('goal_scored' if self.goal_scored else 'goal_conceded')
                 # At the horizon there is no next incoming shot to play.
-                if not self.practice and (self.shot_sampler is None or self.elapsed < self.episode_seconds - 1e-10):
+                if not self.recorded_shots and not self.practice and (self.shot_sampler is None or self.elapsed < self.episode_seconds - 1e-10):
                     self._serve(goal)
                 self._robot_contact = False
                 break
@@ -539,7 +583,7 @@ class Match2DEnv(AirHockeyEnv):
         reward = task_reward + penalty + bonus
         self.goal_reward_total += goal_reward
         self.rejection_penalty_total += penalty
-        terminal = self.practice and goal is not None
+        terminal = (self.practice or bool(self.recorded_shots)) and goal is not None
         self._finished = terminal or self.elapsed >= self.episode_seconds - 1e-10
         if self._finished and self.shot_sampler is not None and goal is None:
             self._finish_shot('horizon')

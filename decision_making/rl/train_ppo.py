@@ -230,7 +230,7 @@ def _resolve_config(config: dict[str, Any], *, checkpoint=False) -> dict[str, An
                          'opponent_sensor', 'rejection_penalty_per_second', 'shaping',
                          'command_interval_ms', 'serve_curriculum', 'late_practice_probability',
                          'drill_schedule', 'practice_placement', 'defense_y', 'opponent_mode',
-                         'opponent_position', 'incoming_shots', 'reward_profile'}
+                         'opponent_position', 'incoming_shots', 'reward_profile', 'recorded_episodes'}
         if not isinstance(kwargs, dict) or set(kwargs) - (set(defaults) | allowed_match):
             raise ValueError('Invalid match environment_kwargs')
         for key in ('workspace', 'vary_serves', 'action_mode', 'arrival_time_range_s'):
@@ -310,6 +310,20 @@ def _resolve_config(config: dict[str, Any], *, checkpoint=False) -> dict[str, An
         if 'reward_profile' in defaults and (defaults['reward_profile'] not in INCOMING_REWARD_PROFILES
                 or defaults.get('shaping')):
             raise ValueError('Invalid match reward profile or conflicting shaping')
+        if 'recorded_episodes' in defaults:
+            paths = defaults['recorded_episodes']
+            if (not isinstance(paths, list) or not paths
+                    or any(type(path) is not str or not path for path in paths)):
+                raise ValueError('recorded_episodes must list episode JSONL files')
+            for key, value in (('episode_seconds', 3.), ('opponent_mode', 'none')):
+                if key in kwargs and kwargs[key] != value:
+                    raise ValueError(f'Recorded shots require {key}={value}')
+                defaults[key] = value
+            if (defaults.get('incoming_shots') is not None or defaults.get('shaping')
+                    or defaults.get('serve_curriculum') or defaults.get('vary_serves')
+                    or defaults.get('reward_profile') or defaults.get('opponent_sensor')
+                    or 'curriculum' in config or config.get('observation_schema') == 'opponent_position_v1'):
+                raise ValueError('Recorded shots cannot be combined with other drills or an opponent sensor')
         if 'incoming_shots' in defaults:
             from .shot_sampler import interval
             spec = defaults['incoming_shots']
@@ -796,6 +810,11 @@ def train(config: dict[str, Any], resume: Path | None = None, *,
         torch.set_num_threads(1)
         env = make_env(config)
         evaluation_env = make_env(evaluation_config if context is not None else config)
+        if context is not None and getattr(env, 'recorded_shots', None) and getattr(evaluation_env, 'recorded_shots', None):
+            training_captures = {key.split('/', 1)[0] for key in env.recorded_shots}
+            evaluation_captures = {key.split('/', 1)[0] for key in evaluation_env.recorded_shots}
+            if training_captures & evaluation_captures:
+                raise ValueError('Recorded training and held-out evaluation captures must be disjoint')
         agent = PPOAgent(env.observation_space.shape[0], env.action_space.shape[0],
                          config, device=device)
         observation, _ = env.reset(seed=seed)
