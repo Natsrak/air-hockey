@@ -1,7 +1,8 @@
 # Trajectory planner videos
 
 The overlays show the model target, the target sent to the Pico, and the
-Pico's scheduled approach and braking path on the rink footage.
+Pico's scheduled approach and braking path on the rink footage. The model
+filename appears alongside the path legend at the bottom of the video.
 
 - `trajectory-overlay-first.mp4` used `xy_i05_seed202.npz`.
 - `trajectory-overlay-OJPmT5.mp4` used `xy_selfplay_seed402_task047_step000196608.npz`.
