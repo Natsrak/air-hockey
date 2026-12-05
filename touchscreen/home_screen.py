@@ -1,0 +1,862 @@
+"""Air hockey touchscreen app: a home page, a model menu and a music menu.
+
+Run it on the Jetson with the touchscreen adapter's serial port:
+
+    python3 ~/touchscreen/home_screen.py /dev/ttyUSB0
+
+Models launch refactor/run_continuous.sh the same way controller_picker.py does
+(this file reuses its launcher, runner status and fault reporting). Music plays
+from ~/hockey_music, one playlist per subfolder, through music_player.py.
+"""
+
+import argparse
+from pathlib import Path
+from queue import Empty, Queue
+import signal
+import sys
+from threading import Thread
+
+if __package__:
+    from .controller_picker import RunnerStatus, launch, load_choices, output_lines, switch_names
+    from .music_player import DEFAULT_MUSIC, Player, ascii_text, load_library
+    from .touch_test import send, touch_messages
+else:
+    from controller_picker import RunnerStatus, launch, load_choices, output_lines, switch_names
+    from music_player import DEFAULT_MUSIC, Player, ascii_text, load_library
+    from touch_test import send, touch_messages
+
+WIDTH, HEIGHT = 272, 480
+LINE_H = 20
+
+
+def rgb(r, g, b):
+    """24-bit color to the panel's RGB565."""
+    return ((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3)
+
+
+BG = rgb(8, 12, 28)
+CARD = rgb(28, 36, 66)
+CARD_HI = rgb(34, 82, 156)
+EDGE = rgb(62, 76, 118)
+TEXT = rgb(255, 255, 255)
+DIM = rgb(150, 162, 196)
+CYAN = rgb(0, 200, 255)
+ICE = rgb(190, 236, 255)
+PINK = rgb(255, 64, 120)
+PINK_LIGHT = rgb(255, 160, 190)
+GOLD = rgb(255, 196, 40)
+GREEN = rgb(24, 168, 88)
+RED = rgb(206, 46, 58)
+RINK = rgb(16, 28, 56)
+SHADOW = rgb(20, 50, 100)
+ACCENTS = (GOLD, CYAN, RED, PINK, GREEN)
+
+# 5x7 block letters for the home page title; the panel's built-in font is small.
+GLYPHS = {
+    "A": (".###.", "#...#", "#...#", "#####", "#...#", "#...#", "#...#"),
+    "C": (".####", "#....", "#....", "#....", "#....", "#....", ".####"),
+    "E": ("#####", "#....", "#....", "####.", "#....", "#....", "#####"),
+    "H": ("#...#", "#...#", "#...#", "#####", "#...#", "#...#", "#...#"),
+    "I": ("#####", "..#..", "..#..", "..#..", "..#..", "..#..", "#####"),
+    "K": ("#...#", "#..#.", "#.#..", "##...", "#.#..", "#..#.", "#...#"),
+    "O": (".###.", "#...#", "#...#", "#...#", "#...#", "#...#", ".###."),
+    "R": ("####.", "#...#", "#...#", "####.", "#.#..", "#..#.", "#...#"),
+    "Y": ("#...#", "#...#", ".#.#.", "..#..", "..#..", "..#..", "..#.."),
+}
+
+# Layout boxes: (x, y, width, height). Drawing and touch handling share them.
+BACK = (8, 8, 84, 40)
+HOME_PLAY = (16, 268, 240, 88)
+HOME_MUSIC = (16, 372, 240, 88)
+MODEL_ROWS, MODEL_TOP, MODEL_STEP, MODEL_H = 4, 58, 72, 66
+MODEL_PREV, MODEL_NEXT = (8, 348, 124, 42), (140, 348, 124, 42)
+LAUNCH = (8, 398, 256, 74)
+MUSIC_CARD_Y = 56
+PLAYLIST_TILES = tuple((8 + col * 132, 240 + row * 64, 124, 58) for row in range(3) for col in range(2))
+PLAYLIST_PREV, PLAYLIST_NEXT = (8, 434, 124, 40), (140, 434, 124, 40)
+SHUFFLE = (8, 56, 256, 44)
+SONG_ROWS, SONG_TOP, SONG_STEP, SONG_H = 5, 108, 56, 50
+SONG_PREV, SONG_NEXT = (8, 390, 124, 40), (140, 390, 124, 40)
+SONG_TOGGLE, SONG_SKIP = (8, 436, 124, 40), (140, 436, 124, 40)
+RUN_MUSIC_Y = 168
+STOP = (8, 398, 256, 74)  # On the running page, any tap at or below its top stops the robot.
+RUN_MUSIC_MENU = (8, 328, 256, 58)  # Opens the music pages; the robot keeps playing.
+
+
+VOLUME_STEP = 5
+
+
+def model_row_box(row):
+    return (8, MODEL_TOP + row * MODEL_STEP, 256, MODEL_H)
+
+
+def song_row_box(row):
+    return (8, SONG_TOP + row * SONG_STEP, 256, SONG_H)
+
+
+def pages_of(items, per_page):
+    return max(1, -(-len(items) // per_page))
+
+
+# Character widths relative to a digit, whose width --font-test measures. The panel
+# font is proportional: lowercase letters, spaces and dots are narrower than digits.
+# The letter widths were checked against titles the panel cut off; they err about 5%
+# wide so the "..." always lands inside the box.
+NARROW = set("iljI.,;:'!|`")
+WIDE = set("mwMW@")
+
+
+def char_units(c):
+    if c in NARROW:
+        return 0.5
+    if c == " ":
+        return 0.6
+    if c in WIDE:
+        return 1.43
+    if c.isdigit():
+        return 1.0
+    if c.isupper():
+        return 1.2
+    if c.islower():
+        return 1.0
+    return 0.72
+
+
+def inside(box, x, y):
+    left, top, width, height = box
+    return left <= x < left + width and top <= y < top + height
+
+
+def music_buttons(y):
+    return (("toggle", (16, y + 102, 54, 40)), ("next", (78, y + 102, 54, 40)),
+            ("down", (140, y + 102, 54, 40)), ("up", (202, y + 102, 54, 40)))
+
+
+def model_label(selection):
+    if selection.model is None:
+        return selection.name
+    return selection.model.stem.replace("_", " ")
+
+
+def parse_tap(frame):
+    """(x, y) of a touch press frame, or None."""
+    if frame is None or len(frame) != 6 or frame[0] != 0x67 or frame[5] != 1:
+        return None
+    x = int.from_bytes(frame[1:3], "big")
+    y = int.from_bytes(frame[3:5], "big")
+    return (x, y) if x < WIDTH and y < HEIGHT else None
+
+
+class Painter:
+    """Drawing commands for the TJC panel."""
+
+    def __init__(self, connection, font=0, char_width=9):
+        self.connection = connection
+        self.font = font
+        self.char_width = char_width
+
+    def cmd(self, command):
+        send(self.connection, command)
+
+    def clear(self):
+        self.cmd(f"cls {BG}")
+
+    def fill(self, x, y, w, h, color):
+        self.cmd(f"fill {x},{y},{w},{h},{color}")
+
+    def line(self, x0, y0, x1, y1, color):
+        self.cmd(f"line {x0},{y0},{x1},{y1},{color}")
+
+    def disc(self, x, y, r, color):
+        self.cmd(f"cirs {x},{y},{r},{color}")
+
+    def ring(self, x, y, r, color):
+        self.cmd(f"cir {x},{y},{r},{color}")
+
+    def card(self, x, y, w, h, color, r=8):
+        """Filled rectangle with rounded corners."""
+        self.fill(x + r, y, w - 2 * r, h, color)
+        self.fill(x, y + r, w, h - 2 * r, color)
+        for cx in (x + r, x + w - r - 1):
+            for cy in (y + r, y + h - r - 1):
+                self.disc(cx, cy, r, color)
+
+    def measure(self, text):
+        """Estimated width in pixels of text in the panel font."""
+        return sum(char_units(c) for c in text) * self.char_width
+
+    def fit(self, text, width):
+        """Longest prefix of text that fits in width, at least one character."""
+        end = len(text)
+        while end > 1 and self.measure(text[:end]) > width:
+            end -= 1
+        return end
+
+    def wrap(self, label, width, lines):
+        # Keep filenames and diagnostics inside the quoted serial text parameter.
+        label = "".join(c if 32 <= ord(c) < 127 and c not in '"\\' else " " for c in ascii_text(label))
+        rows, line = [], ""
+        for word in label.split():
+            candidate = f"{line} {word}" if line else word
+            if self.measure(candidate) <= width:
+                line = candidate
+                continue
+            if line:
+                rows.append(line)
+            while self.measure(word) > width:
+                cut = self.fit(word, width)
+                rows.append(word[:cut])
+                word = word[cut:]
+            line = word
+        if line:
+            rows.append(line)
+        if len(rows) > lines:
+            # Fill the last row with as much of the remaining text as fits, then "...".
+            last = " ".join(rows[lines - 1:])
+            last = last[:self.fit(last, width - self.measure("..."))].rstrip()
+            rows = rows[:lines - 1] + [last + "..."]
+        return rows
+
+    def text(self, x, y, w, label, fg=TEXT, bg=BG, align=0, lines=1):
+        """Up to `lines` rows of 20 px text from y. align: 0 left, 1 center, 2 right."""
+        for index, row in enumerate(self.wrap(label, w, lines)):
+            self.cmd(f'xstr {x},{y + index * LINE_H},{w},{LINE_H},{self.font},{fg},{bg},{align},1,1,"{row}"')
+
+    def box_text(self, box, label, fg=TEXT, bg=CARD, lines=1, inset=2):
+        """Text centered in a box."""
+        x, y, w, h = box
+        rows = self.wrap(label, w - 2 * inset, min(lines, h // LINE_H))
+        top = y + (h - len(rows) * LINE_H) // 2
+        for index, row in enumerate(rows):
+            self.cmd(f'xstr {x + inset},{top + index * LINE_H},{w - 2 * inset},{LINE_H},{self.font},'
+                     f'{fg},{bg},1,1,1,"{row}"')
+
+    def button(self, box, label, color, fg=TEXT, r=8, lines=1):
+        self.card(*box, color, r=r)
+        self.box_text(box, label, fg, color, lines)
+
+    def big(self, word, y, scale, color):
+        """Block letters centered across the screen, merged into one fill per run of pixels."""
+        x = (WIDTH - (6 * len(word) - 1) * scale) // 2
+        for index, letter in enumerate(word):
+            left = x + index * 6 * scale
+            for row, bits in enumerate(GLYPHS[letter]):
+                column = 0
+                while column < 5:
+                    if bits[column] != "#":
+                        column += 1
+                        continue
+                    start = column
+                    while column < 5 and bits[column] == "#":
+                        column += 1
+                    self.fill(left + start * scale, y + row * scale, (column - start) * scale, scale, color)
+
+
+class App:
+    def __init__(self, connection, args, player=None, library=None):
+        self.connection = connection
+        self.args = args
+        self.paint = Painter(connection, args.font, args.char_width)
+        self.player = player or Player(args.audio_card, args.mixer)
+        self.library = load_library(args.music) if library is None else library
+        self.switches = switch_names(args.launcher)
+        self.choices = load_choices(args.models)
+        self.page = "home"
+        self.model_page = 0
+        self.selected = None
+        self.playlist_page = 0
+        self.playlist = None
+        self.song_page = 0
+        self.process = self.status = self.messages = None
+        self.running_name = ""
+        self.error_title = self.error_detail = ""
+        self.shown = {}  # what draw_music_card and friends last put on screen
+
+    # Main loop
+
+    def run(self):
+        send(self.connection, "vis 255,0")
+        send(self.connection, "sendxy=1")
+        try:
+            if self.args.volume is not None:
+                self.player.set_volume(self.args.volume)
+            if self.args.autoplay and self.library:
+                self.play_all()
+            self.draw()
+            for frame in touch_messages(self.connection, report_idle=True):
+                self.service_runner()
+                if self.player.poll():
+                    self.music_changed()
+                tap = parse_tap(frame)
+                if tap:
+                    self.tap(*tap)
+        finally:
+            if self.process is not None and self.process.poll() is None:
+                self.process.send_signal(signal.SIGINT)
+                print("Waiting for runner cleanup", flush=True)
+                self.process.wait()
+            self.player.stop()
+            send(self.connection, "sendxy=0")
+
+    def service_runner(self):
+        if self.process is None:
+            return
+        while True:
+            try:
+                self.status.consume(self.messages.get_nowait())
+            except Empty:
+                break
+        code = self.process.poll()
+        if self.status.eof and code is not None:
+            self.process = None
+            if self.page == "stopping" or code == 0:
+                self.open_models()
+            elif self.page != "error":
+                self.show_error("Run failed", self.status.detail(code))
+            return
+        if self.status.paused and self.page in ("running", "music", "songs"):
+            self.show_error("Motion paused", self.status.detail())
+
+    def start_run(self):
+        try:
+            self.process = launch(self.args.launcher, self.selected, self.args.demo)
+        except OSError as error:
+            print(error, file=sys.stderr)
+            self.show_error("Launch failed", str(error))
+            return
+        self.messages = Queue()
+        self.status = RunnerStatus(self.switches)
+        Thread(target=output_lines, args=(self.process, self.messages), daemon=True).start()
+        self.running_name = model_label(self.selected)
+        self.show("running")
+
+    def request_stop(self):
+        self.process.send_signal(signal.SIGINT)
+        self.show("stopping")
+
+    # Navigation
+
+    def show(self, page):
+        self.page = page
+        self.draw()
+
+    def show_error(self, title, detail):
+        self.error_title, self.error_detail = title, detail
+        self.show("error")
+
+    def open_models(self):
+        self.choices = load_choices(self.args.models)
+        self.model_page, self.selected = 0, None
+        self.show("models")
+
+    def open_music(self):
+        self.library = load_library(self.args.music)
+        self.playlist_page = 0
+        self.show("music")
+
+    def open_playlist(self, playlist):
+        self.playlist, self.song_page = playlist, 0
+        self.show("songs")
+
+    # Touch handling
+
+    def tap(self, x, y):
+        page = self.page
+        if page == "error":
+            if self.process is None:
+                self.open_models()
+            else:
+                self.request_stop()
+        elif page == "running":
+            if y >= STOP[1]:
+                self.request_stop()
+            elif inside(RUN_MUSIC_MENU, x, y):
+                self.open_music()
+            else:
+                self.tap_music_card(RUN_MUSIC_Y, x, y)
+        elif page == "stopping":
+            pass
+        elif page != "home" and inside(BACK, x, y):
+            if page == "songs":
+                self.open_music()
+            elif self.process is not None:
+                self.show("running")  # music opened mid-game returns to the game
+            else:
+                self.show("home")
+        else:
+            getattr(self, "tap_" + page)(x, y)
+
+    def tap_home(self, x, y):
+        if inside(HOME_PLAY, x, y):
+            self.open_models()
+        elif inside(HOME_MUSIC, x, y):
+            self.open_music()
+
+    def tap_models(self, x, y):
+        for row in range(MODEL_ROWS):
+            index = self.model_page * MODEL_ROWS + row
+            if index < len(self.choices) and inside(model_row_box(row), x, y):
+                self.select_model(self.choices[index])
+                return
+        if inside(MODEL_PREV, x, y) and self.model_page > 0:
+            self.model_page, self.selected = self.model_page - 1, None
+            self.draw_model_list()
+        elif inside(MODEL_NEXT, x, y) and self.model_page + 1 < pages_of(self.choices, MODEL_ROWS):
+            self.model_page, self.selected = self.model_page + 1, None
+            self.draw_model_list()
+        elif inside(LAUNCH, x, y) and self.selected is not None:
+            self.start_run()
+
+    def select_model(self, choice):
+        old, self.selected = self.selected, choice
+        if old == choice:
+            return
+        for item in (old, choice):
+            row = self.model_row_of(item)
+            if row is not None:
+                self.draw_model_row(row)
+        if old is None:
+            self.draw_launch()
+
+    def tap_music(self, x, y):
+        if self.tap_music_card(MUSIC_CARD_Y, x, y):
+            return
+        per_page = len(PLAYLIST_TILES)
+        for slot, box in enumerate(PLAYLIST_TILES):
+            index = self.playlist_page * per_page + slot
+            if index < len(self.library) and inside(box, x, y):
+                self.open_playlist(self.library[index])
+                return
+        if inside(PLAYLIST_PREV, x, y) and self.playlist_page > 0:
+            self.playlist_page -= 1
+            self.draw_playlist_grid()
+        elif inside(PLAYLIST_NEXT, x, y) and self.playlist_page + 1 < pages_of(self.library, per_page):
+            self.playlist_page += 1
+            self.draw_playlist_grid()
+
+    def tap_songs(self, x, y):
+        tracks = self.playlist.tracks
+        if inside(SHUFFLE, x, y):
+            self.player.play(tracks, shuffle=True, name=self.playlist.name)
+            self.music_changed()
+        elif inside(SONG_TOGGLE, x, y):
+            self.music_action("toggle")
+        elif inside(SONG_SKIP, x, y):
+            self.music_action("next")
+        elif inside(SONG_PREV, x, y) and self.song_page > 0:
+            self.song_page -= 1
+            self.draw_song_list()
+        elif inside(SONG_NEXT, x, y) and self.song_page + 1 < pages_of(tracks, SONG_ROWS):
+            self.song_page += 1
+            self.draw_song_list()
+        else:
+            for row in range(SONG_ROWS):
+                index = self.song_page * SONG_ROWS + row
+                if index < len(tracks) and inside(song_row_box(row), x, y):
+                    self.player.play(tracks, start=index, name=self.playlist.name)
+                    self.music_changed()
+                    return
+
+    def tap_music_card(self, card_y, x, y):
+        for action, box in music_buttons(card_y):
+            if inside(box, x, y):
+                self.music_action(action)
+                return True
+        return False
+
+    # Music
+
+    def play_all(self):
+        if self.library:
+            everything = self.library[0]
+            self.player.play(everything.tracks, shuffle=True, name=everything.name)
+
+    def music_action(self, action):
+        player = self.player
+        if action == "toggle":
+            if player.playing:
+                player.stop()
+            elif player.queue:
+                player.resume()
+            else:
+                self.play_all()
+        elif action == "next":
+            if player.queue:
+                player.next()
+            else:
+                self.play_all()
+        elif action in ("down", "up"):
+            player.change_volume(-VOLUME_STEP if action == "down" else VOLUME_STEP)
+        self.music_changed()
+
+    def music_changed(self):
+        """Redraw only the music parts of the page that changed."""
+        if self.page == "home":
+            self.draw_music_tile()
+        elif self.page == "music":
+            self.draw_music_card(MUSIC_CARD_Y)
+            self.refresh_playlist_tiles()
+        elif self.page == "running":
+            self.draw_music_card(RUN_MUSIC_Y)
+        elif self.page == "songs":
+            self.refresh_songs()
+
+    def playing_path(self):
+        player = self.player
+        return player.current.path if player.playing and player.current else None
+
+    # Pages. draw() paints a whole page and forgets what was on screen; the
+    # draw_* and refresh_* helpers below repaint single rows, buttons and labels.
+
+    def draw(self):
+        self.shown = {}
+        getattr(self, "draw_" + self.page)()
+
+    def header(self, title, right=""):
+        paint = self.paint
+        paint.clear()
+        game = self.page == "music" and self.process is not None
+        paint.button(BACK, "< Game" if game else "< Back", CARD)
+        paint.text(100, 18, 120 if right else 164, title, TEXT, BG)
+        if right:
+            self.page_label(right)
+
+    def page_label(self, label):
+        self.paint.text(220, 18, 44, label, DIM, BG, align=2)
+
+    def draw_home(self):
+        paint = self.paint
+        paint.clear()
+        paint.big("AIR", 19, 7, SHADOW)
+        paint.big("HOCKEY", 77, 7, SHADOW)
+        paint.big("AIR", 16, 7, CYAN)
+        paint.big("HOCKEY", 74, 7, TEXT)
+        self.draw_rink()
+
+        paint.card(*HOME_PLAY, CARD)
+        paint.disc(52, 312, 22, PINK)
+        paint.ring(52, 312, 22, PINK_LIGHT)
+        paint.disc(52, 312, 10, PINK_LIGHT)
+        paint.text(88, 282, 160, "Start a game", TEXT, CARD)
+        paint.text(88, 302, 160, "Pick a model", DIM, CARD)
+        count = len(self.choices)
+        paint.text(88, 322, 160, f"{count} model{'s' if count != 1 else ''}", DIM, CARD)
+        self.draw_music_tile()
+
+    def draw_rink(self):
+        paint = self.paint
+        paint.card(36, 136, 200, 112, EDGE, r=14)
+        paint.card(38, 138, 196, 108, RINK, r=12)
+        paint.line(136, 139, 136, 244, EDGE)
+        paint.ring(136, 192, 22, EDGE)
+        paint.fill(38, 176, 4, 32, GOLD)
+        paint.fill(230, 176, 4, 32, GOLD)
+        for y0, y1 in ((202, 208), (212, 212), (222, 216)):
+            paint.line(116, y0, 140, y1, DIM)
+        paint.disc(78, 196, 13, PINK)
+        paint.disc(78, 196, 6, PINK_LIGHT)
+        paint.disc(196, 176, 13, CYAN)
+        paint.disc(196, 176, 6, ICE)
+        paint.disc(150, 212, 7, GOLD)
+
+    def draw_music_tile(self):
+        paint, player = self.paint, self.player
+        x, y, w, h = HOME_MUSIC
+        track = player.current
+        if player.error:
+            view = (player.error, "", GOLD)
+        elif player.playing and track:
+            view = (track.title, player.name, DIM)
+        else:
+            view = ("Pick songs", f"{len(self.library[0].tracks) if self.library else 0} songs", DIM)
+        shown = self.shown.get("tile")
+        if shown is None:
+            paint.card(x, y, w, h, CARD)
+            for cx in (46, 70):
+                paint.disc(cx, y + 56, 8, GOLD)
+                paint.fill(cx + 4, y + 18, 4, 38, GOLD)
+            paint.fill(50, y + 18, 28, 7, GOLD)
+            paint.text(88, y + 14, 160, "Music", TEXT, CARD)
+        if view != shown:
+            detail, extra, color = view
+            paint.fill(88, y + 34, 160, 2 * LINE_H, CARD)
+            paint.text(88, y + 34, 160, detail, color, CARD)
+            paint.text(88, y + 54, 160, extra, DIM, CARD)
+        self.shown["tile"] = view
+
+    def draw_music_card(self, y):
+        """The now-playing card. Repaints only the labels and buttons that changed."""
+        paint, player = self.paint, self.player
+        track = player.current
+        state = "Playing" if player.playing else "Stopped" if track else "Music off"
+        volume = player.volume()
+        if player.error:
+            song = (player.error, "", GOLD)
+        elif track:
+            song = (track.title, track.artist, TEXT)
+        else:
+            song = ("Tap Play for all songs", "", TEXT)
+        view = (state, volume, song, player.playing)
+        shown = self.shown.get("card")
+        if shown is None:
+            paint.card(8, y, 256, 150, CARD)
+            for action, box in music_buttons(y)[1:]:
+                paint.button(box, {"next": "Next", "down": "Vol-", "up": "Vol+"}[action], CARD_HI, r=6)
+            shown = (None, -1, None, None)
+        if state != shown[0]:
+            paint.text(20, y + 8, 130, state, DIM, CARD)
+        if volume != shown[1]:
+            if volume is None:
+                paint.fill(150, y + 8, 104, LINE_H, CARD)
+            else:
+                paint.text(150, y + 8, 104, f"Vol {volume}%", DIM, CARD, align=2)
+        if song != shown[2]:
+            title, artist, color = song
+            paint.fill(20, y + 32, 232, 3 * LINE_H + 2, CARD)
+            paint.text(20, y + 32, 232, title, color, CARD, lines=2)
+            paint.text(20, y + 74, 232, artist, DIM, CARD)
+        if player.playing != shown[3]:
+            box = music_buttons(y)[0][1]
+            paint.button(box, "Stop" if player.playing else "Play", RED if player.playing else GREEN, r=6)
+        self.shown["card"] = view
+
+    def draw_models(self):
+        pages = pages_of(self.choices, MODEL_ROWS)
+        self.header("Models", f"{self.model_page + 1}/{pages}" if pages > 1 else "")
+        self.draw_model_list(clear=False)
+
+    def draw_model_list(self, clear=True):
+        """Rows, page buttons and Launch; the header stays."""
+        paint = self.paint
+        pages = pages_of(self.choices, MODEL_ROWS)
+        if clear:
+            paint.fill(0, MODEL_TOP, WIDTH, LAUNCH[1] - MODEL_TOP, BG)
+            if pages > 1:
+                self.page_label(f"{self.model_page + 1}/{pages}")
+        for row in range(len(self.choices[self.model_page * MODEL_ROWS:][:MODEL_ROWS])):
+            self.draw_model_row(row)
+        if self.model_page > 0:
+            paint.button(MODEL_PREV, "< Prev", CARD)
+        if self.model_page + 1 < pages:
+            paint.button(MODEL_NEXT, "Next >", CARD)
+        self.draw_launch()
+
+    def model_row_of(self, choice):
+        if choice is None:
+            return None
+        page, row = divmod(self.choices.index(choice), MODEL_ROWS)
+        return row if page == self.model_page else None
+
+    def draw_model_row(self, row):
+        paint = self.paint
+        choice = self.choices[self.model_page * MODEL_ROWS + row]
+        x, y, w, h = model_row_box(row)
+        chosen = choice == self.selected
+        color = CARD_HI if chosen else CARD
+        paint.card(x, y, w, h, color)
+        if chosen:
+            paint.fill(14, y + 14, 4, h - 28, PINK)
+        if choice.model is None:
+            paint.text(24, y + 13, 228, "Deterministic", TEXT, color)
+            paint.text(24, y + 33, 228, "No model file", DIM, color)
+        else:
+            rows = len(paint.wrap(model_label(choice), 228, 3))
+            paint.text(24, y + (h - rows * LINE_H) // 2, 228, model_label(choice), TEXT, color, lines=3)
+
+    def draw_launch(self):
+        if self.selected is None:
+            self.paint.button(LAUNCH, "Tap a model first", CARD, DIM)
+        else:
+            self.paint.button(LAUNCH, "Start game", GREEN)
+
+    def draw_music(self):
+        paint = self.paint
+        pages = pages_of(self.library, len(PLAYLIST_TILES))
+        self.header("Music", f"{self.playlist_page + 1}/{pages}" if pages > 1 else "")
+        self.draw_music_card(MUSIC_CARD_Y)
+        if not self.library:
+            paint.text(16, 240, 240, f"No songs in {self.args.music}", DIM, BG, lines=4)
+            return
+        paint.text(16, 214, 240, "Playlists", DIM, BG)
+        self.draw_playlist_grid(clear=False)
+
+    def draw_playlist_grid(self, clear=True):
+        paint = self.paint
+        per_page = len(PLAYLIST_TILES)
+        pages = pages_of(self.library, per_page)
+        if clear:
+            top = PLAYLIST_TILES[0][1]
+            paint.fill(0, top, WIDTH, HEIGHT - top, BG)
+            if pages > 1:
+                self.page_label(f"{self.playlist_page + 1}/{pages}")
+        for slot in range(len(self.library[self.playlist_page * per_page:][:per_page])):
+            self.draw_playlist_tile(slot)
+        if self.playlist_page > 0:
+            paint.button(PLAYLIST_PREV, "< Prev", CARD)
+        if self.playlist_page + 1 < pages:
+            paint.button(PLAYLIST_NEXT, "Next >", CARD)
+        self.shown["tiles"] = self.player.name if self.player.playing else None
+
+    def draw_playlist_tile(self, slot):
+        paint = self.paint
+        index = self.playlist_page * len(PLAYLIST_TILES) + slot
+        playlist = self.library[index]
+        x, y, w, h = PLAYLIST_TILES[slot]
+        color = CARD_HI if self.player.playing and self.player.name == playlist.name else CARD
+        paint.card(x, y, w, h, color)
+        paint.fill(x + 12, y + 6, w - 24, 3, ACCENTS[index % len(ACCENTS)])
+        paint.text(x, y + 14, w, playlist.name, TEXT, color, align=1)
+        count = len(playlist.tracks)
+        paint.text(x, y + 34, w, f"{count} song{'s' if count != 1 else ''}", DIM, color, align=1)
+
+    def refresh_playlist_tiles(self):
+        if "tiles" not in self.shown:
+            return
+        playing = self.player.name if self.player.playing else None
+        if playing == self.shown["tiles"]:
+            return
+        per_page = len(PLAYLIST_TILES)
+        start = self.playlist_page * per_page
+        for slot, playlist in enumerate(self.library[start:start + per_page]):
+            if playlist.name in (playing, self.shown["tiles"]):
+                self.draw_playlist_tile(slot)
+        self.shown["tiles"] = playing
+
+    def draw_songs(self):
+        paint = self.paint
+        tracks = self.playlist.tracks
+        pages = pages_of(tracks, SONG_ROWS)
+        self.header(self.playlist.name, f"{self.song_page + 1}/{pages}" if pages > 1 else "")
+        paint.button(SHUFFLE, f"Shuffle {len(tracks)} songs", GOLD, BG)
+        self.draw_song_list(clear=False)
+        paint.button(SONG_SKIP, "Next song", CARD_HI)
+        self.draw_song_toggle()
+
+    def draw_song_list(self, clear=True):
+        paint = self.paint
+        tracks = self.playlist.tracks
+        pages = pages_of(tracks, SONG_ROWS)
+        if clear:
+            paint.fill(0, SONG_TOP, WIDTH, SONG_TOGGLE[1] - SONG_TOP, BG)
+            if pages > 1:
+                self.page_label(f"{self.song_page + 1}/{pages}")
+        for row in range(len(tracks[self.song_page * SONG_ROWS:][:SONG_ROWS])):
+            self.draw_song_row(row)
+        if self.song_page > 0:
+            paint.button(SONG_PREV, "< Prev", CARD)
+        if self.song_page + 1 < pages:
+            paint.button(SONG_NEXT, "Next >", CARD)
+        self.shown["song"] = self.playing_path()
+
+    def draw_song_row(self, row):
+        paint = self.paint
+        track = self.playlist.tracks[self.song_page * SONG_ROWS + row]
+        x, y, w, h = song_row_box(row)
+        playing = track.path == self.playing_path()
+        color = CARD_HI if playing else CARD
+        paint.card(x, y, w, h, color)
+        paint.text(20, y + 5, 232, ("> " if playing else "") + track.title, TEXT, color)
+        paint.text(20, y + 26, 232, track.artist, DIM, color)
+
+    def draw_song_toggle(self):
+        playing = self.player.playing
+        self.paint.button(SONG_TOGGLE, "Stop" if playing else "Play", RED if playing else GREEN)
+        self.shown["toggle"] = playing
+
+    def refresh_songs(self):
+        current = self.playing_path()
+        if current != self.shown.get("song"):
+            start = self.song_page * SONG_ROWS
+            visible = [track.path for track in self.playlist.tracks[start:start + SONG_ROWS]]
+            for path in (self.shown.get("song"), current):
+                if path is not None and path in visible:
+                    self.draw_song_row(visible.index(path))
+            self.shown["song"] = current
+        if self.player.playing != self.shown.get("toggle"):
+            self.draw_song_toggle()
+
+    def draw_running(self):
+        paint = self.paint
+        paint.clear()
+        paint.button((8, 10, 256, 48), "Robot is playing", GREEN)
+        paint.card(8, 68, 256, 90, CARD)
+        paint.text(20, 76, 232, "Model", DIM, CARD)
+        paint.text(20, 98, 232, self.running_name, TEXT, CARD, lines=2)
+        self.draw_music_card(RUN_MUSIC_Y)
+        paint.button(RUN_MUSIC_MENU, "Playlists and songs  >", CARD_HI)
+        paint.button(STOP, "Stop robot", RED)
+
+    def draw_stopping(self):
+        paint = self.paint
+        paint.clear()
+        paint.button((8, 10, 256, 48), "Stopping", GOLD, BG)
+        paint.card(8, 68, 256, 120, CARD)
+        paint.box_text((8, 68, 256, 120), "Waiting for runner cleanup", TEXT, CARD, lines=3)
+
+    def draw_error(self):
+        paint = self.paint
+        paint.clear()
+        paint.button((8, 10, 256, 48), self.error_title, RED)
+        paint.card(8, 68, 256, 318, CARD)
+        paint.text(20, 80, 232, self.error_detail, TEXT, CARD, lines=14)
+        paint.button(STOP, "Tap to acknowledge", CARD_HI)
+
+
+def font_test(connection, font):
+    """Show how many characters of the panel font fit across the screen."""
+    send(connection, "vis 255,0")
+    send(connection, f"cls {BG}")
+    for y, sample in ((40, "1234567890" * 5), (80, "M" * 50), (120, "i" * 60)):
+        send(connection, f'xstr 0,{y},{WIDTH},{LINE_H},{font},{TEXT},{BG},0,1,1,"{sample}"')
+    for x in range(0, WIDTH, 10):
+        send(connection, f"fill {x},{62},1,{10 if x % 50 == 0 else 5},{GOLD}")
+    print("Count the digits on the top row: the last one fully visible, e.g. ...1234 is 34.\n"
+          f"Character width = {WIDTH} / count. The M and i rows show whether the font is fixed width.")
+
+
+def main():
+    import serial
+
+    repo = Path(__file__).resolve().parent.parent
+    local_launcher = repo / "refactor/run_continuous.sh"
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("port", help="touchscreen serial port")
+    parser.add_argument("--baud", type=int, default=115200)
+    parser.add_argument("--models", type=Path, default=Path.home() / "models")
+    parser.add_argument("--launcher", type=Path,
+                        default=local_launcher if local_launcher.is_file()
+                        else Path.home() / "refactor/run_continuous.sh")
+    parser.add_argument("--music", type=Path, default=DEFAULT_MUSIC, help="music folder (default: ~/hockey_music)")
+    parser.add_argument("--audio-card", default="Audio", help="ALSA card name of the speakers (default: Audio)")
+    parser.add_argument("--mixer", default="PCM", help="amixer control for volume (default: PCM)")
+    parser.add_argument("--autoplay", action="store_true", help="shuffle every song at startup")
+    parser.add_argument("--volume", type=int, default=15, help="speaker volume in percent at startup (default: 15)")
+    parser.add_argument("--font", type=int, default=0, help="panel's built-in 20 px or smaller font ID")
+    parser.add_argument("--char-width", type=int, default=9,
+                        help="pixels per character of the panel font, for wrapping text (default: 9, measured)")
+    parser.add_argument("--font-test", action="store_true", help="draw a ruler to measure --char-width, then exit")
+    parser.add_argument("--demo", action="store_true", help="simulate a launch and fault without hardware motion")
+    args = parser.parse_args()
+    args.launcher = args.launcher.resolve()
+    args.models = args.models.resolve()
+    if not (args.demo or args.font_test) and not args.launcher.is_file():
+        parser.error(f"launcher not found: {args.launcher}")
+    if args.baud <= 0 or not 0 <= args.font <= 255 or args.char_width <= 0:
+        parser.error("baud and char width must be positive and font must be between 0 and 255")
+
+    try:
+        with serial.Serial(args.port, args.baud, timeout=0.1, write_timeout=1) as connection:
+            if args.font_test:
+                font_test(connection, args.font)
+            else:
+                App(connection, args).run()
+    except KeyboardInterrupt:
+        return 0
+    except (OSError, ValueError) as error:
+        print(error, file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
