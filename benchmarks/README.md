@@ -35,12 +35,12 @@ Run these commands in the same Jetson terminal. The `READY` line shows the
 selected model. Wait for it, then feed the puck.
 
 ```bash
-cd ~/refactor-trajectory
+cd ~/refactor
 capture_dir=$(mktemp -d /dev/shm/trajectory-capture.XXXXXX)
 echo "Capture folder: $capture_dir"
 
 CONTROLLER=rl MODEL="$model" bash run_continuous.sh \
-  --trigger-mode visible --clamp-to-workspace --seconds 10 \
+  --trigger-mode continuous --clamp-to-workspace --seconds 10 \
   --trace-trajectories --log "$capture_dir/trajectory.jsonl" \
   --record-video "$capture_dir/rink-video"
 ```
