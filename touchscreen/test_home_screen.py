@@ -40,6 +40,7 @@ class FakePlayer:
 
     def play(self, tracks, start=0, shuffle=False, name=""):
         self.calls.append(("play", name, start, shuffle))
+        self.error = ""
         self.queue, self.index, self.name, self.playing = list(tracks), start, name, True
 
     def stop(self):
@@ -122,6 +123,24 @@ def test_music_menu_plays_a_chosen_song(tmp_path, monkeypatch):
     app.run()
     assert player.calls[1:5] == [("play", "EDM", 1, False), ("next",), ("stop",), ("stop",)]
     assert app.page == "home"
+
+
+def test_shuffle_screen_shows_speaker_error_and_can_retry(tmp_path, monkeypatch):
+    app, panel, player = make_app(tmp_path, monkeypatch, [])
+    playlist = library()[-1]
+    app.open_playlist(playlist)
+    app.tap(*center(home.SHUFFLE))
+    assert player.calls[-1] == ("play", "EDM", 0, True)
+    player.error = "Speaker unavailable"
+    player.playing = False
+    app.music_changed()
+    assert any('"Speaker unavailable"' in command for command in panel.commands)
+    assert any('"Tap to retry"' in command for command in panel.commands)
+    panel.commands.clear()
+    app.tap(*center(home.SHUFFLE))
+    assert player.calls[-1] == ("play", "EDM", 0, True)
+    assert player.error == "" and player.playing and app.playlist == playlist
+    assert any('"Shuffle 3 songs"' in command for command in panel.commands)
 
 
 def test_music_card_play_shuffles_everything_and_sets_volume(tmp_path, monkeypatch):

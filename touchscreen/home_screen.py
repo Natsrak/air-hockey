@@ -923,10 +923,23 @@ class App:
         tracks = self.playlist.tracks
         pages = pages_of(tracks, SONG_ROWS)
         self.header(self.playlist.name, f"{self.song_page + 1}/{pages}" if pages > 1 else "")
-        paint.button(SHUFFLE, f"Shuffle {len(tracks)} songs", GOLD, BG)
+        self.draw_shuffle()
         self.draw_song_list(clear=False)
         paint.button(SONG_SKIP, "Next song", CARD_HI)
         self.draw_song_toggle()
+
+    def draw_shuffle(self):
+        error = self.player.error
+        if self.shown.get("shuffle_error") == error:
+            return
+        if error:
+            x, y, w, h = SHUFFLE
+            self.paint.card(x, y, w, h, RED)
+            self.paint.box_text((x, y + 2, w, LINE_H), error, TEXT, RED, inset=6)
+            self.paint.box_text((x, y + 2 + LINE_H, w, LINE_H), "Tap to retry", TEXT, RED)
+        else:
+            self.paint.button(SHUFFLE, f"Shuffle {len(self.playlist.tracks)} songs", GOLD, BG)
+        self.shown["shuffle_error"] = error
 
     def draw_song_list(self, clear=True):
         paint = self.paint
@@ -960,6 +973,7 @@ class App:
         self.shown["toggle"] = playing
 
     def refresh_songs(self):
+        self.draw_shuffle()
         current = self.playing_path()
         if current != self.shown.get("song"):
             start = self.song_page * SONG_ROWS

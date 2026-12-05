@@ -32,10 +32,15 @@ def test_library_has_all_songs_then_folders(tmp_path):
 
 
 class FakeProcess:
-    def __init__(self, command):
+    def __init__(self, command, stderr):
         self.command = command
+        self.stderr = stderr
         self.code = None
         self.terminated = False
+
+    def fail(self, message):
+        self.stderr.write(message.encode("utf-8"))
+        self.code = 255
 
     def poll(self):
         return self.code
@@ -53,7 +58,7 @@ def make_player(clock):
 
     def spawn(command, **options):
         assert options["start_new_session"] and options["stdout"] == subprocess.DEVNULL
-        spawned.append(FakeProcess(command))
+        spawned.append(FakeProcess(command, options["stderr"]))
         return spawned[-1]
 
     return music.Player(spawn=spawn, clock=lambda: clock[0]), spawned
@@ -90,17 +95,92 @@ def test_songs_advance_loop_and_skip():
     assert player.current.title == "b" and len(spawned) == 4
 
 
-def test_repeated_quick_failures_stop_with_an_error():
+def test_shuffle_skips_bad_tracks_and_stops_after_three(capsys):
     clock = [0.0]
     player, spawned = make_player(clock)
-    player.play(tracks("a", "b", "c", "d"))
+    player.play(tracks("a", "b", "c", "d"), shuffle=True, name="Mix")
+    first = player.current
+    for _ in range(3):
+        spawned[-1].fail("ERROR: Could not decode stream.")
+        assert player.poll()
+    assert not player.playing and player.error == "Songs failed to play"
+    assert len({process.command[3] for process in spawned}) == 3
+    assert all(process.stderr.closed for process in spawned)
+    assert "Could not decode stream" in capsys.readouterr().err
+    assert player.name == "Mix" and first in player.queue
+    player.resume()
+    assert player.playing and player.error == ""
+    player.stop()
+
+
+def test_short_shuffle_does_not_retry_bad_file_at_wrap():
+    player, spawned = make_player([0.0])
+    player.play(tracks("a", "b"), shuffle=True)
     for _ in range(2):
-        spawned[-1].code = 1
+        spawned[-1].fail("ERROR: Resource not found.")
         player.poll()
-        assert player.playing
-    spawned[-1].code = 1
+    assert not player.playing
+    assert len(spawned) == 2
+    assert "Songs failed" in player.error
+
+
+def test_busy_speaker_retries_same_track_and_preserves_queue(capsys):
+    clock = [0.0]
+    player, spawned = make_player(clock)
+    player.play(tracks("a", "b"), shuffle=True, name="Mix")
+    first = player.current
+    spawned[0].fail("Playback open error on device 'plughw:CARD=Audio,DEV=0': Device or resource busy")
+    assert player.poll() and player.playing
+    assert spawned[0].stderr.closed and len(spawned) == 1
+    clock[0] = .49
+    assert not player.poll() and len(spawned) == 1
+    clock[0] = .5
+    assert player.poll() and len(spawned) == 2
+    assert player.current == first and spawned[0].command == spawned[1].command
+    assert "Device or resource busy" in capsys.readouterr().err
+    assert not player.poll()
+    spawned[1].code = 0
+    assert player.poll() and player.current != first
+    player.stop()
+
+
+def test_second_busy_failure_stops_and_user_can_retry():
+    clock = [0.0]
+    player, spawned = make_player(clock)
+    player.play(tracks("a", "b"), shuffle=True)
+    first = player.current
+    spawned[-1].fail("Could not open audio device for playback. Device is being used by another application.")
     assert player.poll()
-    assert not player.playing and "speaker" in player.error
+    clock[0] = .5
+    assert player.poll()
+    spawned[-1].fail("Device or resource busy")
+    assert player.poll() and not player.playing
+    assert player.error == "Speaker is busy" and player.current == first
+    clock[0] = 10
+    assert not player.poll() and len(spawned) == 2
+    player.resume()
+    assert player.playing and player.error == "" and player.current == first
+    player.stop()
+
+
+def test_stop_cancels_a_pending_speaker_retry():
+    clock = [0.0]
+    player, spawned = make_player(clock)
+    player.play(tracks("a", "b"), shuffle=True)
+    spawned[0].fail("Device or resource busy")
+    assert player.poll()
+    player.stop()
+    clock[0] = 1
+    assert not player.playing and not player.poll() and len(spawned) == 1
+
+
+def test_missing_speaker_stops_without_cycling():
+    player, spawned = make_player([0.0])
+    player.play(tracks("a", "b"), shuffle=True)
+    spawned[0].fail("Could not open audio device for playback. Playback open error: No such device")
+    assert player.poll()
+    assert player.error == "Speaker unavailable" and not player.playing
+    assert len(spawned) == 1
 
 
 def test_missing_gstreamer_reports_error():

@@ -48,3 +48,4 @@ slurm-*.err
 .campaign-dashboard/
 
 /benchmarks/trajectory-benchmark-30s-touchscreen.mp4
+benchmarks/trajectory-benchmark-30s-velocity_model.mp4

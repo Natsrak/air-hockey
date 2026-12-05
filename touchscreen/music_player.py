@@ -16,6 +16,7 @@ import random
 import re
 import subprocess
 import sys
+import tempfile
 import time
 import unicodedata
 from pathlib import Path
@@ -27,9 +28,13 @@ DEFAULT_MUSIC = Path.home() / "hockey_music"
 # noise, e.g. "[NCS Release]" or "(Official Audio)", and is left off the display title.
 NOISE = re.compile(r"\s*[\(\[][^\)\]]*\b(official|lyrics?|audio|video|hd|ncs|release)\b[^\)\]]*[\)\]]",
                    re.IGNORECASE)
-# A song that exits this soon with an error counts as a playback failure.
-QUICK_FAILURE_S = 3.0
 MAX_FAILURES = 3
+BUSY_RETRY_S = 0.5
+ERROR_TAIL_BYTES = 8192
+BUSY_DEVICE_ERRORS = ("device or resource busy", "device is busy", "device busy",
+                      "device is being used by another application")
+OUTPUT_DEVICE_ERRORS = ("alsasink", "audio device", "playback open error", "cannot find card",
+                        "unknown pcm")
 
 
 class Track(NamedTuple):
@@ -114,14 +119,16 @@ class Player:
         self.name = ""
         self.shuffle = False
         self.process = None
-        self.started = 0.0
+        self._stderr = None
+        self._retry_at = None
+        self._retried_busy = False
         self.failures = 0
         self.error = ""
         self._volume = None
 
     @property
     def playing(self):
-        return self.process is not None
+        return self.process is not None or self._retry_at is not None
 
     @property
     def current(self):
@@ -153,67 +160,105 @@ class Player:
         self._start()
 
     def resume(self):
-        if self.queue and self.process is None:
+        if self.queue and not self.playing:
+            self._retried_busy = False
             self.failures = 0
             self._start()
 
     def stop(self):
+        self._retry_at = None
+        self._retried_busy = False
         process, self.process = self.process, None
-        if process is None or process.poll() is not None:
-            return
-        process.terminate()
         try:
-            process.wait(timeout=2)
-        except subprocess.TimeoutExpired:
-            process.kill()
-            process.wait()
+            if process is not None and process.poll() is None:
+                process.terminate()
+                try:
+                    process.wait(timeout=2)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    process.wait()
+        finally:
+            if self._stderr is not None:
+                self._stderr.close()
+                self._stderr = None
 
     def next(self):
         if self.queue:
             self.stop()
+            self.failures = 0
             self._advance()
             self._start()
 
     def poll(self):
-        """Start the next song when one ends. Returns True when the display needs an update."""
+        """Service playback and report changes that need a redraw."""
+        if self._retry_at is not None:
+            if self.clock() < self._retry_at:
+                return False
+            self._retry_at = None
+            self._start()
+            return True
         if self.process is None:
             return False
         code = self.process.poll()
         if code is None:
             return False
         self.process = None
-        if code != 0 and self.clock() - self.started < QUICK_FAILURE_S:
+        detail = self._read_stderr()
+        if code == 0:
+            self.failures = 0
+            self._advance()
+        else:
+            print(f"Cannot play {self.current.path.name} (exit {code}): "
+                  f"{detail or 'No GStreamer error output'}", file=sys.stderr, flush=True)
+            message = detail.lower()
+            if any(error in message for error in BUSY_DEVICE_ERRORS):
+                if self._retried_busy:
+                    self.error = "Speaker is busy"
+                else:
+                    self._retried_busy = True
+                    self._retry_at = self.clock() + BUSY_RETRY_S
+                return True
+            if any(error in message for error in OUTPUT_DEVICE_ERRORS):
+                self.error = "Speaker unavailable"
+                return True
             self.failures += 1
             if self.failures >= min(MAX_FAILURES, len(self.queue)):
-                self.error = "Audio failed. Check the speaker USB."
-                print(f"Music stopped after {self.failures} failed songs (exit {code})", file=sys.stderr)
+                self.error = "Songs failed to play"
                 return True
-        else:
-            self.failures = 0
-        self._advance()
+            self._advance(reshuffle=False)
         self._start()
         return True
 
-    def _advance(self):
+    def _advance(self, *, reshuffle=True):
+        self._retried_busy = False
         self.index += 1
         if self.index >= len(self.queue):
             self.index = 0
-            if self.shuffle:
+            if self.shuffle and reshuffle:
                 random.shuffle(self.queue)
+
+    def _read_stderr(self):
+        output, self._stderr = self._stderr, None
+        with output:
+            length = output.seek(0, os.SEEK_END)
+            output.seek(max(0, length - ERROR_TAIL_BYTES))
+            return output.read().decode("utf-8", errors="replace").strip()
 
     def _start(self):
         track = self.current
         self.error = ""
         try:
+            # A file lets the child report errors without blocking on a pipe
+            # while the touchscreen is waiting for input.
+            self._stderr = tempfile.TemporaryFile(mode="w+b")
             self.process = self.spawn(self.command(track), stdin=subprocess.DEVNULL,
-                                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                                      start_new_session=True)
+                                      stdout=subprocess.DEVNULL, stderr=self._stderr,
+                                      env=dict(os.environ, LC_ALL="C"), start_new_session=True)
         except OSError as error:
-            self.process = None
+            self.stop()
             self.error = "gst-launch-1.0 not found" if isinstance(error, FileNotFoundError) else str(error)
-            print(f"Cannot play {track.path.name}: {error}", file=sys.stderr)
+            print(f"Cannot play {track.path.name}: {error}", file=sys.stderr, flush=True)
             return
-        self.started = self.clock()
         print(f"Playing {track.path.name}", flush=True)
 
     def _amixer(self, *arguments):
