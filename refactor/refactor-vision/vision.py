@@ -598,10 +598,17 @@ def eligible_colors(frame, matrix, hsv, table, min_y_m=0):
     return eligible, contours
 
 
-def observe(frame, matrix, hsv, table, min_y_m):
-    eligible, contours = eligible_colors(frame, matrix, hsv, table, min_y_m)
-    return dict(puck_xy_m=eligible[0][0] if len(eligible) == 1 else None,
-                eligible_count=len(eligible), contour_count=len(contours))
+def observe(frame, matrix, hsv, table, min_y_m, goal_mouth=None):
+    lower_y = min_y_m if goal_mouth is None else min(min_y_m, goal_mouth[2])
+    candidates, contours = eligible_colors(frame, matrix, hsv, table, lower_y)
+    eligible = [candidate for candidate in candidates if candidate[0][1] > min_y_m]
+    reading = dict(puck_xy_m=eligible[0][0] if len(eligible) == 1 else None,
+                   eligible_count=len(eligible), contour_count=len(contours))
+    if goal_mouth is not None:
+        xmin, xmax, ymin, ymax = goal_mouth
+        in_mouth = [(x, y) for (x, y), *_ in candidates if xmin <= x <= xmax and ymin <= y <= ymax]
+        reading['goal_puck_xy_m'] = in_mouth[0] if len(in_mouth) == 1 and len(candidates) == 1 else None
+    return reading
 
 
 class PaddleReporter:

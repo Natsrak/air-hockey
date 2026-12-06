@@ -20,7 +20,7 @@ void motionSubmit(const Trajectory &t);      // core 1 adopts it at t.startUs
 void motionReadSteps(int32_t *a, int32_t *b);
 uint32_t motionFaults();                     // count of clamped or late segments
 // GPIO mask of the limit switch(es) that stopped motion, 0 if none. Stays set
-// (and core 1 ignores new trajectories) until bounded homing starts. SET_POS cannot clear it.
+// (and core 1 ignores new trajectories) until bounded recovery starts. SET_POS cannot clear it.
 uint32_t motionLimitTrip();
 uint32_t motionQualifiedSwitchInputs();
 
@@ -41,7 +41,8 @@ struct HomeSnapshot {
   uint8_t warningAxis=0;
   homing::Phase warningPhase=homing::Phase::Idle;
 };
-bool motionHomeStart();
+bool motionHomeStart(bool backoffOnly=false);
+bool motionCanBackOffLimit(uint32_t trip, uint32_t inputs);
 void motionHomeStop();
 HomeSnapshot motionHomeSnapshot(bool consumeWarning=false);
 uint32_t motionSwitchInputs();  // GPIO mask of active configured switches

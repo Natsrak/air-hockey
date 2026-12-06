@@ -34,7 +34,7 @@ static bool homed = false;
 static const char *positionSource="unknown";
 static long homeCommandId=-1;
 static bool homeCommandPending=false;
-static bool automaticLimitHome=false, recoveryFailed=false;
+static bool automaticLimitBackoff=false, recoveryFailed=false;
 static bool limitRecoveryPending=false;
 static limit_safety::InputSettle recoverySettle;
 static const char *recoveryPhase="idle", *lastHomeError=nullptr;
@@ -177,7 +177,7 @@ static void cmdMove(JsonDocument &d, long id, uint64_t rxUs) {
 }
 
 static void cmdStop(long id, bool preserveLimitRecovery) {
-  if (preserveLimitRecovery && (limitRecoveryPending || automaticLimitHome || motionLimitTrip()))
+  if (preserveLimitRecovery && (limitRecoveryPending || automaticLimitBackoff || motionLimitTrip()))
     return reply(id, "ERROR", "limit_recovery_active");
   if (limitRecoveryPending) {
     limitRecoveryPending=false; recoveryFailed=true;
@@ -271,7 +271,7 @@ static void cmdConfig(long id) {
   d["position_source"] = positionSource;
   d["homing_enabled"] = home_settings::ENABLED;
   d["limit_interrupt"] = home_settings::ENABLED;
-  d["limit_recovery"] = "home_only";
+  d["limit_recovery"] = "backoff_or_pause";
   d["limit_safety_revision"] = 2;
   d["limit_debounce_us"] = limit_safety::NORMAL_DEBOUNCE_US;
   d["move_y_floor"] = true;
@@ -282,8 +282,9 @@ static void cmdConfig(long id) {
 }
 
 // A limit switch stopped core 1 dead. Report it once, match core 0's view to
-// a hold where the steps stopped, and attempt bounded HOME once; never park.
+// a hold where the steps stopped, and attempt one bounded recovery.
 static bool tripReported = false;
+static bool limitBackoffEligible = false;
 
 static void checkLimitTrip() {
   if (homeBusy()) return;
@@ -305,7 +306,9 @@ static void checkLimitTrip() {
 
   int32_t a, b;
   motionReadSteps(&a, &b);
-  planHold(stepsToXY(a, b), &running);
+  Vec2 stopped=stepsToXY(a,b);
+  limitBackoffEligible=homed;
+  planHold(stopped, &running);
   running.startUs = 0;
   running.resetSteps = false;
   submitted = running;
@@ -315,12 +318,11 @@ static void checkLimitTrip() {
   activeYFloor=NAN;
   lastLimitMask=trip;
   if (limit_safety::shouldRecover(homeBusy(),recoveryFailed,motionFaults()) && home_settings::ENABLED) {
-    // Keep the IRQ latch asserted while the ORIGINAL contact bounces. Do not
-    // misclassify its trailing edges as a new fault in X homing.
+    // Keep the latch asserted until the inputs settle and select one endpoint.
     limitRecoveryPending=true; recoveryPhase="settling"; lastHomeError=nullptr;
     recoverySettle.start(millis(),motionSwitchInputs());
     JsonDocument event; event["type"]="safety"; event["event"]="limit_recovery_settling";
-    event["action"]="home_only"; event["switch_mask"]=trip; send(event);
+    event["switch_mask"]=trip; send(event);
   } else {
     recoveryPhase="blocked";
   }
@@ -331,14 +333,19 @@ static void processLimitRecovery() {
   auto settled=recoverySettle.update(millis(),motionSwitchInputs());
   if (settled==limit_safety::Settled::Waiting) return;
   limitRecoveryPending=false;
-  if (settled==limit_safety::Settled::Ready && !motionFaults() && motionHomeStart()) {
-    automaticLimitHome=true; homeCommandPending=true; homeCommandId=-1;
+  lastLimitMask=motionLimitTrip();
+  const bool canBackOff=limitBackoffEligible &&
+      motionCanBackOffLimit(lastLimitMask,motionSwitchInputs());
+  if (settled==limit_safety::Settled::Ready && canBackOff && !motionFaults() && motionHomeStart(true)) {
+    automaticLimitBackoff=true; homeCommandPending=true; homeCommandId=-1;
     recoveryPhase="homing";
     JsonDocument event; event["type"]="safety"; event["event"]="limit_recovery_started";
-    event["action"]="home_only"; event["switch_mask"]=lastLimitMask; send(event);
+    event["action"]="limit_backoff";
+    event["switch_mask"]=lastLimitMask; send(event);
   } else {
     recoveryFailed=true; recoveryPhase="failed";
-    lastHomeError=settled==limit_safety::Settled::Timeout?"unstable_switch_inputs":"cannot_start_recovery";
+    lastHomeError=settled==limit_safety::Settled::Timeout?"unstable_switch_inputs":
+                  !canBackOff?"ambiguous_limit_reference":"cannot_start_recovery";
     JsonDocument event; event["type"]="safety"; event["event"]="limit_recovery_failed";
     event["reason"]=lastHomeError; send(event);
   }
@@ -363,7 +370,7 @@ static void cmdSwitches(long id) {
   JsonDocument d; d["id"]=id; d["status"]="SWITCHES";
   d["homing_enabled"]=home_settings::ENABLED;
   d["limit_interrupt"]=home_settings::ENABLED;
-  d["limit_recovery"]="home_only";
+  d["limit_recovery"]="backoff_or_pause";
   uint32_t inputs=motionSwitchInputs();
   JsonArray switches=d["switches"].to<JsonArray>();
   for (int i=0;i<NUM_LIMIT_SWITCHES;i++) {
@@ -380,7 +387,7 @@ static void cmdHome(long id) {
   if (moving(time_us_64())) return reply(id,"ERROR","moving");
   if (motionFaults()) return reply(id,"ERROR","step_timing_fault");
   if (!motionHomeStart()) return reply(id,"ERROR","homing_busy");
-  automaticLimitHome=false; recoveryFailed=false;
+  automaticLimitBackoff=false; recoveryFailed=false;
   activeYFloor=NAN;
   lastHomeError=nullptr; recoveryPhase="manual_homing";
   homed=false; positionSource="unknown"; moveId=-1; homeCommandId=id; homeCommandPending=true;
@@ -424,7 +431,7 @@ static void checkHoming() {
   homed=h.status==HomeStatus::Done;
   positionSource=homed?"switch_homing":"unknown";
   lastHomeError=homed?nullptr:(h.error?h.error:"homing_failed");
-  recoveryPhase=homed?"complete":"failed";
+  recoveryPhase=homed?(automaticLimitBackoff?"backoff_complete":"complete"):"failed";
   if (homed) reply(homeCommandId,"DONE");
   else {
     JsonDocument d; d["id"]=homeCommandId; d["status"]="ERROR";
@@ -434,13 +441,13 @@ static void checkHoming() {
     addHomeSwitches(d,h.unexpectedSwitchMask);
     send(d);
   }
-  if (automaticLimitHome) {
+  if (automaticLimitBackoff) {
     recoveryFailed=!homed;
     JsonDocument event; event["type"]="safety";
     event["event"]=homed?"limit_recovery_complete":"limit_recovery_failed";
-    event["action"]="home_only"; event["homed"]=homed;
+    event["action"]="limit_backoff"; event["homed"]=homed;
     if (!homed) event["reason"]=h.error?h.error:"homing_failed";
-    send(event); automaticLimitHome=false;
+    send(event); automaticLimitBackoff=false;
   } else if (!homed) recoveryFailed=true;
 }
 

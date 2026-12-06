@@ -129,12 +129,22 @@ class Controller:
                 return None
             return self.state_at, validate_state(self.state, self.meta, self.workspace)
 
+    def in_scripted_workspace(self, point):
+        if not self.is_2d or self.workspace is None:
+            return False
+        x, y = point
+        floor = self.meta.get('min_motion_y_mm', self.workspace['ymin'])
+        return (self.workspace['xmin'] <= x * 1000 <= self.workspace['xmax']
+                and max(floor, self.workspace['ymin']) <= y * 1000 <= self.workspace['ymax'])
+
     def target(self, x, goal=None, arrival_speed=0., arrival_deadline=None, arrival_duration=None,
-               decision_id=None):
+               decision_id=None, scripted=False):
         duration = 0. if arrival_duration is None else arrival_duration
         if arrival_duration is not None and (arrival_deadline is not None
                                              or not .02 <= duration <= 5.):
             raise ValueError('Invalid fixed MOVE duration')
+        if scripted and (not self.in_scripted_workspace(x) or goal is not None or arrival_duration is None):
+            raise ValueError('Expected a timed, stationary-arrival target inside the scripted workspace')
         if self.timed_mode and len(x) != 2:
             if len(x) != 5 or arrival_duration is not None:
                 raise ValueError("Expected five timed target values")
@@ -155,7 +165,7 @@ class Controller:
         y = self.meta['defense_y']
         if self.is_2d:
             x, y = x
-            if not math.isfinite(y) or not self.meta['y_min'] <= y <= self.meta['y_max']:
+            if not scripted and (not math.isfinite(y) or not self.meta['y_min'] <= y <= self.meta['y_max']):
                 raise ValueError('Target outside trained workspace')
         if goal is not None:
             dx, dy = goal[0]-x, goal[1]-y
@@ -170,7 +180,7 @@ class Controller:
             self.check()
             if self.game_over:
                 return False
-            if not math.isfinite(x) or not self.meta['x_min'] <= x <= self.meta['x_max']:
+            if not scripted and (not math.isfinite(x) or not self.meta['x_min'] <= x <= self.meta['x_max']):
                 raise ValueError('Target outside trained workspace')
             if self.pending is not None or self.queued is not None:
                 self._trace(decision_id, 'trajectory_skip', reason='worker_busy')

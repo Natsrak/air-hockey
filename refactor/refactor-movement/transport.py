@@ -3,6 +3,8 @@ import json
 import time
 from score_feed import ScoreFeed
 
+LIMIT_RECOVERY_MODES = ('home_only', 'backoff_or_pause')
+
 
 def send(port, packet):
     data = (json.dumps(packet, separators=(',', ':'), allow_nan=False) + '\n').encode()
@@ -67,8 +69,8 @@ class SerialGantry:
             self.observe_response(response)
             if not isinstance(response,dict) or response.get('status')!='CONFIG':
                 continue
-            if response.get('limit_interrupt') is not True or response.get('limit_recovery')!='home_only':
-                raise RuntimeError('Interrupt/home-only safety firmware required; no MOVE sent')
+            if response.get('limit_interrupt') is not True or response.get('limit_recovery') not in LIMIT_RECOVERY_MODES:
+                raise RuntimeError('Interrupt-based limit recovery firmware required; no MOVE sent')
             self.safety_verified=True
             return
         raise TimeoutError('Cannot verify motion safety firmware; no MOVE sent')
@@ -164,7 +166,7 @@ class SerialGantry:
 
             if status == "ERROR":
                 if response.get('reason') == 'limit_switch':
-                    raise LimitSwitchRecovery('Limit switch interrupted motion; firmware is homing only')
+                    raise LimitSwitchRecovery('Limit switch interrupted motion; firmware owns recovery')
                 raise CommandRejected(response)
 
             if status == expected_status:

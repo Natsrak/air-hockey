@@ -11,15 +11,17 @@ uint64_t fakeTime=0;
 
 #include "../refactor-movement/gantry/motion.cpp"
 
-static constexpr uint32_t XM=1u<<16, XP=1u<<11, YM=1u<<17, YP=1u<<13;
+static constexpr uint32_t XM=1u<<16, XP=1u<<11, YM=1u<<17, YM2=1u<<10, YP=1u<<13;
+static constexpr float frontSwitchMm=639.445f;
+static uint32_t rearSwitches=YM;
 static void sampleSwitches(uint32_t forced=0) {
   const auto p=countedPosition();
   uint32_t switches=forced;
   if (p.x<=home_settings::XMIN) switches|=XM;
   if (p.x>=home_settings::XMAX) switches|=XP;
-  if (p.y<=home_settings::YMIN) switches|=YM;
-  if (p.y>=home_settings::YMAX) switches|=YP;
-  constexpr uint32_t mask=XM|XP|YM|YP;
+  if (p.y<=home_settings::YMIN) switches|=rearSwitches;
+  if (p.y>=frontSwitchMm) switches|=YP;
+  constexpr uint32_t mask=XM|XP|YM|YM2|YP;
   uint32_t changed=(fakeLevels^switches)&mask;
   fakeLevels=(fakeLevels&~mask)|switches;
   for (unsigned pin=0;pin<32;++pin) {
@@ -69,12 +71,35 @@ static void homeFrom(Vec2 p, bool noise) {
   }
   assert(false && "HOME did not finish");
 }
+static void backOffFrom(Vec2 point, uint32_t mask, bool xAxis, int away) {
+  setPosition(point);
+  for (unsigned i=0;i<30;++i) {
+    sampleSwitches();
+    motionCore1Loop();
+  }
+  assert(motionLimitTrip()==mask);
+  assert(motionHomeStart(true));
+  for (unsigned i=0;i<2000;++i) {
+    sampleSwitches();
+    motionCore1Loop();
+    if (motionHomeSnapshot().status==HomeStatus::Done) break;
+    assert(motionHomeSnapshot().status!=HomeStatus::Error);
+  }
+  assert(motionHomeSnapshot().status==HomeStatus::Done);
+  assert(!motionSwitchInputs() && !motionLimitTrip());
+  Vec2 end=countedPosition();
+  assert(end.x>=home_settings::XMIN && end.x<=home_settings::XMAX);
+  assert(end.y>=home_settings::YMIN && end.y<=home_settings::YMAX);
+  assert(xAxis ? end.y==point.y && away*(end.x-point.x)>0
+               : end.x==point.x && away*(end.y-point.y)>0);
+}
+
 int main() {
   motionCore1Setup();
   homeFrom({home_settings::XMIN-1,200},true);
   homeFrom({home_settings::XMAX+1,200},false);
   homeFrom({300,home_settings::YMIN-1},false);
-  homeFrom({300,home_settings::YMAX+1},false);
+  homeFrom({300,frontSwitchMm+1},false);
   homeFrom({home_settings::XMAX+1,home_settings::YMIN-1},false);
 
   setPosition({300,200});
@@ -100,4 +125,31 @@ int main() {
   assert(fakePulses==stopped);
   assert(motionHomeSnapshot().status==HomeStatus::Error);
   assert(motionHomeSnapshot().unexpectedSwitchMask==(XM|XP));
+
+  homeFrom({300,200},false);
+  backOffFrom({home_settings::XMIN-1,200},XM,true,1);
+  backOffFrom({home_settings::XMAX+1,200},XP,true,-1);
+  backOffFrom({300,frontSwitchMm+1},YP,false,-1);
+  backOffFrom({300,home_settings::YMIN-1},YM,false,1);
+  rearSwitches=YM2;
+  backOffFrom({300,home_settings::YMIN-1},YM2,false,1);
+  rearSwitches=YM|YM2;
+  backOffFrom({300,home_settings::YMIN-1},YM|YM2,false,1);
+  assert(!motionCanBackOffLimit(XM|YM,XM|YM));
+
+  // A contact at an unexpected coordinate preserves the counted position.
+  setPosition({300,200});
+  for (unsigned i=0;i<30;++i) {
+    sampleSwitches(YP);
+    motionCore1Loop();
+  }
+  assert(motionHomeStart(true));
+  for (unsigned i=0;i<2000;++i) {
+    sampleSwitches(countedPosition().y>=199?YP:0);
+    motionCore1Loop();
+    if (motionHomeSnapshot().status==HomeStatus::Done) break;
+    assert(motionHomeSnapshot().status!=HomeStatus::Error);
+  }
+  assert(motionHomeSnapshot().status==HomeStatus::Done);
+  assert(countedPosition().x==300 && std::abs(countedPosition().y-194)<.2f);
 }

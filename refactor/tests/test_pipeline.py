@@ -505,7 +505,7 @@ class PipelineTests(unittest.TestCase):
         controller.target.return_value = True
         events = []
         with patch.object(intercept.time, 'monotonic', side_effect=lambda: camera.received), \
-                patch.object(intercept.vision, 'observe', side_effect=lambda puck, *_: dict(puck_xy_m=puck)), \
+                patch.object(intercept.vision, 'observe', side_effect=lambda puck, *_, **kw: dict(puck_xy_m=puck)), \
                 patch.object(policy, 'observation', wraps=policy.observation) as observation:
             intercept.run_trials(args, policy, policy.meta, camera, {'matrix': np.eye(3)},
                                  settings, controller, lambda **event: events.append(event), 10.65, 10.)
@@ -577,7 +577,7 @@ class PipelineTests(unittest.TestCase):
                 with patch.object(intercept.time, 'monotonic', side_effect=lambda: camera.received), \
                         patch.object(policy, 'play', return_value=play, create=True), \
                         patch.object(intercept.vision, 'observe',
-                                     side_effect=lambda puck, *_: dict(puck_xy_m=puck)):
+                                     side_effect=lambda puck, *_, **kw: dict(puck_xy_m=puck)):
                     intercept.run_trials(
                         args, policy, execution, camera, {'matrix': np.eye(3)}, settings, controller,
                         lambda event, **fields: events.append((event, camera.received, fields)),

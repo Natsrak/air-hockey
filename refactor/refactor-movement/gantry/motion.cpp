@@ -36,6 +36,8 @@ static volatile uint32_t qualifiedInputs=0;
 // Shared mailbox fields are guarded by lock; homing engine is core-1 only.
 static HomeSnapshot homeState={HomeStatus::Idle,0,homing::Phase::Idle,nullptr,{0,0}};
 static bool homeStartRequested=false, homeStopRequested=false;
+static bool limitBackoffRequested=false, limitBackoffOnly=false;
+static uint32_t backoffContact=0;
 static volatile bool homeActive=false;
 static volatile uint32_t homeIrqEdges=0;
 static uint32_t homeInitialContacts=0;
@@ -81,12 +83,13 @@ HomeSnapshot motionHomeSnapshot(bool consumeWarning) {
   critical_section_exit(&lock);
   return result;
 }
-bool motionHomeStart() {
+bool motionHomeStart(bool backoffOnly) {
   if (!home_settings::ENABLED) return false;
   critical_section_enter_blocking(&lock);
   bool ok=homeState.status!=HomeStatus::Running && homeState.status!=HomeStatus::Queued;
   if (ok) {
     homeStartRequested=true;
+    limitBackoffRequested=backoffOnly;
     homeStopRequested=false;
     homeState={HomeStatus::Queued,0,homing::Phase::Idle,nullptr,{0,0}};
   }
@@ -115,6 +118,20 @@ Vec2 stepsToXY(int32_t a, int32_t b) {
   float px = SWAP_XY ? my : mx;
   float py = SWAP_XY ? mx : my;
   return {px * X_SIGN, py * Y_SIGN};
+}
+
+static int backoffAxis(uint32_t trip, uint32_t inputs) {
+  if (!(trip & inputs)) return -1;
+  for (int i=0;i<2;++i) {
+    const auto &axis=home_settings::AXES[i];
+    const uint32_t mask=(trip & axis.referenceMask)?axis.referenceMask:axis.oppositeMask;
+    if (!((trip | inputs) & ~mask)) return i;
+  }
+  return -1;
+}
+
+bool motionCanBackOffLimit(uint32_t trip, uint32_t inputs) {
+  return backoffAxis(trip,inputs)>=0;
 }
 
 // ---------- core 0 side
@@ -295,10 +312,11 @@ static void advanceBackoff(uint64_t now) {
   publishHome(HomeStatus::Running);
 }
 static bool processHoming(uint64_t now,Vec2 *velocity,uint32_t *blockMask) {
-  bool start=false, stop=false;
+  bool start=false, stop=false, backoffOnly=false;
   critical_section_enter_blocking(&lock);
   start=homeStartRequested; homeStartRequested=false;
   stop=homeStopRequested; homeStopRequested=false;
+  backoffOnly=limitBackoffRequested;
   if (start) hasPending=false;
   critical_section_exit(&lock);
   if (stop && (homeActive || start)) {
@@ -313,7 +331,15 @@ static bool processHoming(uint64_t now,Vec2 *velocity,uint32_t *blockMask) {
     backingOffOpposite=false;
     backoffStarted=now;
     homeAxis=homing::Axis();
-    homeActive=true; homeAxisIndex=0; limitTrip=0;
+    limitBackoffOnly=backoffOnly;
+    homeAxisIndex=0;
+    if (backoffOnly) {
+      int axis=backoffAxis(limitTrip,homeInitialContacts);
+      if (axis<0) { finishHome("limit_backoff_reference_changed"); return true; }
+      homeAxisIndex=axis;
+      backoffContact=homeInitialContacts;
+    }
+    homeActive=true; limitTrip=0;
     homeIrqEdges=0;
     axA.remaining=axB.remaining=0;
     homeFaultBaseline=faults; homeTarget=countedPosition();
@@ -342,7 +368,9 @@ static bool processHoming(uint64_t now,Vec2 *velocity,uint32_t *blockMask) {
   }
   uint32_t contact=clearingHomeInputs && backingOffOpposite?h.oppositeMask:h.referenceMask;
   uint32_t allowed=clearingHomeInputs?homeInitialContacts:contact;
-  if (clearingHomeInputs && homeAxis.phase()!=homing::Phase::Idle) {
+  if (limitBackoffOnly) {
+    allowed=homeInitialContacts;
+  } else if (clearingHomeInputs && homeAxis.phase()!=homing::Phase::Idle) {
     allowed &= ~(h.referenceMask|h.oppositeMask);
     allowed |= contact;
   }
@@ -371,7 +399,8 @@ static bool processHoming(uint64_t now,Vec2 *velocity,uint32_t *blockMask) {
     return true;
   }
   if (clearingHomeInputs && homeAxis.phase()==homing::Phase::Idle) {
-    if (!(inputs&(h.referenceMask|h.oppositeMask))) advanceBackoff(now);
+    if (limitBackoffOnly && inputs!=backoffContact) finishHome("limit_backoff_reference_changed");
+    else if (!(inputs&(h.referenceMask|h.oppositeMask))) advanceBackoff(now);
     else if (!beginBackoff(now,inputs)) finishHome("invalid_home_config");
     else publishHome(HomeStatus::Running);
     return true;
@@ -393,6 +422,13 @@ static bool processHoming(uint64_t now,Vec2 *velocity,uint32_t *blockMask) {
     homeTarget=countedPosition();
   }
   if (out.done) {
+    if (limitBackoffOnly) {
+      p=countedPosition();
+      if (inputs || p.x<home_settings::XMIN || p.x>home_settings::XMAX ||
+          p.y<home_settings::YMIN || p.y>home_settings::YMAX) finishHome("limit_backoff_outside_workspace");
+      else finishHome(nullptr);
+      return true;
+    }
     if (clearingHomeInputs) { advanceBackoff(now); return true; }
     if (++homeAxisIndex==2) {
       homeAxisIndex=1;
@@ -439,7 +475,7 @@ void __not_in_flash_func(motionCore1Loop)() {
     bool adopted = false;
     critical_section_enter_blocking(&lock);
     if (hasPending && pending.startUs <= segStart) {
-      // A limit latch can only be cleared by bounded homing, never SET_POS.
+      // A limit latch can only be cleared by bounded recovery, never SET_POS.
       if (!limitTrip) {
         active = pending;
         adopted = true;
