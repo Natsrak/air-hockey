@@ -65,9 +65,8 @@ The Jetson picker lists **Deterministic** first and then the `.npz` files in
 `~/models`. Tap an entry and then **Launch**. **Cancel** signals the same Jetson
 runner to stop the session. The picker displays startup and Pico motion faults.
 
-If the existing picker already uses `touch_messages(report_idle=True)`, copy only
-`controller_picker.py` to its directory. For a fresh installation, copy
-`controller_picker.py` and `touch_test.py` to the Jetson touchscreen folder.
+Copy `controller_picker.py`, `touch_test.py`, `music.py`, and
+`scoreboard_power.py` to the Jetson touchscreen folder.
 With the refactored runner deployed in `~/refactor`, launch the picker with
 the touchscreen adapter's serial port.
 

@@ -69,3 +69,42 @@ def test_preserves_limit_switch_demo_and_runner_errors(tmp_path):
     fresh = picker.RunnerStatus({})
     fresh.consume('Interception failed: Confirm the physical deterministic geometry')
     assert fresh.detail(1) == 'Confirm the physical deterministic geometry'
+
+
+def test_motion_fault_returns_from_music_to_game(tmp_path, monkeypatch):
+    def tap(x, y):
+        return b'\x67' + x.to_bytes(2, 'big') + y.to_bytes(2, 'big') + b'\x01'
+
+    child = Mock()
+    child.poll.return_value = None
+    status = Mock(spec=picker.RunnerStatus)
+    status.eof = False
+    status.paused = False
+    status.detail.return_value = 'Limit switch'
+    draw_status = Mock()
+    draw_music = Mock()
+    monkeypatch.setattr(picker, 'switch_names', lambda _: {})
+    monkeypatch.setattr(picker, 'launch', Mock(return_value=child))
+    monkeypatch.setattr(picker, 'RunnerStatus', Mock(return_value=status))
+    monkeypatch.setattr(picker.Screen, 'status', draw_status)
+    monkeypatch.setattr(picker.Screen, 'music', draw_music)
+    monkeypatch.setattr(picker, 'Thread', Mock())
+    music = Mock()
+    music.update.return_value = False
+    monkeypatch.setattr(picker, 'Music', Mock(return_value=music))
+
+    def frames(_, report_idle):
+        yield tap(100, 80)
+        yield tap(100, 450)
+        yield tap(200, 20)
+        draw_music.assert_called_once()
+        child.send_signal.assert_not_called()
+        status.paused = True
+        yield None
+        draw_status.assert_called_with('Motion paused', 'Limit switch', 'Tap to acknowledge')
+
+    monkeypatch.setattr(picker, 'touch_messages', frames)
+    args = SimpleNamespace(launcher=tmp_path / 'launch.sh', models=tmp_path, font=0, demo=False)
+    picker.run_picker(Mock(), args)
+    child.send_signal.assert_called_once_with(signal.SIGINT)
+    music.close.assert_called_once()

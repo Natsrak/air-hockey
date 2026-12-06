@@ -1,0 +1,58 @@
+# Jetson benchmarks
+
+From the Mac, copy this folder alongside the Jetson's existing `~/refactor` tree. Substitute your Jetson SSH destination.
+
+```sh
+scp -r /Users/jackkugler/ECE459/benchmarking jetson@192.168.55.1:~/
+scp /Users/jackkugler/ECE459/refactor/refactor-movement/{movement,transport}.py jetson@192.168.55.1:~/refactor/refactor-movement/
+ssh jetson@192.168.55.1
+cd ~/benchmarking
+```
+
+Use the Jetson Python environment that already runs the corresponding refactor hardware tools. The movement script uses pyserial. The detection script uses OpenCV and NumPy. Run either benchmark directly with its hardware available.
+
+## Paddle movement
+
+```sh
+python3 movement_benchmark.py
+```
+
+Use `--port auto` or `--port /dev/serial/by-id/…` to override the configured Pico port.
+
+Build and flash the updated gantry firmware using the [refactor firmware instructions](../refactor/README.md#transfer-and-pico-update). The movement benchmark checks for arrival-timing support before starting a run.
+
+Place the paddle at the desired start before launching the script. Enter its paddle-center coordinates in the table frame, in millimeters. The Pico uses those coordinates for its travel limits. The benchmark uses that same point as local `(0, 0)` and performs no switch homing.
+
+Type `run` to trace a 10-inch square in both directions, traverse both diagonals in both directions, and return to the start. The square extends in positive X across the table and positive Y toward the opponent. At each stop, enter signed `dx dy` in millimeters from the displayed target. Enter `-2 1` if the paddle center is 2 mm in negative X and 1 mm in positive Y relative to that target. The CSV stores the offsets as entered. Type `run` again for another CSV using the same reference, or `quit` to exit. New files are named `movement_square_*.csv`.
+
+Both durations start when the Pico receives the complete MOVE command. The prediction includes the scheduled handoff delay. The measured arrival uses the time when both commanded motor step counts reached their target and stayed there through the scheduled arrival segment. The Pico reports that elapsed time in `DONE`. The manual offsets measure physical endpoint error.
+
+## Puck detection
+
+```sh
+python3 detection_benchmark.py
+```
+
+Use `--source /dev/video1` to override the configured camera. Keep all five blue dots visible for startup calibration. Then place the puck and enter its measured center as `x y` in millimeters. Use the calibrated table origin at the near corner where both coordinates are zero. X increases across the table and Y increases toward the opponent. Keep the puck still until the average appears. If prompted to retry, enter the coordinates again. Type `quit` to exit.
+
+Each script prints its timestamped CSV path in `~/benchmarking` and saves each completed measurement as you go.
+
+## Analyze movement offsets on the Mac
+
+Copy the movement CSVs back from the Jetson, then pass the file for the run you want to analyze. The analysis script uses Matplotlib.
+
+```sh
+cd /Users/jackkugler/ECE459/benchmarking
+scp 'jetson@192.168.55.1:benchmarking/movement_square_*.csv' .
+python3 analyze_movement.py movement_square_TIMESTAMP.csv
+```
+
+The script prints separate X and Y statistics and writes a 300 dpi plot and a summary CSV beside the input file. Offset signs follow the benchmark's measured-minus-target convention.
+
+### Analyze move timing
+
+```sh
+python3 analyze_latency.py movement_square_TIMESTAMP.csv
+```
+
+The script writes a timing plot and summary CSV beside the input. The signed difference is Pico step-count arrival minus the Pico's predicted duration. A negative difference is possible because the step counts can reach the rounded endpoint before the continuous trajectory ends. Older CSVs contain Jetson stopwatch timings and require a new benchmark run for this comparison.
