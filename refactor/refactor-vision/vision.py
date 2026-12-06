@@ -686,6 +686,72 @@ class PaddleReporter:
             self.disabled = True
 
 
+DETECTION_WARMUP_S = 5.
+
+
+class DetectionTiming:
+    def __init__(self, start, deadline):
+        self.start = start
+        self.deadline = deadline
+        self.samples = []
+        self.previous = None
+        self.skipped = 0
+
+    def consume(self, sequence, received):
+        collecting = self.start <= received < self.deadline
+        if collecting:
+            if self.previous is not None:
+                self.skipped += sequence - self.previous - 1
+        self.previous = sequence if collecting else None
+        return collecting
+
+    def report(self, emit, complete):
+        latencies = []
+        for sequence, received, finished, detected in self.samples:
+            elapsed_ms = (finished - received) * 1000
+            if detected:
+                latencies.append(elapsed_ms)
+            emit('detection_timing_sample', terminal=False, frame_sequence=sequence, received_monotonic_s=received,
+                 result_monotonic_s=finished, detected=detected, elapsed_ms=elapsed_ms)
+        latencies.sort()
+        late = sum(ms > 20 for ms in latencies)
+        passed = complete and bool(latencies) and late == 0
+        emit('detection_timing_summary', complete=complete, passed=passed, processed=len(self.samples),
+             detected=len(latencies), misses=len(self.samples) - len(latencies),
+             skipped=self.skipped,
+             p95_ms=latencies[math.ceil(.95 * len(latencies)) - 1] if latencies else None,
+             maximum_ms=latencies[-1] if latencies else None, over_20_ms=late)
+        return passed
+
+
+def track(camera, divisor, matrix, hsv, table, min_y_m, max_age_s,
+          deadline, next_report, report, timing):
+    while time.monotonic() < deadline:
+        frame = camera.read(divisor)
+        received = camera.received
+        reading = observe(frame, matrix, hsv, table, min_y_m)
+        now = time.monotonic()
+        if timing is not None:
+            if timing.consume(camera.consumed, received):
+                timing.samples.append((camera.consumed, received, now, reading['puck_xy_m'] is not None))
+        age = now - received
+        if age > max_age_s:
+            raise RuntimeError(f'Observation became stale at {age * 1000:.1f} ms')
+        if timing is not None:
+            continue
+        report(
+            'observation',
+            terminal=now >= next_report,
+            received_monotonic_s=received,
+            frame_age_ms=age * 1000,
+            decode_ms=camera.decode_ms,
+            decode_strategy=camera.decode_strategy,
+            **reading,
+        )
+        if now >= next_report:
+            next_report = now + 1
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--config', type=Path, default=DEFAULT_CONFIG)
@@ -702,7 +768,11 @@ def main():
         '--two-dimensional', dest='one_dimensional', action='store_false',
         help='Track across the full rink',
     )
+    parser.add_argument('--trace-detection-timing', action='store_true',
+                        help='Measure detection after a five-second warm-up; requires --log')
     args = parser.parse_args()
+    if args.trace_detection_timing and args.log is None:
+        parser.error('--trace-detection-timing requires --log')
     if args.seconds is not None and (not math.isfinite(args.seconds) or args.seconds <= 0):
         parser.error('--seconds must be positive and finite')
 
@@ -754,30 +824,23 @@ def main():
             )
             report('tracking', downsample=divisor, min_y_m=min_y_m)
             start = next_report = time.monotonic()
-            while time.monotonic() - start < seconds:
-                phase = 'tracking capture'
-                frame = camera.read(divisor)
-                received = camera.received
-                phase = 'puck detection and projection'
-                reading = observe(frame, matrix, hsv, settings['table'], min_y_m)
-                now = time.monotonic()
-                age = now - received
-                if age > max_age_s:
-                    raise RuntimeError(f'Observation became stale at {age * 1000:.1f} ms')
-                phase = 'diagnostic output'
-                report(
-                    'observation',
-                    terminal=now >= next_report,
-                    received_monotonic_s=received,
-                    frame_age_ms=age * 1000,
-                    decode_ms=camera.decode_ms,
-                    decode_strategy=camera.decode_strategy,
-                    **reading,
-                )
-                if now >= next_report:
-                    next_report = now + 1
-            phase = 'shutdown'
+            timing = None
+            if args.trace_detection_timing:
+                start += DETECTION_WARMUP_S
+                timing = DetectionTiming(start, start + seconds)
+                report('ready')
+            phase = 'tracking'
+            try:
+                track(camera, divisor, matrix, hsv, settings['table'], min_y_m, max_age_s,
+                      start + seconds, next_report, report, timing)
+            except (Exception, KeyboardInterrupt):
+                if timing is not None:
+                    timing.report(report, complete=False)
+                raise
             report('complete')
+            if timing is not None:
+                return 0 if timing.report(report, complete=True) else 2
+
     except KeyboardInterrupt:
         print('Vision check interrupted', file=sys.stderr)
         return 130

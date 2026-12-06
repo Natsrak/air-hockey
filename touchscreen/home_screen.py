@@ -21,12 +21,14 @@ from typing import NamedTuple
 from threading import Thread
 
 if __package__:
-    from .controller_picker import RunnerStatus, launch, load_choices, output_lines, switch_names
+    from .controller_picker import RunnerStatus as PickerRunnerStatus
+    from .controller_picker import launch, load_choices, output_lines, switch_names
     from .record_benchmark import DURATION as BENCHMARK_SECONDS, DEFAULT_ROOT as BENCHMARK_ROOT
     from .music_player import DEFAULT_MUSIC, Player, ascii_text, load_library
     from .touch_test import send, touch_messages
 else:
-    from controller_picker import RunnerStatus, launch, load_choices, output_lines, switch_names
+    from controller_picker import RunnerStatus as PickerRunnerStatus
+    from controller_picker import launch, load_choices, output_lines, switch_names
     from record_benchmark import DURATION as BENCHMARK_SECONDS, DEFAULT_ROOT as BENCHMARK_ROOT
     from music_player import DEFAULT_MUSIC, Player, ascii_text, load_library
     from touch_test import send, touch_messages
@@ -91,10 +93,20 @@ class Benchmark(NamedTuple):
     script: str
     seconds: int
     pick_model: bool
+    kind: str = ""
+    instructions: str = ""
 
 
 # Scripts live beside this module and accept the recorder CLI.
-BENCHMARKS = (Benchmark("Trajectory planning", "record_benchmark.py", BENCHMARK_SECONDS, True),)
+BENCHMARKS = (
+    Benchmark("Trajectory planning", "record_benchmark.py", BENCHMARK_SECONDS, True),
+    Benchmark("K2 Stationary puck", "record_timing.py", 60, False, "k2-stationary",
+              "Keep one puck still and all five blue dots visible."),
+    Benchmark("K2 Moving puck", "record_timing.py", 60, False, "k2-moving",
+              "Keep the blue dots visible. Feed the puck when Measuring appears."),
+    Benchmark("K3 Pico timing", "record_timing.py", 0, False, "k3",
+              "Use timing firmware and leave Pico USB connected. Home before play."),
+)
 
 MODEL_ROWS, MODEL_TOP, MODEL_STEP, MODEL_H = 4, 58, 72, 66
 MODEL_PREV, MODEL_NEXT = (8, 348, 124, 42), (140, 348, 124, 42)
@@ -111,7 +123,10 @@ LIVE_SCORE = (8, 10, 256, 104)
 FINAL_SCORE = (8, 90, 256, 148)
 PLAY_AGAIN, WIN_MENU = (8, 328, 256, 68), (8, 412, 256, 60)
 STOP = (8, 398, 256, 74)  # On the running page, any tap at or below its top stops the robot.
-RUN_MUSIC_MENU = (8, 328, 256, 58)  # Opens the music pages; the robot keeps playing.
+RUN_MUSIC_MENU = (8, 328, 124, 58)
+RUN_REHOME = (140, 328, 124, 58)
+PAUSED_STOP = (8, 398, 124, 74)
+PAUSED_REHOME = (140, 398, 124, 74)
 
 
 VOLUME_STEP = 5
@@ -283,6 +298,35 @@ class Painter:
                     self.fill(left + start * scale, y + row * scale, (column - start) * scale, scale, color)
 
 
+class RunnerStatus(PickerRunnerStatus):
+    def __init__(self, switches):
+        super().__init__(switches)
+        self.can_rehome = False
+        self.rehoming = False
+
+    def consume(self, line):
+        super().consume(line)
+        if not line or not line.startswith("{"):
+            return
+        try:
+            event = json.loads(line)
+        except ValueError:
+            return
+        if not isinstance(event, dict):
+            return
+        kind = event.get("event")
+        if kind == "manual_rehome_available":
+            self.can_rehome = True
+        elif kind == "manual_rehome_started":
+            self.rehoming = True
+            self.paused = False
+        elif kind == "manual_rehome_complete":
+            self.rehoming = False
+        elif kind in ("session_failed", "motion_paused"):
+            self.can_rehome = self.can_rehome and event.get("can_rehome") is True
+            self.rehoming = False
+
+
 class App:
     def __init__(self, connection, args, player=None, library=None):
         self.connection = connection
@@ -305,6 +349,8 @@ class App:
         self.benchmark_page = 0
         self.benchmark_ready_at = None
         self.saved_capture = None
+        self.benchmark_result = {}
+        self.benchmark_phase = None
         self.error_title = self.error_detail = ""
         self.shown = {}  # what draw_music_card and friends last put on screen
 
@@ -343,8 +389,13 @@ class App:
                 self.status.consume(line)
                 if self.benchmark and self.status.ready and self.benchmark_ready_at is None:
                     self.benchmark_ready_at = monotonic()
-                if self.benchmark and line and line.startswith('{"event": "benchmark_saved"'):
-                    self.saved_capture = json.loads(line)["capture"]
+                if self.benchmark and line and line.startswith('{"event": "benchmark_'):
+                    event = json.loads(line)
+                    if event["event"] == "benchmark_saved":
+                        self.saved_capture = event["capture"]
+                        self.benchmark_result = event
+                    elif event["event"] == "benchmark_phase":
+                        self.benchmark_phase = event["phase"]
             except Empty:
                 break
         if self.status.ready and not self.benchmark:
@@ -371,10 +422,17 @@ class App:
                 self.show_error("Motion paused", self.status.detail())
             else:
                 self.draw_benchmark_progress()
-        elif self.status.paused and self.page in ("running", "music", "songs"):
+        elif self.status.paused and (self.page in ("running", "music", "songs")
+                                    or (self.page == "error" and self.error_detail != self.status.detail())):
             self.show_error("Motion paused", self.status.detail())
+        elif self.page == "error" and self.error_title == "Motion paused":
+            if not self.status.paused and self.status.can_rehome:
+                self.show("running")
+            elif self.status.paused and self.status.can_rehome:
+                self.draw_rehome(PAUSED_REHOME)
         elif self.page == "running":
             self.draw_running_score()
+            self.draw_rehome(RUN_REHOME)
         elif self.page in ("music", "songs"):
             self.draw_music_score()
 
@@ -393,12 +451,14 @@ class App:
         self.show("running")
 
     def start_benchmark(self):
-        _, script, seconds, pick_model = self.benchmark
-        command = [sys.executable, "-u", str(Path(__file__).with_name(script)),
-                   "--launcher", str(self.args.launcher), "--seconds", str(seconds),
+        entry = self.benchmark
+        command = [sys.executable, "-u", str(Path(__file__).with_name(entry.script)),
+                   "--launcher", str(self.args.launcher), "--seconds", str(entry.seconds),
                    "--root", str(getattr(self.args, "benchmark_root", BENCHMARK_ROOT))]
-        if pick_model:
+        if entry.pick_model:
             command.extend(("--model", str(self.selected.model)))
+        if entry.kind:
+            command.extend(("--kind", entry.kind))
         if self.args.demo:
             command = [sys.executable, "-u", "-c", 'import time; print(\'{"event": "ready"}\'); time.sleep(3); print(\'{"event": "benchmark_saved", "capture": "demo"}\')']
         try:
@@ -409,13 +469,24 @@ class App:
             return
         self.messages = Queue()
         self.status = RunnerStatus(self.switches)
-        self.benchmark_ready_at = self.saved_capture = None
+        self.benchmark_ready_at = self.saved_capture = self.benchmark_phase = None
+        self.benchmark_result = {}
         Thread(target=output_lines, args=(self.process, self.messages), daemon=True).start()
         self.show("benchmark_running")
 
     def request_stop(self):
         self.process.send_signal(signal.SIGINT)
         self.show("stopping")
+
+    def request_rehome(self, box):
+        if (self.status.can_rehome and not self.status.rehoming and not self.status.final_score
+                and self.process is not None and self.process.poll() is None):
+            try:
+                self.process.send_signal(signal.SIGUSR1)
+            except ProcessLookupError:
+                return
+            self.status.rehoming = True
+            self.draw_rehome(box)
 
     # Navigation
 
@@ -448,7 +519,10 @@ class App:
     def tap(self, x, y):
         page = self.page
         if page == "error":
-            if self.process is None:
+            if (self.status and self.status.paused and self.status.can_rehome
+                    and inside(PAUSED_REHOME, x, y)):
+                self.request_rehome(PAUSED_REHOME)
+            elif self.process is None:
                 if self.benchmark:
                     self.show("benchmarks")
                 else:
@@ -464,6 +538,8 @@ class App:
         elif page == "running":
             if y >= STOP[1]:
                 self.request_stop()
+            elif inside(RUN_REHOME, x, y):
+                self.request_rehome(RUN_REHOME)
             elif inside(RUN_MUSIC_MENU, x, y):
                 self.open_music()
             else:
@@ -698,11 +774,12 @@ class App:
     def draw_benchmarks(self):
         self.benchmark = None
         self.header("Benchmarks")
-        for row, (title, _, seconds, _) in enumerate(self.benchmark_rows()):
+        for row, entry in enumerate(self.benchmark_rows()):
             x, y, w, h = model_row_box(row)
             self.paint.card(x, y, w, h, CARD)
-            self.paint.text(x + 12, y + 10, w - 24, title, TEXT, CARD)
-            self.paint.text(x + 12, y + 34, w - 24, f"{seconds} s capture", DIM, CARD)
+            self.paint.text(x + 12, y + 10, w - 24, entry.title, TEXT, CARD)
+            detail = "300 MOVE commands" if entry.kind == "k3" else f"{entry.seconds} s capture"
+            self.paint.text(x + 12, y + 34, w - 24, detail, DIM, CARD)
         if self.benchmark_page:
             self.paint.button(MODEL_PREV, "Previous", CARD_HI)
         if self.benchmark_page + 1 < pages_of(BENCHMARKS, MODEL_ROWS):
@@ -711,7 +788,12 @@ class App:
     def draw_benchmark_confirm(self):
         self.header("Benchmarks")
         self.paint.text(16, 84, 240, self.benchmark.title, TEXT, BG, lines=2)
-        self.paint.button(LAUNCH, f"Record {self.benchmark.seconds} s", GREEN)
+        if self.benchmark.kind:
+            self.paint.text(16, 145, 240, "Motor power OFF.", GOLD, BG)
+            self.paint.text(16, 179, 240, self.benchmark.instructions, TEXT, BG, lines=5)
+            self.paint.button(LAUNCH, "Power off - Start", GREEN)
+        else:
+            self.paint.button(LAUNCH, f"Record {self.benchmark.seconds} s", GREEN)
 
     def draw_benchmark_running(self):
         paint = self.paint
@@ -719,14 +801,29 @@ class App:
         paint.text(16, 24, 240, self.benchmark.title, ICE, BG)
         if self.benchmark.pick_model:
             paint.text(16, 64, 240, model_label(self.selected), DIM, BG, lines=2)
+        if self.benchmark.kind:
+            paint.text(16, 118, 240, "Motor power stays OFF", GOLD, BG)
         self.draw_benchmark_progress()
-        paint.button(STOP, "Stop robot", RED)
+        paint.button(STOP, "Stop test" if self.benchmark.kind else "Stop robot", RED)
 
     def draw_benchmark_progress(self):
         started = self.benchmark_ready_at
-        remaining = None if started is None else max(0, self.benchmark.seconds - int(monotonic() - started))
-        message = ("Starting robot..." if remaining is None else
-                   f"Recording   {remaining} s" if remaining else "Saving capture...")
+        elapsed = None if started is None else int(monotonic() - started)
+        if self.benchmark.kind == "k3":
+            message = {"rest": "Moves from rest...", "replacement": "Replacing moves...",
+                       "rejection": "Checking rejections..."}.get(self.benchmark_phase, "Checking Pico...")
+        elif self.benchmark.kind:
+            if elapsed is None:
+                message = "Calibrating camera..."
+            elif elapsed < 5:
+                message = f"Warming up   {5 - elapsed} s"
+            else:
+                remaining = max(0, self.benchmark.seconds + 5 - elapsed)
+                message = f"Measuring   {remaining} s" if remaining else "Saving capture..."
+        else:
+            remaining = None if elapsed is None else max(0, self.benchmark.seconds - elapsed)
+            message = ("Starting robot..." if remaining is None else
+                       f"Recording   {remaining} s" if remaining else "Saving capture...")
         if message != self.shown.get("benchmark_progress"):
             self.paint.fill(16, 152, 240, LINE_H, BG)
             self.paint.text(16, 152, 240, message, TEXT, BG)
@@ -734,7 +831,14 @@ class App:
 
     def draw_benchmark_saved(self):
         self.header("Capture saved")
-        self.paint.text(16, 85, 240, self.saved_capture, TEXT, BG, lines=4)
+        if "passed" in self.benchmark_result:
+            passed = self.benchmark_result["passed"]
+            self.paint.text(16, 85, 240, "Timing passed" if passed else "Timing failed",
+                            GREEN if passed else RED, BG)
+            for index, metric in enumerate(self.benchmark_result["metrics"]):
+                self.paint.text(16, 120 + 25 * index, 240, metric, TEXT, BG)
+        self.paint.text(16, 226 if "passed" in self.benchmark_result else 85, 240,
+                        self.saved_capture, TEXT, BG, lines=4)
         self.paint.button(LAUNCH, "Benchmarks", CARD_HI)
 
     def draw_rink(self):
@@ -863,7 +967,10 @@ class App:
         if self.selected is None:
             self.paint.button(LAUNCH, "Tap a model first", CARD, DIM)
         else:
-            self.paint.button(LAUNCH, f"Record {self.benchmark.seconds} s" if self.benchmark else "Start game", GREEN)
+            label = "Start game"
+            if self.benchmark:
+                label = f"Record {self.benchmark.seconds} s"
+            self.paint.button(LAUNCH, label, GREEN)
 
     def draw_music(self):
         paint = self.paint
@@ -993,8 +1100,18 @@ class App:
         paint.card(*model_box, CARD)
         paint.box_text(model_box, self.running_name, DIM, CARD, lines=2, inset=10)
         self.draw_music_card(RUN_MUSIC_Y)
-        paint.button(RUN_MUSIC_MENU, "Playlists and songs  >", CARD_HI)
+        paint.button(RUN_MUSIC_MENU, "Playlists >", CARD_HI)
+        self.draw_rehome(RUN_REHOME)
         paint.button(STOP, "Stop robot", RED)
+
+    def draw_rehome(self, box):
+        busy = self.status.rehoming
+        enabled = self.status.can_rehome and not busy and not self.status.final_score
+        view = (box, busy, enabled)
+        if self.shown.get("rehome") != view:
+            self.paint.button(box, "Homing..." if busy else "Re-home",
+                              GOLD if enabled else CARD, BG if enabled else DIM)
+            self.shown["rehome"] = view
 
     def draw_score(self, box, title, score, scale):
         paint = self.paint
@@ -1051,7 +1168,11 @@ class App:
         paint.text(20, 80, 232, self.error_detail, TEXT, CARD, lines=9 if score else 14)
         if score:
             self.draw_score((8, 280, 256, 104), "Last score", score, 5)
-        paint.button(STOP, "Tap to acknowledge", CARD_HI)
+        if self.process is not None and self.status.paused and self.status.can_rehome:
+            paint.button(PAUSED_STOP, "Stop robot", RED)
+            self.draw_rehome(PAUSED_REHOME)
+        else:
+            paint.button(STOP, "Tap to acknowledge", CARD_HI)
 
 
 def font_test(connection, font):

@@ -37,6 +37,63 @@ Use `--source /dev/video1` to override the configured camera. Keep all five blue
 
 Each script prints its timestamped CSV path in `~/benchmarking` and saves each completed measurement as you go.
 
+## K2 detection timing on the Jetson
+
+Leave motor power off. Set `model` to the deployed model and use the same camera
+and downsample settings as gameplay. Keep the puck stationary during the first
+run and feed moving pucks during the second. Each run calibrates, prints
+`READY`, warms up for five seconds, then measures for 60 seconds.
+
+```sh
+cd ~/refactor
+model="$HOME/models/xy_i05_seed202.npz"
+MODEL="$model" bash run_continuous.sh --no-execute --continuous --trigger-mode continuous \
+  --trace-detection-timing --seconds 60 --log "$HOME/k2-stationary.jsonl"
+MODEL="$model" bash run_continuous.sh --no-execute --continuous --trigger-mode continuous \
+  --trace-detection-timing --seconds 60 --log "$HOME/k2-moving.jsonl"
+```
+
+Use fresh log filenames on each run. The JSONL records one sample per observed
+frame and a summary. The receipt timestamp is taken at the host camera reader.
+Latency includes host queueing, decode, detection, and projection. The summary
+counts misses, gaps between consumed camera sequence numbers, and consumed
+frames where the control loop bypassed observation. P95 and maximum are for
+successful detections. Exit code 2 means the completed run missed the timing
+criterion.
+
+## K3 MOVE decision timing on the Pico
+
+Build the same gantry sketch used for refactor gameplay with timing enabled.
+The benchmark checks that the Pico reports `backoff_or_pause` limit recovery.
+From the repository root, using the Arduino CLI and the installed Pico W core
+and ArduinoJson library, run the following.
+
+```sh
+arduino-cli compile --fqbn rp2040:rp2040:rpipicow \
+  --build-property compiler.cpp.extra_flags=-DCOREXY_BENCH_MOVE_DECISION \
+  --output-dir build/k3-gantry refactor/refactor-movement/gantry
+```
+
+Use the usual Jetson flash procedure with the resulting `gantry.ino.uf2`.
+Stop the game runner, disconnect gantry motor power, and leave Pico USB
+connected for the flash and benchmark. Then run:
+
+```sh
+cd ~/benchmarking
+python3 move_decision_benchmark.py --port auto --motor-power-off
+```
+
+Use the gantry's explicit serial path when multiple Pico devices are connected.
+The benchmark sets a temporary logical reference at the workspace center and
+saves firmware configuration, before/after state, 100 measured replies per
+batch, and the batch summaries in a timestamped CSV. The replacement batch
+records one additional seed move to establish an active trajectory. Exit code
+2 means at least one decision in the measured batches exceeded 3,000 µs. Exit
+code 1 means the run was invalid. The timing build retains the gameplay
+commands and limit recovery behavior. Home the gantry before powered play to
+replace the temporary benchmark reference. The normal build is also available
+for gameplay without the additional timing field.
+
 ## Analyze movement offsets on the Mac
 
 Copy the movement CSVs back from the Jetson, then pass the file for the run you want to analyze. The analysis script uses Matplotlib.

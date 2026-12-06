@@ -115,7 +115,7 @@ The `scp -r` line creates `~/hockey_music` from a local folder of playlist
 subfolders. If `~/hockey_music` already exists, copy the subfolders into it instead.
 
 ```sh
-scp touchscreen/{home_screen,controller_picker,music_player,touch_test,record_benchmark}.py jetson@192.168.55.1:touchscreen/
+scp touchscreen/{home_screen,controller_picker,music_player,touch_test,record_benchmark,record_timing}.py jetson@192.168.55.1:touchscreen/
 scp -r /path/to/music jetson@192.168.55.1:hockey_music
 python3 ~/touchscreen/music_player.py --check
 python3 ~/touchscreen/home_screen.py /dev/ttyUSB0
@@ -178,3 +178,29 @@ Deploy `record_benchmark.py` alongside the other touchscreen scripts. See the
 [benchmark workflow](../benchmarks/README.md#record-from-the-touchscreen-and-import-on-the-mac)
 for Mac import and training. Add future benchmark entries to `BENCHMARKS`
 in `home_screen.py` with the title, script filename, duration, and whether it needs model selection.
+
+
+### Timing benchmarks
+
+Deploy the timing entries from the Mac repository root, then restart the
+touchscreen app when the robot is idle.
+
+```sh
+scp touchscreen/{home_screen,record_timing}.py jetson@192.168.55.1:touchscreen/
+scp refactor/refactor-intercept/intercept.py jetson@192.168.55.1:refactor/refactor-intercept/
+ssh jetson@192.168.55.1 'mkdir -p ~/benchmarking'
+scp benchmarking/{benchmark_io,move_decision_benchmark}.py jetson@192.168.55.1:benchmarking/
+```
+
+Open **Benchmarks** and choose **K2 Stationary puck**, **K2 Moving puck**, or
+**K3 Pico timing**. All three ask you to turn motor power off before starting.
+K2 uses the selected model, calibrates the camera, warms up for five seconds,
+then measures for 60 seconds. For the moving test, start feeding the puck
+when the screen shows **Measuring**. K3 uses Pico USB and needs the timing
+build of the gameplay firmware. It shows which MOVE batch is running. Home
+the gantry before powered play after K3 resets the logical reference.
+
+The panel shows the timing result and saves the full K2 JSONL or K3 CSV under
+`~/benchmark-captures`. Keep the K3 collector and its CSV helper in
+`~/benchmarking`, beside the deployed `~/refactor` directory. See the
+[firmware and command-line instructions](../benchmarking/README.md#k3-move-decision-timing-on-the-pico).

@@ -24,9 +24,9 @@ def read_pair(prompt):
 
 
 @contextmanager
-def open_csv(name, columns):
+def open_csv(name, columns, directory=HERE):
     timestamp = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S_%fZ')
-    path = HERE / f'{name}_{timestamp}.csv'
+    path = directory / f'{name}_{timestamp}.csv'
     with path.open('x', newline='', buffering=1) as stream:
         writer = csv.writer(stream)
         writer.writerow(columns)

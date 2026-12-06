@@ -113,12 +113,27 @@ static void commit(Trajectory &tr, uint64_t start, long id) {
 // ---------- commands
 
 static void cmdMove(JsonDocument &d, long id, uint64_t rxUs) {
-  if (!home_settings::ENABLED) return reply(id,"ERROR","safety_not_configured");
-  if (recoveryFailed) return reply(id,"ERROR","recovery_requires_home");
-  if (motionFaults()) return reply(id,"ERROR","step_timing_fault");
-  if (motionLimitTrip()) return reply(id,"ERROR","limit_switch");
-  if (!homed) return reply(id, "ERROR", "not_homed");
-  if (!d["x_mm"].is<float>() || !d["y_mm"].is<float>()) return reply(id, "ERROR", "missing_xy");
+  auto reject = [id, rxUs](const char *reason) {
+    #ifdef COREXY_BENCH_MOVE_DECISION
+    uint32_t elapsedUs = uint32_t(time_us_64() - rxUs);
+    JsonDocument out;
+    if (id >= 0) out["id"] = id;
+    out["status"] = "ERROR";
+    out["reason"] = reason;
+    out["decision_elapsed_us"] = elapsedUs;
+    send(out);
+    #else
+    (void)rxUs;
+    reply(id, "ERROR", reason);
+    #endif
+  };
+  if (homeBusy()) return reject("homing_busy");
+  if (!home_settings::ENABLED) return reject("safety_not_configured");
+  if (recoveryFailed) return reject("recovery_requires_home");
+  if (motionFaults()) return reject("step_timing_fault");
+  if (motionLimitTrip()) return reject("limit_switch");
+  if (!homed) return reject("not_homed");
+  if (!d["x_mm"].is<float>() || !d["y_mm"].is<float>()) return reject("missing_xy");
   Vec2 goal = {d["x_mm"].as<float>(), d["y_mm"].as<float>()};
   float speed = (d["v_mm_ms"] | 0.0f) * 1e3f;  // mm/s
   float heading = d["angle_rad"] | 0.0f;
@@ -128,7 +143,7 @@ static void cmdMove(JsonDocument &d, long id, uint64_t rxUs) {
   if (!d["min_y_mm"].isNull()) {
     const float floor=d["min_y_mm"].as<float>();
     if (!d["min_y_mm"].is<float>() || !isfinite(floor) || floor<lim.yMin || floor>=lim.yMax)
-      return reply(id, "ERROR", "invalid_move_y_floor");
+      return reject("invalid_move_y_floor");
     moveLimits.yMin=floor;
     moveLimits.strictYMin=true;
   }
@@ -138,18 +153,24 @@ static void cmdMove(JsonDocument &d, long id, uint64_t rxUs) {
   float T = 0;
   if (tMs > 0) {
     T = tMs * 1e-3f - (start - rxUs) * 1e-6f;
-    if (T <= 0) return reply(id, "ERROR", "too_late");
+    if (T <= 0) return reject("too_late");
   }
   Trajectory tr = {};
   PlanResult r = planMove(p0, v0, goal, vGoal, T, moveLimits, &tr);
-  if (r != PLAN_OK) return reply(id, "ERROR", planResultName(r));
+  if (r != PLAN_OK) return reject(planResultName(r));
   activeYFloor=moveLimits.strictYMin ? moveLimits.yMin : NAN;
   commit(tr, start, id);
+  #ifdef COREXY_BENCH_MOVE_DECISION
+  uint32_t elapsedUs = uint32_t(time_us_64() - rxUs);
+  #endif
 
   JsonDocument out;
   out["id"] = id;
   out["status"] = "ACCEPTED";
   out["t_ms"] = round2((start - rxUs) * 1e-3f + tr.arriveS * 1e3f);  // planned arrival
+  #ifdef COREXY_BENCH_MOVE_DECISION
+  out["decision_elapsed_us"] = elapsedUs;
+  #endif
   if (d["trace_trajectory"] | false) {
     JsonObject trace = out["trajectory"].to<JsonObject>();
     trace["version"] = 1;
@@ -251,6 +272,9 @@ static void cmdConfig(long id) {
   JsonDocument d;
   if (id >= 0) d["id"] = id;
   d["status"] = "CONFIG";
+  #ifdef COREXY_BENCH_MOVE_DECISION
+  d["move_decision_timing"] = true;
+  #endif
   #ifdef COREXY_TEXT_DEMO
   d["firmware"]="corexy_pico";
   #else
@@ -519,11 +543,12 @@ static void handleLine(const char *s, uint64_t rxUs) {
     return reply(id, "ACCEPTED");
   }
 
+  if (!strcmp(cmd, "MOVE")) return cmdMove(d, id, rxUs);
+
   if (homeBusy() && strcmp(cmd,"STOP") && strcmp(cmd,"STATE") && strcmp(cmd,"SWITCHES") && strcmp(cmd,"CONFIG") && strcmp(cmd,"STREAM"))
     return reply(id,"ERROR","homing_busy");
 
-  if      (!strcmp(cmd, "MOVE"))    cmdMove(d, id, rxUs);
-  else if (!strcmp(cmd, "HOME"))    cmdHome(id);
+  if      (!strcmp(cmd, "HOME"))    cmdHome(id);
   else if (!strcmp(cmd, "SWITCHES")) cmdSwitches(id);
   else if (!strcmp(cmd, "STOP"))    cmdStop(id, d["preserve_limit_recovery"] | false);
   else if (!strcmp(cmd, "SET_POS")) cmdSetPos(d, id);

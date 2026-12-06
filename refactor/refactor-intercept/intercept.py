@@ -6,6 +6,7 @@ from itertools import count
 import json
 import math
 from pathlib import Path
+import signal
 import sys
 import time
 
@@ -36,6 +37,15 @@ STALL_RECOVERY_HOLD_S = .25
 
 class CameraFault(RuntimeError):
     pass
+
+
+class RehomeRequested(MotionFault):
+    pass
+
+
+def check_rehome_request(args):
+    if getattr(args, 'rehome_requested', False):
+        raise RehomeRequested('Re-home requested from the touchscreen')
 
 
 def read_frame(camera, divisor):
@@ -167,8 +177,10 @@ def run_trials(args, policy, execution, camera, profile, settings, controller, e
         if controller:
             if stop_on_win and controller.game_over:
                 return
+            check_rehome_request(args)
             controller.heartbeat()
         frame = read_frame(camera, args.downsample)
+        check_rehome_request(args)
         if score:
             score.tick(time.monotonic())
         now, received = time.monotonic(), camera.received
@@ -255,6 +267,7 @@ def run_trials(args, policy, execution, camera, profile, settings, controller, e
         now = time.monotonic()
         if now-received > camera.max_age_s:
             raise CameraFault('Puck observation became stale during processing')
+        check_rehome_request(args)
         if args.continuous_play:
             if goal_sweep:
                 ready = goal_sweep.observe(reading.get('goal_puck_xy_m'), reading['puck_xy_m'], received)
@@ -428,6 +441,7 @@ def run_trials(args, policy, execution, camera, profile, settings, controller, e
                                     next_planning_notice = finished + 1.
                                 continue
                             finished = time.monotonic()
+                            check_rehome_request(args)
                             log_deterministic_decision(decision, play, controller, args, now, received,
                                                        finished, measured_puck, emit, fresh_until=fresh_until,
                                                        on_request=stall.request if stall else None)
@@ -473,6 +487,7 @@ def run_trials(args, policy, execution, camera, profile, settings, controller, e
                             trace['queue_requested_monotonic_s'] = time.monotonic()
                     queued = False
                     if controller and 'timing_skipped' not in timing:
+                        check_rehome_request(args)
                         if stall:
                             stall.request(target[:2] if policy.is_2d else (target, execution['defense_y']),
                                           received)
@@ -558,6 +573,7 @@ class Diagnostics:
         'ready', 'trial_aborted', 'motion_fault', 'motion_paused', 'stop_failed',
         'waiting_for_pico_usb', 'pico_usb_lost', 'pico_usb_restored', 'session_failed',
         'resuming_after_limit_backoff',
+        'manual_rehome_available', 'manual_rehome_started', 'manual_rehome_complete',
         'pico_reconnect_uptime',
         'automatic_rehome', 'automatic_rehome_complete', 'puck_search_started',
         'puck_search_reacquired', 'score_source_error', 'trial_score', 'deterministic_plan_skipped',
@@ -952,9 +968,20 @@ def rehome_after_reset(client, workspace, settings, deadline, emit):
     emit('automatic_rehome_complete', state=state)
 
 
-def paused(emit, error):
-    emit('motion_paused', reason=str(error), action='Inspect the reported fault and press Ctrl+C to exit')
-    while True:
+def manual_rehome(client, workspace, motors, home_cfg, emit):
+    emit('manual_rehome_started')
+    client.ser.timeout = .1
+    movement.disable_stream(client)
+    client.stop()
+    movement.wait_stopped(client, motors['recovery_timeout_s'])
+    homing.home(client, workspace, home_cfg, lambda reply: emit('home_status', reply=reply))
+    client.limit_recovery_seen = False
+
+
+def paused(emit, error, args=None):
+    emit('motion_paused', reason=str(error), can_rehome=args is not None,
+         action='Inspect the reported fault before continuing')
+    while not getattr(args, 'rehome_requested', False):
         time.sleep(.25)
 
 
@@ -1035,10 +1062,13 @@ def run(args, policy, vision_cfg, motors, home_cfg, limits, emit, score_journal=
              camera_intercept_timing=args.camera_intercept_timing,
              visible_return_y_mm=args.visible_return_y_mm,
              **({'deterministic_table': policy.table._asdict()} if isinstance(policy, Deterministic) else {}))
+        if client and hasattr(args, 'rehome_requested'):
+            emit('manual_rehome_available')
         if args.seconds:
             deadline = time.monotonic() + args.seconds
         while time.monotonic() < deadline:
             try:
+                check_rehome_request(args)
                 segment = None
                 if recorder is not None:
                     segment = next(video_segments)
@@ -1061,6 +1091,7 @@ def run(args, policy, vision_cfg, motors, home_cfg, limits, emit, score_journal=
                 emit('trial_aborted', reason=str(error))
                 try:
                     backed_off_state = None
+                    requested_home = False
                     previous_uptime_ms = previous_received_at = None
                     if controller:
                         controller.close()
@@ -1073,7 +1104,12 @@ def run(args, policy, vision_cfg, motors, home_cfg, limits, emit, score_journal=
                         controller = None
                     if client:
                         try:
-                            backed_off_state = prepare_recovery(client, workspace, motors)
+                            if getattr(args, 'rehome_requested', False):
+                                args.rehome_requested = False
+                                requested_home = True
+                                manual_rehome(client, workspace, motors, home_cfg, emit)
+                            else:
+                                backed_off_state = prepare_recovery(client, workspace, motors)
                         except OSError as serial_error:
                             if not movement.usb_unavailable(serial_error):
                                 raise
@@ -1119,6 +1155,14 @@ def run(args, policy, vision_cfg, motors, home_cfg, limits, emit, score_journal=
                         if finish_if_won(args, client, motors, update):
                             return
                         try:
+                            if not requested_home and getattr(args, 'rehome_requested', False):
+                                args.rehome_requested = False
+                                requested_home = True
+                                backed_off_state = None
+                                manual_rehome(client, workspace, motors, home_cfg, emit)
+                                update = sync_scoreboard(client, firmware, emit, score_journal)
+                                if finish_if_won(args, client, motors, update):
+                                    return
                             floor = execution.get('min_motion_y_mm')
                             if (args.continuous_play and policy.is_2d and backed_off_state
                                     and (floor is None or backed_off_state['y_mm'] >= floor)):
@@ -1135,9 +1179,12 @@ def run(args, policy, vision_cfg, motors, home_cfg, limits, emit, score_journal=
                                                 connection_generation=next(generations),
                                                 stop_on_win=args.scoreboard_game)
                         controller.start()
+                    if requested_home:
+                        emit('manual_rehome_complete')
                     emit('ready_for_next_trial', recovered_from=str(error))
                 except Exception as recovery_error:
-                    paused(emit, recovery_error)
+                    paused(emit, recovery_error,
+                           args if client and hasattr(args, 'rehome_requested') else None)
     except KeyboardInterrupt:
         aborted = True
         raise
@@ -1178,6 +1225,7 @@ def run(args, policy, vision_cfg, motors, home_cfg, limits, emit, score_journal=
 def main():
     args = parse_args()
     diagnostics = None
+    previous_rehome_handler = None
     try:
         policy, camera, motors, home = configure(args)
         limits = movement.motion_limits(policy.meta) if args.execute else None
@@ -1188,6 +1236,13 @@ def main():
                                   interface=policy.meta['interface'])), flush=True)
             return 0
         diagnostics = Diagnostics(args.log, args.print_decisions, args.paddle_only)
+        if args.scoreboard_game and hasattr(signal, 'SIGUSR1'):
+            args.rehome_requested = False
+
+            def request_rehome(_signum, _frame):
+                args.rehome_requested = True
+
+            previous_rehome_handler = signal.signal(signal.SIGUSR1, request_rehome)
         run(args, policy, camera, motors, home, limits, diagnostics.emit, diagnostics.score_journal)
         diagnostics.emit('session_complete', move_rejections=dict(diagnostics.rejections))
         return 0
@@ -1202,6 +1257,8 @@ def main():
             print(f'Interception failed: {error}', file=sys.stderr)
         return 1
     finally:
+        if previous_rehome_handler is not None:
+            signal.signal(signal.SIGUSR1, previous_rehome_handler)
         if diagnostics:
             diagnostics.close()
 
