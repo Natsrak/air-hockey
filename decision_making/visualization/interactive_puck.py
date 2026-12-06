@@ -8,10 +8,11 @@ import mujoco
 import numpy as np
 
 from decision_making.hardware.observations import PositionHistory
+from decision_making.rl.bank_goals import BANK_GOAL_REWARD
 from decision_making.rl.match_2d_env import Match2DEnv
 from decision_making.rl.return_2d_env import Return2DEnv
 from decision_making.rl.corner_starts import START_TYPES
-from decision_making.rl.self_play_env import AttackSelfPlayEnv, CornerSelfPlayEnv
+from decision_making.rl.self_play_env import AttackSelfPlayEnv, Campaign5SelfPlayEnv, CornerSelfPlayEnv
 from decision_making.rl.two_mallet_table import TwoMalletTable, puck_spawn_position, slow_serve
 
 
@@ -315,10 +316,15 @@ class LiveTrainingTable:
     learner_color = (.12, .85, .75, 1.)
     opponent_color = (.96, .38, .27, 1.)
 
-    def __init__(self, agent, env, seed, opponent_agent, opponent_env, *, campaign4=False):
-        env_class = AttackSelfPlayEnv if campaign4 else CornerSelfPlayEnv
+    def __init__(self, agent, env, seed, opponent_agent, opponent_env, *, campaign4=False,
+                 campaign5=False):
+        env_class = (Campaign5SelfPlayEnv if campaign5 else
+                     AttackSelfPlayEnv if campaign4 else CornerSelfPlayEnv)
+        self.show_hit_rewards = campaign4 or campaign5
+        options = {'varied_starts': True} if campaign5 else {}
+        self.env = env_class(agent, env.training_config, opponent_agent,
+                             opponent_env.training_config, **options)
         self.start_types = ('serve',) if campaign4 else START_TYPES
-        self.env = env_class(agent, env.training_config, opponent_agent, opponent_env.training_config)
         self.drags = [PuckDrag(table.physics) for table in self.env.tables]
         for far, table in enumerate(self.env.tables):
             model = table.physics.model
@@ -356,7 +362,12 @@ class LiveTrainingTable:
             self.score['learner' if outcome == 'scored' else 'opponent'] += 1
         name = {'stall': 'Learner stall', 'opponent_stall': 'Opponent stall',
                 'scored': 'Goal scored', 'conceded': 'Goal conceded', 'timeout': 'Time limit'}[outcome]
+        if outcome == 'scored' and self.env.goal_reward == BANK_GOAL_REWARD:
+            name = 'Bank goal'
         self.previous = f'{name} ({self.reward:+.2f})'
+        if self.show_hit_rewards:
+            self.previous += (f' | Goal {self.env.goal_reward:+.2f}'
+                              f'  Aim {self.env.aim_reward:+.2f}  Speed {self.env.speed_reward:+.2f}')
         self.reset()
 
     def display(self):
@@ -365,6 +376,14 @@ class LiveTrainingTable:
         labels = 'Learner (teal)\nOpponent (coral)\nStart\nRally | Reward'
         values = (f"{self.score['learner']}\n{self.score['opponent']}\n{start}"
                   f"\n{self.physics.data.time:.1f}s | {self.reward:+.2f}")
+        if self.show_hit_rewards:
+            labels += '\nRally hit bonuses\nLast learner hit'
+            values += f'\nAim {self.env.aim_reward:+.2f} | Speed {self.env.speed_reward:+.2f}'
+            if self.env.last_hit is None:
+                values += '\n-'
+            else:
+                vy, aim, speed = self.env.last_hit
+                values += f'\n{vy:+.2f} m/s forward | Aim {aim:+.2f} | Speed {speed:+.2f}'
         return labels, values
 
     def paint_rink(self, scene):
@@ -422,11 +441,11 @@ class TableView:
         return self.camera.lookat[:2] + relative * self.extent
 
 
-def self_play_viewports(framebuffer, window_size):
+def self_play_viewports(framebuffer, window_size, *, show_hit_rewards=False):
     width, height = framebuffer
     scale = height / max(1, window_size[1])
     gutter = min(width // 8, height // 10, max(1, round(12 * scale)))
-    header = min(height // 3, round(98 * scale))
+    header = min(height // 3, round((142 if show_hit_rewards else 98) * scale))
     footer = min(height // 4, round(72 * scale))
     return (mujoco.MjrRect(gutter, footer, width - 2 * gutter, height - header - footer),
             mujoco.MjrRect(gutter, height - header, width - 2 * gutter, header),
@@ -441,14 +460,74 @@ def rink_pointer(view, cursor, window_size, framebuffer, viewport):
     return view.pointer((x - viewport.left, y - top), (viewport.width, viewport.height))
 
 
+class LiveCampaign5Feed:
+    """Pause at the exact training reset and run the shared feed environment."""
+
+    start_types = (None, 'left_bank', 'right_bank', 'direct')
+
+    def __init__(self, agent, env, seed):
+        self.agent, self.env, self.seed = agent, env, seed
+        self.physics = env.physics
+        self.puck = PuckDrag(self.physics)
+        self.kind = None
+        self.step_seconds = env.dt * env.frame_skip
+        self.reset()
+
+    def reset(self, advance=False):
+        self.puck.cancel()
+        self.seed += int(advance)
+        self.observation, self.info = self.env.reset(seed=self.seed, options={'shot_type': self.kind})
+        self.start_depth = self.info['state']['mallet_y']
+        self.paused, self.finished = True, False
+        self.reward = 0.
+
+    def step(self):
+        if self.paused or self.finished or self.puck.held:
+            return
+        self.observation, reward, ended, truncated, self.info = self.env.step(
+            self.agent.predict(self.observation))
+        self.reward += reward
+        self.finished = ended or truncated
+
+    def display(self):
+        shot = self.info['shot']
+        state = self.info['state']
+        state_label = self.info['outcome'] or ('Paused' if self.paused else 'Running')
+        records = self.info['shot_results']
+        labels = '0 Mix   1 Left bank   2 Right bank   3 Direct\nSpace Play/pause   N Next seed   R Replay\nDrag and release the puck'
+        values = (f"{shot['shot_type']} | seed {self.seed}\n"
+                  f"{shot['launch_speed']:.2f} m/s | {shot['launch_angle_deg']:+.0f} deg"
+                  f" | start depth {self.start_depth:.3f} m\n"
+                  f"{state_label} | {state['time']:.2f}s | reward {self.reward:+.2f}")
+        if records and records[0].get('outgoing_vy') is not None:
+            contact = records[0]
+            speed_bonus = contact['forward_speed_bonus']
+            aim_bonus = contact['first_contact_bonus'] - speed_bonus
+            bonus_label = 'Bank bonuses (preview)' if self.env.specialist else 'Hit bonuses'
+            labels += '\nFirst hit'
+            values += (f"\nForward {contact['outgoing_vy']:+.2f} m/s"
+                       f" | {bonus_label}: speed {speed_bonus:+.2f}, aim {aim_bonus:+.2f}")
+            if 'rollout_goal_reward' in contact:
+                labels += '\nPuck rollout'
+                result = ('Own goal' if contact['rollout_goal'] == 'robot' else
+                          'No goal' if contact['rollout_goal'] is None else
+                          'Bank goal' if contact['rollout_banked'] else 'Direct goal')
+                values += f"\n{result} | {contact['rollout_goal_reward']:+.2f}"
+        return labels, values
+
+
 def run_interactive(agent, env, *, seed, speed, interactive_mallet=False,
-                    opponent_agent=None, opponent_env=None, campaign4=False):
+                    opponent_agent=None, opponent_env=None, campaign4=False, campaign5=False,
+                    campaign5_feed=False):
     """Own the GLFW window and advance physics at the saved simulation timestep."""
     import glfw
 
     self_play = opponent_agent is not None
     if self_play:
-        live = LiveTrainingTable(agent, env, seed, opponent_agent, opponent_env, campaign4=campaign4)
+        live = LiveTrainingTable(agent, env, seed, opponent_agent, opponent_env,
+                                 campaign4=campaign4, campaign5=campaign5)
+    elif campaign5_feed:
+        live = LiveCampaign5Feed(agent, env, seed)
     elif interactive_mallet:
         live = LiveTwoMalletTable(agent, env, seed)
     else:
@@ -469,7 +548,8 @@ def run_interactive(agent, env, *, seed, speed, interactive_mallet=False,
             _, _, available_width, available_height = glfw.get_monitor_workarea(monitor)
             width = min(width, available_width)
             height = min(height, available_height - 36)
-        title = ('Self-play' if opponent_agent is not None else
+        title = ('Campaign 5 feed preview' if campaign5_feed else
+                 'Self-play' if opponent_agent is not None else
                  'Interactive opponent mallet' if interactive_mallet else 'Interactive puck')
         window = glfw.create_window(width, height, f'MuJoCo | {title}', None, None)
         if not window:
@@ -480,7 +560,7 @@ def run_interactive(agent, env, *, seed, speed, interactive_mallet=False,
         glfw.swap_interval(1)
         puck = live.puck
         model, data = live.physics.model, live.physics.data
-        dt = float(model.opt.timestep)
+        dt = live.step_seconds if campaign5_feed else float(model.opt.timestep)
         # Keep the puck visible against both the table and the dark goal runout.
         if not self_play:
             model.geom('puck_visual').rgba[:3] = (.96, .40, .06)
@@ -493,7 +573,8 @@ def run_interactive(agent, env, *, seed, speed, interactive_mallet=False,
             framebuffer = glfw.get_framebuffer_size(window)
             window_size = glfw.get_window_size(window)
             if self_play:
-                viewport, _, _ = self_play_viewports(framebuffer, window_size)
+                viewport, _, _ = self_play_viewports(framebuffer, window_size,
+                                                      show_hit_rewards=live.show_hit_rewards)
                 view.fit((viewport.width, viewport.height))
                 return rink_pointer(view, cursor, window_size, framebuffer, viewport)
             view.fit(framebuffer)
@@ -510,6 +591,9 @@ def run_interactive(agent, env, *, seed, speed, interactive_mallet=False,
                 drag.press(point, time.monotonic())
             elif action == glfw.RELEASE:
                 drag.release(point, time.monotonic())
+                if campaign5_feed:
+                    live.env.puck_history = PositionHistory()
+                    live.observation = live.env._observation()
 
         def motion(_window, x, y):
             point = pointer((x, y))
@@ -529,6 +613,18 @@ def run_interactive(agent, env, *, seed, speed, interactive_mallet=False,
                 return
             if interactive_mallet and key == glfw.KEY_M:
                 live.toggle_drag()
+            if campaign5_feed:
+                if glfw.KEY_0 <= key <= glfw.KEY_3:
+                    live.kind = live.start_types[key - glfw.KEY_0]
+                    live.reset()
+                elif key == glfw.KEY_N:
+                    live.reset(advance=True)
+                elif key == glfw.KEY_R:
+                    live.reset()
+                elif key in (glfw.KEY_SPACE, glfw.KEY_P):
+                    live.paused = not live.paused
+                elif key == glfw.KEY_Q:
+                    glfw.set_window_should_close(window, True)
             if self_play:
                 if glfw.KEY_1 <= key < glfw.KEY_1 + len(live.start_types):
                     live.reset(start=live.start_types[key - glfw.KEY_1], learner_far=live.far)
@@ -563,7 +659,8 @@ def run_interactive(agent, env, *, seed, speed, interactive_mallet=False,
             viewport = mujoco.MjrRect(0, 0, width, height)
             if self_play:
                 mujoco.mjr_rectangle(viewport, .055, .083, .107, 1.)
-                viewport, header, footer = self_play_viewports((width, height), glfw.get_window_size(window))
+                viewport, header, footer = self_play_viewports(
+                    (width, height), glfw.get_window_size(window), show_hit_rewards=live.show_hit_rewards)
             view.fit((viewport.width, viewport.height))
             model, data = live.physics.model, live.physics.data
             mujoco.mjv_updateScene(model, data, options, None, view.camera,
@@ -576,9 +673,13 @@ def run_interactive(agent, env, *, seed, speed, interactive_mallet=False,
                 font, position = mujoco.mjtFont.mjFONT_NORMAL, mujoco.mjtGridPos.mjGRID_TOPLEFT
                 mujoco.mjr_overlay(font, position, header, *live.display(), context)
                 previous_rally = f'Previous: {live.previous}' if live.previous else 'Drag and release the puck'
-                starts = '1 Wide serve' if campaign4 else '1 Wide serve   2 Side rail   3 End rail   4 Stationary'
+                starts = ('1 Wide serve' if campaign4 else
+                          '1 Wide serve   2 Side rail   3 End rail   4 Stationary')
                 controls = f'{previous_rally}\n{starts}\nN Next rally   Tab Switch ends'
                 mujoco.mjr_overlay(font, position, footer, controls, '', context)
+            elif campaign5_feed:
+                mujoco.mjr_overlay(mujoco.mjtFont.mjFONT_NORMAL, mujoco.mjtGridPos.mjGRID_TOPLEFT,
+                                   viewport, *live.display(), context)
             else:
                 controls = ('Press and drag the puck\nRelease to throw' if not interactive_mallet or drag is puck else
                             'Press and drag the blue mallet to strike\nRelease to flick')

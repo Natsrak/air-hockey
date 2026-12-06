@@ -6,16 +6,19 @@ import torch
 from .rollout_buffer import Transition
 
 
-def _worker(connection, config, seed, completed_steps):
+def _worker(connection, config, seed, completed_steps, env_factory=None):
     env = None
     try:
         torch.set_num_threads(1)
-        from .train_ppo import make_env
-        env = make_env(config)
-        track_modes = 'serve_curriculum' in config['environment_kwargs']
+        use_default_env = env_factory is None
+        if use_default_env:
+            from .train_ppo import make_env
+            env_factory = make_env
+        env = env_factory(config)
+        track_modes = use_default_env and 'serve_curriculum' in config['environment_kwargs']
         if track_modes:
             env.training_step = completed_steps
-        if 'curriculum' in config:
+        if use_default_env and 'curriculum' in config:
             from .curriculum import apply
             apply(env, config['curriculum'], completed_steps)
         connection.send(('ok', env.reset(seed=seed)[0]))
@@ -46,11 +49,11 @@ def _worker(connection, config, seed, completed_steps):
 
 
 class RolloutWorkers:
-    def __init__(self, config, count, completed_steps=0):
+    def __init__(self, config, count, completed_steps=0, *, env_factory=None):
         context = mp.get_context('spawn')
         self.connections, self.processes = [], []
         self.completed_steps = completed_steps
-        self.track_modes = 'serve_curriculum' in config['environment_kwargs']
+        self.track_modes = env_factory is None and 'serve_curriculum' in config['environment_kwargs']
         self.mode_counts = {mode: dict(attempts=0, transitions=0) for mode in ('practice','live')}
         self.placement_counts = {}
         self.late_counts = {k: v.copy() for k,v in self.mode_counts.items()}
@@ -59,7 +62,10 @@ class RolloutWorkers:
         try:
             for i in range(count):
                 parent, child = context.Pipe()
-                process = context.Process(target=_worker, args=(child, config, (config['seed']+i) % 2**32, completed_steps))
+                process = context.Process(
+                    target=_worker,
+                    args=(child, config, (config['seed']+i) % 2**32, completed_steps, env_factory),
+                )
                 process.start()
                 child.close()
                 self.connections.append(parent)
@@ -129,6 +135,7 @@ class RolloutWorkers:
                 if terminated or truncated:
                     completed.append(dict(return_=self.returns[i], length=int(self.lengths[i]),
                                           success=bool(info.get('is_success', False)),
+                                          outcome=info.get('outcome'),
                                           curriculum_phase=info.get('curriculum_phase'),
                                           opponent_speed=info.get('opponent_speed'), opponent_acceleration=info.get('opponent_acceleration'),
                                           contacted=bool(info.get('contacted',info.get('is_success',False))),

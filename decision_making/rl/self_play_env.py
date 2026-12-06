@@ -2,7 +2,8 @@
 import gymnasium as gym
 import numpy as np
 
-from .corner_starts import CornerStarts
+from .bank_goals import BANK_GOAL_REWARD, SIDE_RAILS, puck_contact_partners
+from .corner_starts import CornerStarts, START_TYPES, START_WEIGHTS
 from .interception_2d_env import goal_alignment
 from .train_ppo import make_env
 from .two_mallet_table import TwoMalletTable, slow_serve
@@ -98,6 +99,8 @@ class SelfPlayEnv(gym.Env):
         else:
             self.goal_mouth = self.physics.goal_puck_center_bounds('rail_end_pos')
         self.contacts = 0
+        self.last_hit = None
+        self.aim_reward = self.speed_reward = self.goal_reward = 0.
         self.contact_active = self.pending_aim = self.pending_speed = False
         self.finished = False
         return self.observation(), {'learner_far': far, 'serve_far': serve_far}
@@ -143,7 +146,8 @@ class SelfPlayEnv(gym.Env):
         if scorer is not None:
             scored = scorer == self.learner_score_side
             outcome = 'scored' if scored else 'conceded'
-            reward += 10. if scored else -10.
+            self.goal_reward = self.scoring_reward() if scored else -10.
+            reward += self.goal_reward
         else:
             learner_stall, opponent_stall = self.stalls()
             if learner_stall:
@@ -155,6 +159,9 @@ class SelfPlayEnv(gym.Env):
                 outcome = 'timeout'
         self.finished = outcome is not None
         return reward, outcome
+
+    def scoring_reward(self):
+        return 10.
 
     def stall_seconds(self, state, mx, my, corner):
         dt = self.table.dt
@@ -181,11 +188,15 @@ class SelfPlayEnv(gym.Env):
                 px_local, py_local = 2 * self.mid_x - px, 2 * self.mid_y - py
             else:
                 px_local, py_local = px, py
+            aim = 0.
             if self.pending_aim and vy > 0.:
                 projected = px_local + (self.length - py_local) * vx / vy
-                reward += self.aim_cap * goal_alignment(projected, self.goal_mouth)
-            if self.pending_speed:
-                reward += forward_speed_bonus(vy, self.speed_cap)
+                aim = self.aim_cap * goal_alignment(projected, self.goal_mouth)
+            speed = forward_speed_bonus(vy, self.speed_cap) if self.pending_speed else 0.
+            self.last_hit = (vy, aim, speed)
+            self.aim_reward += aim
+            self.speed_reward += speed
+            reward += aim + speed
             self.pending_aim = self.pending_speed = False
 
         contact = wall = False
@@ -273,9 +284,10 @@ class AttackSelfPlayEnv(SelfPlayEnv):
     aim_cap = 2.
     speed_cap = 3.
     rally_seconds = 15.
+    start_types = ('serve',)
 
     def reset(self, *, seed=None, options=None):
-        if (options or {}).get('start') not in (None, 'serve'):
+        if (options or {}).get('start') not in (None, *self.start_types):
             raise ValueError('Campaign 4 self-play uses wide serves only')
         obs, info = super().reset(seed=seed, options=options)
         return obs, dict(info, start='serve')
@@ -285,3 +297,63 @@ class AttackSelfPlayEnv(SelfPlayEnv):
 
     def stalls(self):
         return False, False
+
+
+class Campaign5SelfPlayEnv(AttackSelfPlayEnv):
+    """Mirror serves and reward bank goals by the learner."""
+
+    def __init__(self, learner, config, opponent, opponent_config, *, varied_starts=False):
+        super().__init__(learner, config, opponent, opponent_config)
+        self.varied_starts = varied_starts
+        if varied_starts:
+            self.start_types = START_TYPES
+            self.start_samplers = (
+                CornerStarts(self.tables[0].physics, self.tables[0].robot.side),
+                CornerStarts(self.tables[1].physics, self.tables[1].opponent.side),
+            )
+
+    def reset(self, *, seed=None, options=None):
+        obs, info = super().reset(seed=seed, options=options)
+        self.side_rails = {self.physics.model.geom(name).id for name in SIDE_RAILS}
+        other = 'mallet' if info['learner_far'] else 'opponent'
+        self.other_mallet_geom = self.physics.model.geom(f'{other}_geom').id
+        self.rail_contacts = set()
+        self.learner_touched = self.learner_banked = False
+        return obs, dict(info, start=self.start_kind)
+
+    def shaping(self, state):
+        contacts_before = self.contacts
+        reward = super().shaping(state)
+        partners = puck_contact_partners(self.physics, self.puck_geom)
+        rails = partners & self.side_rails
+        if self.other_mallet_geom in partners:
+            self.learner_touched = self.learner_banked = False
+        elif self.contacts > contacts_before:
+            self.learner_touched, self.learner_banked = True, False
+        elif self.learner_touched and self.mallet_geom not in partners:
+            self.learner_banked |= bool(rails - self.rail_contacts)
+        self.rail_contacts = rails
+        return reward
+
+    def scoring_reward(self):
+        return BANK_GOAL_REWARD if self.learner_banked else super().scoring_reward()
+
+    def spawn(self, serve_far, options):
+        self.start_kind = options.get('start')
+        if self.start_kind is None:
+            self.start_kind = (str(self.np_random.choice(START_TYPES, p=START_WEIGHTS))
+                               if self.varied_starts else 'serve')
+        if self.start_kind != 'serve':
+            sampler = self.start_samplers[self.controller.side.opposite]
+            position, velocity, _ = sampler.sample(
+                self.np_random, serve_far, kind=self.start_kind,
+                right=options.get('corner_right'), band=options.get('speed_band'))
+            self.table.set_puck(position, velocity)
+            return
+        position, velocity = slow_serve(self.physics, self.np_random, 1.)
+        if self.varied_starts:
+            velocity *= self.np_random.uniform(1., 4.)
+        if serve_far:
+            center = self.physics.model.geom('table').pos[:2]
+            position, velocity = 2. * center - position, -velocity
+        self.table.set_puck(position, velocity)
