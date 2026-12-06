@@ -59,11 +59,11 @@ def opening_options(row, far, shot):
                 goal_x=row['goal_x'], stroke=Stroke(**row['stroke']))
 
 
-def tune_opening(env, rng, phase, shot, far, region):
+def tune_opening(env, rng, phase, shot, far, region, *, profile=None, arrival_band=None):
     position = env.opening_position(rng, shot)
     low, high = target_window(env, far, region)
     goal_x = float(rng.uniform(low, high))
-    profile = stroke_for(phase, shot)
+    profile = profile or stroke_for(phase, shot)
     seeds = rng.integers(2**32, size=4)
     if shot == 'direct':
         aims = ((goal_x + offset, 1.) for offset in (0., -.01, .01, -.025, .025))
@@ -74,12 +74,18 @@ def tune_opening(env, rng, phase, shot, far, region):
         stroke = replace(profile, bank_scale=float(scale))
         options = dict(learner_far=far, shot=shot, stroke=stroke, opening=position, goal_x=aim)
         valid = []
-        for index, seed in enumerate(seeds):
+        for seed in seeds:
             result = simulate_opening(env, np.random.default_rng(seed), options)
-            if (result is not None and low <= result['crossing_x'] <= high
-                    and (phase != 3 or shot == 'direct' or result['arrival_speed'] >= 3.5)):
+            if result is None or not low <= result['crossing_x'] <= high:
+                break
+            speed = result['arrival_speed']
+            if arrival_band is not None:
+                eligible = in_arrival_band(speed, arrival_band)
+            else:
+                eligible = phase != 3 or shot == 'direct' or speed >= 3.5
+            if eligible:
                 valid.append(result)
-            if index + 1 - len(valid) > 0:
+            else:
                 break
         if len(valid) == len(seeds):
             return dict(opening=list(position), goal_x=aim, stroke=stroke.as_dict(),
@@ -88,13 +94,19 @@ def tune_opening(env, rng, phase, shot, far, region):
     return None
 
 
-def catalog(env, rng, phase, shot, size):
+def in_arrival_band(speed, band):
+    low, high, include_upper = band
+    return speed is not None and low <= speed and (speed < high or (include_upper and speed == high))
+
+
+def catalog(env, rng, phase, shot, size, *, profile=None, arrival_band=None):
     result = {}
     env.set_phase(phase)
     for far in (False, True):
         rows = result[str(int(far))] = []
         for _ in range(12 * size):
-            calibrated = tune_opening(env, rng, phase, shot, far, len(rows) % 3)
+            calibrated = tune_opening(env, rng, phase, shot, far, len(rows) % 3,
+                                      profile=profile, arrival_band=arrival_band)
             if calibrated is not None:
                 rows.append(calibrated)
             if len(rows) == size:

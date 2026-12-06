@@ -4,7 +4,7 @@ set -euo pipefail
 stage=${1:?Usage: submit_human_scripted.sh pilot OUTPUT INPUTS, dispatch OUTPUT, or train OUTPUT}
 output=$(realpath -m "${2:?Specify the run output directory}")
 export PYTHON=${PYTHON:?Set PYTHON to the cluster runtime}
-export SCRIPTED_CAMPAIGN_MODULE=decision_making.rl.train_human_scripted
+export SCRIPTED_CAMPAIGN_MODULE=${SCRIPTED_CAMPAIGN_MODULE:-decision_making.rl.train_human_scripted}
 batch=decision_making/cluster/scripted_curriculum.sbatch
 ledger="$output/jobs.tsv"
 
@@ -49,14 +49,20 @@ dispatch() {
 
 case "$stage" in
     pilot)
-        inputs=$(realpath "${3:?Specify the checkpoint and previous manifest directory}")
+        inputs=$(realpath "${3:?Specify the campaign input directory}")
         mkdir "$output"
         mkdir "$output/logs"
         prepare=$(submit prepare '' '' --inputs "$inputs")
-        catalog=$(submit catalog 0-7 "$prepare")
-        pace=$(submit pace 0-2 "$prepare")
-        feeds=$(submit feeds 0-15 "$prepare")
-        freeze=$(submit freeze '' "$catalog:$pace:$feeds")
+        if [[ $SCRIPTED_CAMPAIGN_MODULE == decision_making.rl.train_jonah_banks ]]; then
+            catalog=$(submit catalog 0-11 "$prepare")
+            feeds=$(submit feeds 0-31 "$prepare")
+            freeze=$(submit freeze '' "$catalog:$feeds")
+        else
+            catalog=$(submit catalog 0-7 "$prepare")
+            pace=$(submit pace 0-2 "$prepare")
+            feeds=$(submit feeds 0-15 "$prepare")
+            freeze=$(submit freeze '' "$catalog:$pace:$feeds")
+        fi
         printf 'Pilot report job %s\n' "$freeze"
         dispatch
         ;;

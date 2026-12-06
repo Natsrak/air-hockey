@@ -103,7 +103,7 @@ def physical_attempt(env, rng, far, shot, profile, region, *, opening=None, goal
     return None
 
 
-def controlled_attempt(env, rng, far, shot, region, *, arrival_range=None):
+def controlled_attempt(env, rng, far, shot, region, *, arrival_range=None, launch_range=None):
     model = env.tables[far].physics.model
     width, length = 2 * model.geom('table').size[:2]
     radius = model.geom('puck_geom').size[0]
@@ -113,7 +113,7 @@ def controlled_attempt(env, rng, far, shot, region, *, arrival_range=None):
         if shot == 'right_bank':
             x = width - x
         position = (float(x), float(rng.uniform(.25, .37)))
-        speed = rng.uniform(5.4, 7.6) if arrival_range else rng.uniform(3., 4.)
+        speed = rng.uniform(*(launch_range or ((5.4, 7.6) if arrival_range else (3., 4.))))
         goal_x = rng.uniform(low, high)
         for scale in (3.8, 3.4, 4.2, 3., 4.6, 2.6, 5., 5.4):
             velocity = speed * heading(position, goal_x, width, length, radius, shot, scale)

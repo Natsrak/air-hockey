@@ -35,6 +35,9 @@ class SelfPlayEnv(gym.Env):
     corner_rate = .10
     stall_rate = .10
     terminal_stall_cost = 0.
+    aim_cap = .20
+    speed_cap = 0.
+    rally_seconds = 10.
 
     def __init__(self, learner, config, opponent, opponent_config):
         self.tables = []
@@ -87,7 +90,7 @@ class SelfPlayEnv(gym.Env):
         else:
             self.goal_mouth = self.physics.goal_puck_center_bounds('rail_end_pos')
         self.contacts = 0
-        self.contact_active = self.pending_aim = False
+        self.contact_active = self.pending_aim = self.pending_speed = False
         self.finished = False
         return self.observation(), {'learner_far': far, 'serve_far': serve_far}
 
@@ -140,7 +143,7 @@ class SelfPlayEnv(gym.Env):
                 reward -= self.terminal_stall_cost
             elif opponent_stall:
                 outcome = 'opponent_stall'
-            elif self.table.steps * self.table.dt >= 10. - 1e-10:
+            elif self.table.steps * self.table.dt >= self.rally_seconds - 1e-10:
                 outcome = 'timeout'
         self.finished = outcome is not None
         return reward, outcome
@@ -160,17 +163,19 @@ class SelfPlayEnv(gym.Env):
         px, py = state['puck_x'], state['puck_y']
         mx, my = state[f'{self.body}_x'], state[f'{self.body}_y']
         reward = 0.
-        if self.pending_aim:
+        if self.pending_aim or self.pending_speed:
             vx, vy = state['puck_vx'], state['puck_vy']
             if self.controller.side.opposite:
                 vx, vy = -vx, -vy
                 px_local, py_local = 2 * self.mid_x - px, 2 * self.mid_y - py
             else:
                 px_local, py_local = px, py
-            if vy > 0.:
+            if self.pending_aim and vy > 0.:
                 projected = px_local + (self.length - py_local) * vx / vy
-                reward += .20 * goal_alignment(projected, self.goal_mouth)
-            self.pending_aim = False
+                reward += self.aim_cap * goal_alignment(projected, self.goal_mouth)
+            if self.pending_speed:
+                reward += self.speed_cap * min(1., max(0., (vy - 1.5) / (4. - 1.5)))
+            self.pending_aim = self.pending_speed = False
 
         contact = wall = False
         for hit in self.physics.data.contact:
@@ -183,9 +188,15 @@ class SelfPlayEnv(gym.Env):
             reward += self.contact_reward
             self.contact_active = True
             self.pending_aim = not wall
+            self.pending_speed = self.speed_cap > 0.
         elif (px - mx) ** 2 + (py - my) ** 2 > (self.contact_distance + .002) ** 2:
             self.contact_active = False
 
+        return reward - self.position_cost(state)
+
+    def position_cost(self, state):
+        py = state['puck_y']
+        mx, my = state[f'{self.body}_x'], state[f'{self.body}_y']
         if self.controller.side.opposite:
             mx, my, py = self.width - mx, self.length - my, self.length - py
         # Midfield and corner costs rise linearly from the edge of each zone.
@@ -193,8 +204,8 @@ class SelfPlayEnv(gym.Env):
         corner = self.corner_depth(mx, my)
         dt = self.table.dt
         stall_charge = min(dt, max(0., self.stall_seconds(state, mx, my, corner) - 1.))
-        return (reward - self.behind_rate * dt * (py < self.mid_y and py < my)
-                - dt * (.10 * midfield + self.corner_rate * corner) - self.stall_rate * stall_charge)
+        return (self.behind_rate * dt * (py < self.mid_y and py < my)
+                + dt * (.10 * midfield + self.corner_rate * corner) + self.stall_rate * stall_charge)
 
     def close(self):
         for table in self.tables:

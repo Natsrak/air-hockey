@@ -27,6 +27,7 @@ class HumanMallet(ScriptedMallet):
     """Aim from delayed observations and apply planar force through contact."""
 
     opening_aim_error = AIM_ERROR_METRES
+    opening_position_gain = None
 
     def bind_force_drive(self, physics, body):
         model = physics.model
@@ -47,6 +48,12 @@ class HumanMallet(ScriptedMallet):
         self.samples = deque()
         self.aim_center = self.goal_x
         self.goal_x += rng.uniform(-self.opening_aim_error, self.opening_aim_error)
+        if opening is None:
+            self.initial_position = self.drive_target = self.env._center()
+            self.mode = 'wait'
+            self.ready_at = None
+            self.swing_until = 0.
+            return
         behind, forward = self.targets(opening)
         swing = forward - behind
         self.initial_position = behind + swing * (
@@ -121,6 +128,8 @@ class HumanMallet(ScriptedMallet):
         velocity = self.side.velocity(self.drive_data.qvel[self.drive_dofs])
         distance = float(np.linalg.norm(offset))
         desired_speed = min(self.stroke.speed, math.sqrt(2 * self.stroke.acceleration * distance))
+        if self.opening_position_gain is not None and self.mode in ('wait', 'windup'):
+            desired_speed = min(desired_speed, self.opening_position_gain * distance)
         desired_velocity = offset * (desired_speed / max(distance, 1e-9))
         force = self.mass * (desired_velocity - velocity) / .035 + HAND_DRAG * velocity
         limit = self.mass * self.stroke.acceleration
@@ -133,10 +142,12 @@ class AggressiveHumanMallet(HumanMallet):
     """Settle the opening aim and take quick follow-up swings from possession."""
 
     opening_aim_error = .0005
+    opening_position_tolerance = .0015
+    opening_velocity_tolerance = .025
 
     def configure_stroke(self, opening, rng, phase):
         super().configure_stroke(opening, rng, phase)
-        self.opening = True
+        self.opening = opening is not None
         self.follow_through_until = 0.
 
     def puck_released(self, timestamp):
@@ -165,8 +176,8 @@ class AggressiveHumanMallet(HumanMallet):
         behind, forward = self.targets(puck)
         self.mode = 'windup'
         self.drive_target = behind
-        settled = (np.linalg.norm(self.position() - behind) <= .0015
-                   and np.linalg.norm(self.drive_data.qvel[self.drive_dofs]) <= .025)
+        settled = (np.linalg.norm(self.position() - behind) <= self.opening_position_tolerance
+                   and np.linalg.norm(self.drive_data.qvel[self.drive_dofs]) <= self.opening_velocity_tolerance)
         if not settled:
             self.ready_at = None
         elif self.ready_at is None:
@@ -198,3 +209,12 @@ class AggressiveHumanMallet(HumanMallet):
         travel = float(np.linalg.norm(forward - self.position()))
         self.swing_until = (timestamp + travel / self.stroke.speed
                             + 2 * math.sqrt(travel / self.stroke.acceleration) + .04)
+
+
+class BankOpeningHumanMallet(AggressiveHumanMallet):
+    """Settle the backswing precisely for the speed-banded opening catalog."""
+
+    opening_aim_error = .00008
+    opening_position_gain = 18.
+    opening_position_tolerance = .00015
+    opening_velocity_tolerance = .003

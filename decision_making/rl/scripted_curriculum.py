@@ -11,6 +11,7 @@ from .two_mallet_table import PolicyMallet, TwoMalletTable
 
 SHOTS = ('direct', 'left_bank', 'right_bank')
 MIXTURES = ((1., 0., 0.), (1., 0., 0.), (.50, .25, .25), (.20, .40, .40))
+BANK_MIXTURES = ((.25, .375, .375),) * 4
 
 
 @dataclass(frozen=True)
@@ -150,12 +151,14 @@ class ShotFlight:
 class ScriptedRallyEnv(CornerSelfPlayEnv):
     stall_rate = 0.
     terminal_stall_cost = 0.
+    mixtures = MIXTURES
 
     def __init__(self, agent, config, catalog=None, *, training_steps=None, opponent='gantry',
                  attack_observer=None):
-        if opponent in ('human', 'aggressive_human'):
-            from .human_scripted_mallet import AggressiveHumanMallet, HumanMallet
-            self.script_controller = AggressiveHumanMallet if opponent == 'aggressive_human' else HumanMallet
+        if opponent in ('human', 'aggressive_human', 'bank_opening_human'):
+            from .human_scripted_mallet import AggressiveHumanMallet, BankOpeningHumanMallet, HumanMallet
+            self.script_controller = {'human': HumanMallet, 'aggressive_human': AggressiveHumanMallet,
+                                      'bank_opening_human': BankOpeningHumanMallet}[opponent]
         elif opponent == 'gantry':
             self.script_controller = ScriptedMallet
         else:
@@ -187,6 +190,7 @@ class ScriptedRallyEnv(CornerSelfPlayEnv):
             self.phase = min(3, 4 * self.transitions // self.training_steps)
         self.live_phase = self.phase
         self.outgoing = []
+        self.outgoing_forward = []
         self.first_shot_speed = None
         self.opening_hit = False
         self.script_contact = False
@@ -209,7 +213,7 @@ class ScriptedRallyEnv(CornerSelfPlayEnv):
         info['curriculum_phase'] = self.live_phase
         return obs, reward, terminated, truncated, info
 
-    def spawn(self, serve_far, options):
+    def set_script_side(self, options):
         self.script = self.table.robot if self.controller.side.opposite else self.table.opponent
         self.defender_geom = self.physics.model.geom(f'{self.body}_geom').id
         self.script_geom = self.physics.model.geom(
@@ -219,6 +223,8 @@ class ScriptedRallyEnv(CornerSelfPlayEnv):
             types = self.mallet_collision[geom] if enabled else (0, 0)
             self.physics.model.geom_contype[geom], self.physics.model.geom_conaffinity[geom] = types
 
+    def spawn(self, serve_far, options):
+        self.set_script_side(options)
         if 'feed' in options:
             position, velocity = options['feed']
             self.shot = options['shot']
@@ -227,15 +233,18 @@ class ScriptedRallyEnv(CornerSelfPlayEnv):
             self.table.set_puck(self.script.side.position(position), self.script.side.velocity(velocity))
             return
 
-        self.shot = options.get('shot') or self.np_random.choice(SHOTS, p=MIXTURES[self.phase])
+        self.shot = options.get('shot') or self.np_random.choice(SHOTS, p=self.mixtures[self.phase])
         if 'stroke' in options:
             profile, puck, goal = options['stroke'], options['opening'], options['goal_x']
         else:
             population = self.catalog[self.phase][self.shot][str(int(self.controller.side.opposite))]
             row = population[int(self.np_random.integers(len(population)))]
             profile, puck, goal = Stroke(**row['stroke']), row['opening'], row['goal_x']
+        # Catalog selection and physical swing variation use independent draws.
+        stroke_rng = (np.random.default_rng(options['stroke_seed'])
+                      if 'stroke_seed' in options else self.np_random)
         self.script.configure(profile, self.shot, goal, self.physics, np.asarray(puck),
-                              rng=self.np_random, phase=self.phase)
+                              rng=stroke_rng, phase=self.phase)
         shooter = self.script.side.position(self.script.initial_position)
         learner = self.controller.side.position(self.controller.motion.state()[0])
         near, far = (shooter, learner) if self.controller.side.opposite else (learner, shooter)
@@ -276,11 +285,70 @@ class ScriptedRallyEnv(CornerSelfPlayEnv):
             elif self.opening_hit:
                 self.first_shot_speed = float(np.linalg.norm(velocity))
         if self.learner_pending and not learner_contact:
-            if self.controller.side.velocity(velocity)[1] > 0.:
+            forward = float(self.controller.side.velocity(velocity)[1])
+            if forward > 0.:
                 self.outgoing.append(float(np.linalg.norm(velocity)))
+                self.outgoing_forward.append(forward)
             self.learner_pending = False
         if learner_contact:
             self.learner_hit = self.learner_pending = True
         if not self.learner_hit and self.first_shot_speed is not None:
             self.flight.step(position, velocity)
         return reward, outcome
+
+
+class BankCurriculumEnv(ScriptedRallyEnv):
+    """Campaign 4 learner rewards and human-driven bank openings."""
+
+    aim_cap = 2.
+    speed_cap = 3.
+    rally_seconds = 15.
+    mixtures = BANK_MIXTURES
+
+    def __init__(self, agent, config, catalog=None, *, training_steps=None):
+        super().__init__(agent, config, catalog, training_steps=training_steps, opponent='bank_opening_human')
+
+    def stalls(self):
+        return False, False
+
+    def position_cost(self, state):
+        return 0.
+
+    def reset(self, *, seed=None, options=None):
+        observation, info = super().reset(seed=seed, options=options)
+        self.followup_shots = []
+        self.followup_flight = None
+        return observation, info
+
+    def advance(self, action=None):
+        opening_released = self.first_shot_speed is not None
+        contact_before = self.script_contact
+        learner_contacts_before = self.contacts
+        reward, outcome = super().advance(action)
+        if self.followup_flight is not None:
+            if self.script_contact or self.contacts > learner_contacts_before:
+                self.followup_flight = None
+        if opening_released and contact_before and not self.script_contact:
+            puck = self.physics.data.body('puck')
+            if self.script.side.velocity(puck.cvel[3:5])[1] > 0.:
+                self.followup_flight = ShotFlight(self.physics, self.script.side, self.controller.env.defense_y)
+                self.followup_shots.append(dict(planned_shot=self.script.shot,
+                                                launch_speed=float(np.linalg.norm(puck.cvel[3:5])),
+                                                arrival_speed=None, rails=self.followup_flight.hits))
+        if self.followup_flight is not None:
+            puck = self.physics.data.body('puck')
+            self.followup_flight.step(puck.xpos[:2], puck.cvel[3:5])
+            self.followup_shots[-1]['arrival_speed'] = self.followup_flight.arrival_speed
+        return reward, outcome
+
+
+def campaign_environment(agent, config, spec, catalog, *, training_steps=None):
+    if spec.get('rules') == 'campaign4_offense':
+        from .offense_curriculum import OffenseCurriculumEnv
+        return OffenseCurriculumEnv(agent, config, catalog, training_steps=training_steps,
+                                    arm=spec.get('offense_arm', 'control'),
+                                    forward_speed_cap=spec.get('forward_speed_cap'))
+    if spec.get('rules') == 'campaign4_banks':
+        return BankCurriculumEnv(agent, config, catalog, training_steps=training_steps)
+    return ScriptedRallyEnv(agent, config, catalog, training_steps=training_steps,
+                           opponent=spec.get('opponent', 'gantry'))

@@ -34,12 +34,12 @@ STAGES = ('prepare', 'catalog', 'pace', 'feeds', 'freeze', 'baseline', 'screen',
           'select', 'confirm', 'final', 'report')
 
 
-def tasks(spec, *, screening):
+def tasks(spec, *, screening, parents=PARENTS):
     recipes = range(len(RECIPES)) if screening else (None,)
     replicates = range(1 if spec['smoke'] else 3)
     if spec['smoke'] and screening:
         recipes = range(1)
-    return tuple(product(PARENTS, recipes, replicates))
+    return tuple(product(parents, recipes, replicates))
 
 
 def prepare(root, inputs, smoke):

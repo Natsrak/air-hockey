@@ -261,7 +261,7 @@ def main(argv=None):
     agent, config = load_agent(checkpoint, device=args.device)
     environment = config['environment']
     if args.scripted_manifest:
-        from decision_making.rl.scripted_curriculum import ScriptedRallyEnv
+        from decision_making.rl.scripted_curriculum import campaign_environment
         try:
             manifest = json.loads(args.scripted_manifest.read_text())
             opponent = manifest.get('spec', {}).get('opponent', 'gantry')
@@ -276,7 +276,7 @@ def main(argv=None):
                 parser.error('The selected shot is unavailable at this difficulty')
         except (OSError, ValueError, KeyError, IndexError, TypeError) as exc:
             parser.error(f'Could not read scripted campaign catalog: {exc}')
-        env = ScriptedRallyEnv(agent, config, catalog, opponent=opponent)
+        env = campaign_environment(agent, config, dict(manifest.get('spec', {}), opponent=opponent), catalog)
         env.set_phase(phase)
         environment = f'Scripted {opponent} opponent | difficulty {phase + 1}'
     else:

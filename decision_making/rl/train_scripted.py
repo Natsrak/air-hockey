@@ -15,7 +15,7 @@ import torch
 from decision_making.cluster.experiments import REPO, checksum, code_fingerprint, digest, read, write
 from .evaluate import load_agent
 from .ppo_agent import PPOAgent
-from .scripted_curriculum import MIXTURES, SHOTS, ScriptedRallyEnv
+from .scripted_curriculum import MIXTURES, SHOTS, ScriptedRallyEnv, campaign_environment
 from .scripted_shot_calibration import SPLITS, calibrate, controlled_attempt, physical_catalog
 from .train_ppo import _restore_rng_state, collect_rollout, save_checkpoint
 from .train_self_play import RECIPES
@@ -117,17 +117,28 @@ def freeze(root, spec):
 
 def run_episode(env, agent, seed, options):
     observation, meta = env.reset(seed=seed, options=options)
+    if getattr(env, 'forecast', None) is not None:
+        initial_forecast_calls = env.forecast.calls
+        initial_forecast_seconds = env.forecast.seconds
     reward = 0.
     while True:
         observation, increment, ended, truncated, info = env.step(agent.predict(observation))
         reward += increment
         if ended or truncated:
-            return dict(learner_far=meta['learner_far'], phase=meta['curriculum_phase'],
+            row = dict(learner_far=meta['learner_far'], phase=meta['curriculum_phase'],
                         planned_shot=meta['shot'], outcome=info['outcome'], reward=reward,
                         launch_speed=env.first_shot_speed,
                         observed_arrival_speed=env.flight.arrival_speed,
                         first_shot_rails=env.flight.hits, learner_outgoing_speeds=env.outgoing,
+                        learner_forward_release_speeds=env.outgoing_forward,
                         learner_commands=env.controller.commands, learner_rejections=env.controller.rejections)
+            if hasattr(env, 'followup_shots'):
+                row['opponent_followups'] = env.followup_shots
+            if getattr(env, 'forecast', None) is not None:
+                row.update(seed=seed, goal_bound_releases=env.offense.releases,
+                           forecast_calls=env.forecast.calls - initial_forecast_calls,
+                           forecast_seconds=env.forecast.seconds - initial_forecast_seconds)
+            return row
 
 
 def evaluation_schedule(spec, feeds, split):
@@ -136,7 +147,7 @@ def evaluation_schedule(spec, feeds, split):
     for phase in range(4):
         count = spec['live_per_phase'][split]
         # Largest-remainder apportionment preserves the configured mixtures.
-        raw = np.asarray(MIXTURES[phase]) * count
+        raw = np.asarray(spec.get('mixtures', MIXTURES)[phase]) * count
         slots = raw.astype(int)
         for index in np.argsort(-(raw - slots), kind='stable')[:count - sum(slots)]:
             slots[index] += 1
@@ -146,15 +157,15 @@ def evaluation_schedule(spec, feeds, split):
                 rallies.append((phase, int(rng.integers(2**32)), dict(learner_far=far, shot=shot), None))
     for feed in feeds:
         options = {k: feed[k] for k in ('learner_far', 'shot', 'feed')}
-        rallies.append((3, int(rng.integers(2**32)), options, feed))
+        rallies.append((feed.get('phase', 3), int(rng.integers(2**32)), options, feed))
     return rallies
 
 
 def evaluate_rallies(task):
-    checkpoint, catalog, opponent, schedule = task
+    checkpoint, catalog, spec, schedule = task
     torch.set_num_threads(1)
     agent, config = load_agent(checkpoint)
-    env = ScriptedRallyEnv(agent, config, catalog, opponent=opponent)
+    env = campaign_environment(agent, config, spec, catalog)
     try:
         rows = []
         for phase, seed, options, feed in schedule:
@@ -172,10 +183,11 @@ def evaluate_rallies(task):
 
 def evaluate(checkpoint, manifest, split):
     spec = manifest['spec']
-    schedule = evaluation_schedule(spec, manifest['feeds'][split], split)
+    schedule = (manifest['evaluation_schedules'][split] if 'evaluation_schedules' in manifest
+                else evaluation_schedule(spec, manifest['feeds'][split], split))
     opponent = spec.get('opponent', 'gantry')
     workers = min(8, int(os.environ.get('SLURM_CPUS_PER_TASK', '1'))) if opponent == 'aggressive_human' else 1
-    batches = [(checkpoint, manifest['catalogs'][split], opponent, schedule[i::workers])
+    batches = [(checkpoint, manifest['catalogs'][split], spec, schedule[i::workers])
                for i in range(workers)]
     if workers == 1:
         outputs = [evaluate_rallies(batches[0])]
@@ -234,8 +246,13 @@ def speed_summary(speeds):
                 p90=float(np.quantile(speeds, .90)) if speeds else None)
 
 
-def train(root, stage, task, manifest, parent, recipe_id, replicate):
+def train(root, stage, task, manifest, parent, recipe_id, replicate, *, offense_arm=None,
+          forward_speed_cap=None):
     spec = manifest['spec']
+    if offense_arm is not None:
+        spec = dict(spec, offense_arm=offense_arm)
+    if forward_speed_cap is not None:
+        spec = dict(spec, forward_speed_cap=forward_speed_cap)
     confirmation = stage == 'confirm'
     budget = spec['confirmation_steps' if confirmation else 'screen_steps']
     seed = spec['seeds']['confirmation' if confirmation else 'screen'] + replicate
@@ -252,14 +269,18 @@ def train(root, stage, task, manifest, parent, recipe_id, replicate):
         config['ppo'].update(rollout_steps=8, batch_size=4, update_epochs=1)
     identity = dict(parent=parent, recipe=recipe_id, replicate=replicate, seed=seed, stage=stage,
                     manifest_sha256=checksum(root / 'manifest.json'))
+    if offense_arm is not None:
+        identity['offense_arm'] = offense_arm
+    if forward_speed_cap is not None:
+        identity['forward_speed_cap'] = forward_speed_cap
     torch.manual_seed(seed)
     learner = PPOAgent(8, 2, config)
     learner.network.actor.load_state_dict(source.network.actor.state_dict())
     del source
-    env = ScriptedRallyEnv(learner, config, manifest['catalogs']['train'], training_steps=budget,
-                           opponent=spec.get('opponent', 'gantry'))
+    env = campaign_environment(learner, config, spec, manifest['catalogs']['train'], training_steps=budget)
     steps = updates = 0
     episode_counts = Counter()
+    forecast_calls, forecast_seconds = 0, 0.
     try:
         if checkpoint.exists():
             payload = torch.load(checkpoint, map_location='cpu', weights_only=False)
@@ -272,6 +293,8 @@ def train(root, stage, task, manifest, parent, recipe_id, replicate):
             env.transitions = steps
             env.episode_index = resume['episode_index']
             episode_counts.update(resume['outcomes'])
+            forecast_calls = resume.get('forecast_calls', 0)
+            forecast_seconds = resume.get('forecast_seconds', 0.)
         observation, _ = env.reset(seed=int(np.random.SeedSequence([seed, steps]).generate_state(1)[0]))
         episode_reward, episode_length = 0., 0
         while steps < budget:
@@ -284,6 +307,9 @@ def train(root, stage, task, manifest, parent, recipe_id, replicate):
             episode_counts.update(row['outcome'] for row in completed)
             if steps == budget or updates % 8 == 0:
                 state = dict(identity=identity, episode_index=env.episode_index, outcomes=dict(episode_counts))
+                if getattr(env, 'forecast', None) is not None:
+                    state.update(forecast_calls=forecast_calls + env.forecast.calls,
+                                 forecast_seconds=forecast_seconds + env.forecast.seconds)
                 save_checkpoint(checkpoint, learner, config, environment_steps=steps, update_count=updates,
                                 best_success_rate=-float('inf'), self_play_state=state)
                 print(f'{stage} task {task}: {steps}/{budget} transitions', flush=True)
@@ -292,6 +318,9 @@ def train(root, stage, task, manifest, parent, recipe_id, replicate):
 
     result = dict(identity, checkpoint=str(checkpoint), sha256=checksum(checkpoint),
                   steps=steps, outcomes=dict(episode_counts))
+    if getattr(env, 'forecast', None) is not None:
+        result.update(forecast_calls=forecast_calls + env.forecast.calls,
+                      forecast_seconds=forecast_seconds + env.forecast.seconds)
     if not confirmation:
         result['metrics'] = evaluate(checkpoint, manifest, 'development')
     write(report_path(root, stage, task), result)

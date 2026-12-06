@@ -147,3 +147,50 @@ def test_aggressive_campaign_array_sizes_and_metric_order():
     metrics = [dict(goal_differential=g, median_outgoing_speed=s, rejection_rate=r)
                for g, s, r in ((1, 1.2, .05), (1, 1.1, 0.), (1, 1.2, .06), (0, 2., 0.))]
     assert sorted(metrics, key=ranking_key) == [metrics[0], metrics[2], metrics[1], metrics[3]]
+
+
+def test_jonah_bank_rewards_on_both_ends(parent):
+    from decision_making.rl.scripted_curriculum import BankCurriculumEnv
+
+    agent, config = parent
+    env = BankCurriculumEnv(agent, config)
+    try:
+        for far in (False, True):
+            env.reset(seed=55, options=dict(learner_far=far, shot='direct', stroke=Stroke(.35, 5., .05),
+                                            opening=(.32, .32), goal_x=.3282))
+            env.pending_aim = env.pending_speed = True
+            local = (sum(env.goal_mouth) / 2, env.mid_y)
+            x, y = env.controller.side.position(local)
+            vx, vy = env.controller.side.velocity((0., 2.75))
+            state = dict(puck_x=x, puck_y=y, puck_vx=vx, puck_vy=vy,
+                         **{f'{env.body}_x': .32, f'{env.body}_y': .3})
+            assert env.shaping(state) == pytest.approx(3.5)
+            assert env.shaping(state) == pytest.approx(0.)
+            env.mallet_stall.seconds = 5.
+            assert env.stalls() == (False, False)
+            env.table.steps = round(15 / env.table.dt) - 1
+            _, outcome = env.advance(np.zeros(2))
+            assert outcome == 'timeout'
+    finally:
+        env.close()
+
+
+def test_jonah_bank_schedule_and_boundaries():
+    from collections import Counter
+    from decision_making.rl.human_opponent_pilot import in_arrival_band
+    from decision_making.rl.scripted_curriculum import BANK_MIXTURES
+    from decision_making.rl.train_jonah_banks import BANDS, FEED_CELLS, SEEDS, tasks
+    from decision_making.rl.train_scripted import evaluation_schedule
+
+    assert len(tasks(dict(smoke=False), screening=True)) == 72
+    assert len(tasks(dict(smoke=False), screening=False)) == 9
+    assert len(FEED_CELLS) == 32
+    for i, edge in enumerate((2., 2.75, 3.5)):
+        assert not in_arrival_band(edge, BANDS[i])
+        assert in_arrival_band(edge, BANDS[i + 1])
+    assert in_arrival_band(4.25, BANDS[-1])
+    spec = dict(seeds=SEEDS, live_per_phase=dict(held_out=150), mixtures=BANK_MIXTURES)
+    schedule = evaluation_schedule(spec, [], 'held_out')
+    for phase in range(4):
+        counts = Counter(option['shot'] for level, _, option, _ in schedule if phase == level)
+        assert counts == {'direct': 38, 'left_bank': 56, 'right_bank': 56}
