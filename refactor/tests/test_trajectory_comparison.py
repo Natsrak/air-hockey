@@ -168,13 +168,29 @@ def test_video_playback_keeps_source_frames_despite_capture_jitter():
     assert list(playback(frames, 40)) == [*frames[:3], None, frames[3]]
 
 
-def test_export_camera_video_with_clear_gap_and_segment_restart(tmp_path, pico_plan, capsys):
+@pytest.mark.parametrize(('model_name', 'extra_height'), [
+    (None, 0),
+    ('puck.npz', 0),
+    ('xy_selfplay_seed402_task047_step000196608.npz', 24),
+])
+def test_export_camera_video_with_clear_gap_and_segment_restart(
+    tmp_path, pico_plan, capsys, monkeypatch, model_name, extra_height,
+):
     cv2 = pytest.importorskip('cv2')
     pytest.importorskip('matplotlib')
     import numpy as np
 
     from tools.trajectory_video_overlay import PANEL_HEIGHT, align, read_index
 
+    labels = []
+    put_text = cv2.putText
+
+    def record_text(image, text, position, *args):
+        if text.startswith('Policy: '):
+            labels.append((text, position))
+        return put_text(image, text, position, *args)
+
+    monkeypatch.setattr(cv2, 'putText', record_text)
     trace, _ = pico_plan
     camera = tmp_path / 'footage'
     camera.mkdir()
@@ -198,6 +214,7 @@ def test_export_camera_video_with_clear_gap_and_segment_restart(tmp_path, pico_p
     packet = dict(id=7, cmd='MOVE', x_mm=220., y_mm=320., v_mm_ms=.123693, angle_rad=.244978, t_ms=504.)
     events = [
         dict(event='trajectory_video_started', capture_id='sample-rink'),
+        dict(event='ready', model=f'/home/jetson/models/{model_name}' if model_name else None),
         segment(1, 0),
         decision(1, video_segment=1, video_frame=1),
         lifecycle('trajectory_dispatch', 1, monotonic_s=10.005, packet=packet),
@@ -224,7 +241,14 @@ def test_export_camera_video_with_clear_gap_and_segment_restart(tmp_path, pico_p
         decoded.append(frame)
     video.release()
     assert len(decoded) == 6
-    assert decoded[0].shape == (240 + PANEL_HEIGHT, 320, 3)
+    assert decoded[0].shape == (240 + PANEL_HEIGHT + extra_height, 320, 3)
+    if model_name:
+        # One label for each source frame and the shared gap image.
+        assert len(labels) == 5
+        assert {text for text, _ in labels} == {f'Policy: {model_name}'}
+        assert {position[1] for _, position in labels} == {240 + 72 + extra_height}
+    else:
+        assert not labels
     # The first calibrated model marker is orange. Recalibration moves it 40 pixels right.
     assert decoded[0][149:171, 100:120, 2].max() > 160
     assert decoded[1][:240].max() < 55

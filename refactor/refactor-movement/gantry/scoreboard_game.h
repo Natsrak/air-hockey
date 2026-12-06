@@ -5,9 +5,10 @@ namespace scoreboard {
 
 enum class Power { Unknown, Off, On };
 enum class Button { None, Power, Reset };
-enum class State { Uncalibrated, Boot, PowerPulse, ResetPulse, Playing, Won, Offline, Fault };
+enum class State { Uncalibrated, Boot, PowerPulse, ResetPulse, AwaitingRestore, AwaitingReset,
+                   Playing, Won, Offline, Fault };
 enum class Event { None, Snapshot, GoalRobot, GoalOpponent, WinRobot, WinOpponent, Reset,
-                   PowerUnknown, PowerOff, AwaitingReset, ButtonFault };
+                   PowerUnknown, PowerOff, AwaitingReset, AwaitingRestore, Restored, ButtonFault };
 
 // Each channel has its own measured boundaries. Their order gives the polarity.
 struct PowerBands {
@@ -70,7 +71,11 @@ class Game {
 
     if (power_ == Power::On && reading == Power::On && manualReset) return reset();
     if (state == State::Boot) {
-      if (power_ == Power::On && reading == Power::On) return requestReset(now);
+      if (power_ == Power::On && reading == Power::On) {
+        if (powerPressed_) return requestReset(now);
+        state = State::AwaitingRestore;
+        return {Button::None, Event::AwaitingRestore};
+      }
       if (uint32_t(now - bootAt_) >= BOOT_MS) {
         state = State::Offline;
         return {Button::None, power_ == Power::Off ? Event::PowerOff : Event::PowerUnknown};
@@ -83,26 +88,37 @@ class Game {
       return {};
     }
     if (state == State::Offline) {
-      if (power_ == Power::On && !awaitingReset_) {
-        awaitingReset_ = true;
+      if (power_ == Power::On) {
+        state = State::AwaitingReset;
         return {Button::None, Event::AwaitingReset};
       }
-      if (power_ != Power::On) awaitingReset_ = false;
       return {};
     }
     if (power_ != Power::On) {
       state = State::Offline;
       return {Button::None, power_ == Power::Off ? Event::PowerOff : Event::PowerUnknown};
     }
-    if (state == State::Won) {
-      if (reading == Power::On && uint32_t(now - wonAt_) >= WIN_HOLD_MS) return requestReset(now);
-      return {};
-    }
+    if (state != State::Playing) return {};
     // A physical button can be held after the scoreboard has reset.
     if (manualHeld) return {};
-    if (robotBeam_.update(robotAdc, now)) return goal(true, now);
-    if (opponentBeam_.update(opponentAdc, now)) return goal(false, now);
+    if (robotBeam_.update(robotAdc, now)) return goal(true);
+    if (opponentBeam_.update(opponentAdc, now)) return goal(false);
     return {};
+  }
+
+  Action restore(unsigned robotScore, unsigned opponentScore) {
+    if (state != State::AwaitingRestore || !readyForCommand() || robotScore > 9 ||
+        opponentScore > 9 || (robotScore == 9 && opponentScore == 9)) return {};
+    robot = robotScore;
+    opponent = opponentScore;
+    robotBeam_ = opponentBeam_ = GoalDetector{};
+    state = robot == 9 || opponent == 9 ? State::Won : State::Playing;
+    return {Button::None, Event::Restored};
+  }
+
+  Action newGame(uint32_t now) {
+    return readyForCommand() && state != State::Boot && state != State::PowerPulse &&
+           state != State::ResetPulse && state != State::Fault ? requestReset(now) : Action{};
   }
 
   void buttonFault() { state = State::Fault; }
@@ -113,15 +129,17 @@ class Game {
   }
   bool totalsKnown() const { return state == State::Playing || state == State::Won ||
       (state == State::ResetPulse && winningReset_); }
+  Power power() const { return power_; }
 
   State state = State::Uncalibrated;
   uint8_t robot = 0, opponent = 0;
   static constexpr uint32_t POWER_STABLE_MS = 100;
   static constexpr uint32_t BOOT_MS = 8000;
-  static constexpr uint32_t WIN_HOLD_MS = 2000;
   static constexpr uint32_t RESET_SETTLE_MS = 3000;
 
  private:
+  bool readyForCommand() const { return power_ == Power::On && candidate_ == Power::On; }
+
   void updatePower(uint32_t now, Power reading) {
     if (reading != candidate_) {
       candidate_ = reading;
@@ -141,11 +159,10 @@ class Game {
     state = State::Playing;
     return {Button::None, Event::Reset};
   }
-  Action goal(bool robotSide, uint32_t now) {
+  Action goal(bool robotSide) {
     uint8_t &score = robotSide ? robot : opponent;
     if (++score == 9) {
       state = State::Won;
-      wonAt_ = now;
       return {Button::None, robotSide ? Event::WinRobot : Event::WinOpponent};
     }
     return {Button::None, robotSide ? Event::GoalRobot : Event::GoalOpponent};
@@ -154,8 +171,8 @@ class Game {
   PowerBands bands_;
   Power power_ = Power::Unknown, candidate_ = Power::Unknown;
   GoalDetector robotBeam_, opponentBeam_;
-  uint32_t bootAt_ = 0, candidateAt_ = 0, wonAt_ = 0, resetAt_ = 0;
-  bool powerPressed_ = false, winningReset_ = false, awaitingReset_ = false;
+  uint32_t bootAt_ = 0, candidateAt_ = 0, resetAt_ = 0;
+  bool powerPressed_ = false, winningReset_ = false;
 };
 
 } // namespace scoreboard

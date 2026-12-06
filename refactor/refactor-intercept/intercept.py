@@ -20,7 +20,7 @@ sys.path.extend(str(ROOT / name) for name in ('refactor-vision', 'refactor-movem
 import homing
 import movement
 from policy import Policy, PuckTracker, PuckCoast
-from score_feed import ScoreJournal
+from score_feed import ScoreJournal, winning_side
 from stall import PuckStall, recovery_target
 from trajectory_video import VideoRecorder
 import vision
@@ -124,6 +124,7 @@ def require_trajectory_trace(config):
 def run_trials(args, policy, execution, camera, profile, settings, controller, emit, deadline,
                park_timeout, score=None, watchdog_s=.12, decision_ids=None, video_segment=None):
     m = policy.meta
+    stop_on_win = getattr(args, 'scoreboard_game', False)
     play = policy.play(execution) if isinstance(policy, Deterministic) else None
     table = settings['table']
     center = [policy.mid, execution['defense_y']] if policy.is_2d else policy.mid
@@ -153,6 +154,7 @@ def run_trials(args, policy, execution, camera, profile, settings, controller, e
     planning_budget = min(.075, .60 * watchdog_s)
     center_goal_only = False
     next_planning_notice = start
+    last_benchmark_state = -math.inf
 
     def video_source():
         if video_segment is None:
@@ -161,6 +163,8 @@ def run_trials(args, policy, execution, camera, profile, settings, controller, e
 
     while time.monotonic() < deadline:
         if controller:
+            if stop_on_win and controller.game_over:
+                return
             controller.heartbeat()
         frame = read_frame(camera, args.downsample)
         if score:
@@ -168,6 +172,12 @@ def run_trials(args, policy, execution, camera, profile, settings, controller, e
         now, received = time.monotonic(), camera.received
         if controller:
             controller.check()
+            if video_segment is not None:
+                state = controller.benchmark_state(last_benchmark_state)
+                if state is not None:
+                    last_benchmark_state, mallet = state
+                    emit('trajectory_mallet_state', monotonic_s=last_benchmark_state,
+                         mallet=list(mallet), video_segment=video_segment)
             for event in controller.drain_events():
                 if event['event'] == 'move_rejected' and recovery_move is not None:
                     recovery_xy = recovery_move if policy.is_2d else (recovery_move, execution['defense_y'])
@@ -179,6 +189,8 @@ def run_trials(args, policy, execution, camera, profile, settings, controller, e
                         play.rejected()
                     event['controller'] = 'deterministic'
                 emit(**event)
+            if stop_on_win and controller.game_over:
+                return
         if now-received > camera.max_age_s:
             raise CameraFault('Camera frame too old')
         # Preview and cancellation remain responsive during hold and centering.
@@ -617,6 +629,8 @@ def parse_args():
     parser.add_argument('--trial-seconds', default=6., type=float, help='Physical benchmark trial horizon')
     parser.add_argument('--benchmark', action='store_true', help='Log physical trial scores')
     parser.add_argument('--score-source', help='Non-blocking scoreboard adapter as module:factory')
+    parser.add_argument('--scoreboard-game', action='store_true', help='Stop the robot when the Pico reports a winner')
+    parser.add_argument('--reset-scoreboard', action='store_true', help='Reset the physical scoreboard before play')
     parser.add_argument('--config', type=Path)
     for section in ('vision', 'homing', 'movement'):
         parser.add_argument(f'--{section}-config', type=Path,
@@ -676,6 +690,10 @@ def configure(args):
         if type(value) not in (float, int) or not math.isfinite(value):
             raise ValueError(f'interception.{key} must be numeric and finite')
     supports_continuous_play = args.continuous and not (args.benchmark or args.score_source)
+    if args.scoreboard_game and (not args.execute or not supports_continuous_play):
+        raise ValueError('Scoreboard games require live continuous play without benchmark scoring')
+    if args.reset_scoreboard and not args.scoreboard_game:
+        raise ValueError('--reset-scoreboard requires --scoreboard-game')
     if args.trigger_mode is None:
         args.trigger_mode = ('continuous' if use_launcher_default and supports_continuous_play
                              else settings['trigger_mode'])
@@ -814,17 +832,54 @@ def prepare_recovery(client, workspace, settings):
     client.limit_recovery_seen = False
 
 
-def sync_scoreboard(client, firmware, emit):
-    if firmware.get('scoreboard_version') != 1:
+def sync_scoreboard(client, firmware, emit, journal=None, reset=False):
+    version = firmware.get('scoreboard_version')
+    if reset and version != 2:
+        raise RuntimeError('Install scoreboard firmware version 2 to start a new game')
+    if version not in (1, 2):
         return
-    try:
+
+    def read():
         update = client.score_feed.receive(movement.read_scoreboard(client), snapshot=True)
         if update is None:
             raise ValueError('Invalid scoreboard snapshot')
+        return update
+
+    try:
+        update = read()
+        if version == 2:
+            journal = journal if journal is not None else ScoreJournal()
+            deadline = time.monotonic() + 9
+            while update['state'] in ('boot', 'power_pulse', 'reset_pulse'):
+                if time.monotonic() >= deadline:
+                    raise TimeoutError('Scoreboard did not settle')
+                time.sleep(.05)
+                update = read()
+            if reset:
+                if update['state'] not in ('awaiting_restore', 'awaiting_reset', 'playing', 'won'):
+                    raise RuntimeError('Turn on the commissioned scoreboard before starting a new game')
+                if not journal.append(dict(kind='reset_requested')):
+                    raise RuntimeError('Could not record the scoreboard reset request')
+                movement.reset_scoreboard(client)
+                deadline = time.monotonic() + 4
+                update = read()
+                while update['state'] == 'reset_pulse' and time.monotonic() < deadline:
+                    time.sleep(.05)
+                    update = read()
+                if (update['state'], update['robot'], update['opponent']) != ('playing', 0, 0):
+                    raise RuntimeError('Physical scoreboard did not confirm a reset')
+            elif update['state'] == 'awaiting_restore':
+                saved = journal.latest_totals()
+                if saved is not None:
+                    movement.restore_scoreboard(client, *saved)
+                    update = read()
     except (OSError, RuntimeError, ValueError) as error:
         emit('scoreboard_read_failed', reason=str(error))
+        if reset:
+            raise
     else:
         emit(**update)
+        return update
 
 
 def report_reconnect_uptime(client, previous_uptime_ms, previous_received_at, emit):
@@ -886,7 +941,15 @@ def paused(emit, error):
         time.sleep(.25)
 
 
-def run(args, policy, vision_cfg, motors, home_cfg, limits, emit):
+def finish_if_won(args, client, motors, update):
+    if not args.scoreboard_game or not winning_side(update):
+        return False
+    movement.stop_game_motion(client)
+    movement.wait_stopped(client, motors['park_timeout_s'])
+    return True
+
+
+def run(args, policy, vision_cfg, motors, home_cfg, limits, emit, score_journal=None):
     camera = new_camera(vision_cfg)
     client = controller = None
     aborted = False
@@ -907,9 +970,6 @@ def run(args, policy, vision_cfg, motors, home_cfg, limits, emit):
             emit('trajectory_video_started', capture_id=recorder.capture_id)
         if args.benchmark or args.score_source:
             score = ScoreTrials(open_source(args.score_source) if args.score_source else None, emit)
-        camera.open()
-        if sys.platform == 'darwin':
-            check_camera(camera, args)
         if args.execute:
             client = movement.connect_when_available(motors, emit)
             usb_serial = movement.usb_serial_number(client)
@@ -917,7 +977,13 @@ def run(args, policy, vision_cfg, motors, home_cfg, limits, emit):
                  baudrate=motors['baudrate'])
             movement.disable_stream(client)
             firmware, workspace = movement.configuration(client, motors)
-            sync_scoreboard(client, firmware, emit)
+            update = sync_scoreboard(client, firmware, emit, score_journal, reset=args.reset_scoreboard)
+            if finish_if_won(args, client, motors, update):
+                return
+        camera.open()
+        if sys.platform == 'darwin':
+            check_camera(camera, args)
+        if client:
             homing.verify_config(firmware, home_cfg)
             if decision_ids is not None:
                 require_trajectory_trace(firmware)
@@ -932,12 +998,16 @@ def run(args, policy, vision_cfg, motors, home_cfg, limits, emit):
         profile = calibration(camera, vision_cfg, args, emit)
         deadline = math.inf
         if client:
+            if args.scoreboard_game:
+                update = sync_scoreboard(client, firmware, emit, score_journal)
+                if finish_if_won(args, client, motors, update):
+                    return
             movement.set_motion_limits(client, limits, workspace, motors)
             initial = arm_motion(client, policy, execution, workspace, motors)
             emit('parked', state=initial)
             controller = Controller(client, execution, initial, motors['watchdog_ms']/1000,
                                     workspace=workspace, stream_hz=motors['stream_hz'],
-                                    connection_generation=next(generations))
+                                    connection_generation=next(generations), stop_on_win=args.scoreboard_game)
             controller.start()
         emit('ready', controller=args.controller, model=str(args.model.resolve()) if args.model else None,
              sha256=model_sha, policy=diagnostic_metadata(policy.meta),
@@ -980,6 +1050,8 @@ def run(args, policy, vision_cfg, motors, home_cfg, limits, emit):
                         previous_received_at = controller.state_at
                         for event in controller.drain_events():
                             emit(**event)
+                        if controller.game_over:
+                            break  # The worker's STOP result is handled during cleanup.
                         controller = None
                     if client:
                         try:
@@ -1006,6 +1078,9 @@ def run(args, policy, vision_cfg, motors, home_cfg, limits, emit):
                                 raise RuntimeError('Pico workspace changed after reconnect')
                             if args.min_motion_y_mm is not None and config.get('move_y_floor') is not True:
                                 raise RuntimeError('Pico firmware no longer supports min_motion_y_mm')
+                            update = sync_scoreboard(client, config, emit, score_journal)
+                            if finish_if_won(args, client, motors, update):
+                                return
                             rehome_after_reset(client, workspace, home_cfg, deadline, emit)
                             prepare_recovery(client, workspace, motors)
                             movement.set_motion_limits(client, limits, workspace, motors)
@@ -1022,7 +1097,9 @@ def run(args, policy, vision_cfg, motors, home_cfg, limits, emit):
                     if time.monotonic() >= deadline:
                         break
                     if client:
-                        sync_scoreboard(client, firmware, emit)
+                        update = sync_scoreboard(client, firmware, emit, score_journal)
+                        if finish_if_won(args, client, motors, update):
+                            return
                         try:
                             initial = arm_motion(client, policy, execution, workspace, motors)
                         except Exception:
@@ -1031,7 +1108,8 @@ def run(args, policy, vision_cfg, motors, home_cfg, limits, emit):
                         emit('parked', state=initial)
                         controller = Controller(client, execution, initial, motors['watchdog_ms']/1000,
                                                 workspace=workspace, stream_hz=motors['stream_hz'],
-                                                connection_generation=next(generations))
+                                                connection_generation=next(generations),
+                                                stop_on_win=args.scoreboard_game)
                         controller.start()
                     emit('ready_for_next_trial', recovered_from=str(error))
                 except Exception as recovery_error:
@@ -1045,6 +1123,10 @@ def run(args, policy, vision_cfg, motors, home_cfg, limits, emit):
                 controller.close(force=aborted)
                 for event in controller.drain_events():
                     emit(**event)
+                if controller.game_over:
+                    if controller.error:
+                        raise MotionFault(controller.error)
+                    movement.wait_stopped(client, motors['park_timeout_s'])
             elif client and motion_authorized:
                 try:
                     client.stop(force=aborted)
@@ -1082,7 +1164,7 @@ def main():
                                   interface=policy.meta['interface'])), flush=True)
             return 0
         diagnostics = Diagnostics(args.log, args.print_decisions, args.paddle_only)
-        run(args, policy, camera, motors, home, limits, diagnostics.emit)
+        run(args, policy, camera, motors, home, limits, diagnostics.emit, diagnostics.score_journal)
         diagnostics.emit('session_complete', move_rejections=dict(diagnostics.rejections))
         return 0
     except KeyboardInterrupt:

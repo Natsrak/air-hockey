@@ -126,7 +126,10 @@ def evaluate(agent, env, seeds: Sequence[int], *, reset_options=None,
         options_schedule = scenario_schedule(env.scenario_mixture, len(seeds),
                                              env.shot_sampler.mixture if env.shot_sampler else None)
     if hasattr(env, 'opponent_motion') and reset_options is None and options_schedule is None:
-        if incoming_match:
+        if getattr(env, 'recorded_shots', None):
+            from .recorded_shots import evaluation_options
+            options_schedule = evaluation_options(env.recorded_shots, len(seeds))
+        elif incoming_match:
             from decision_making.cluster.pool import schedule
             config = dict(environment='match_2d',
                           environment_kwargs=dict(incoming_shots=dict(mixture=env.shot_sampler.mixture)))
@@ -225,6 +228,8 @@ def evaluate(agent, env, seeds: Sequence[int], *, reset_options=None,
                             'rejected_commands', 'rejection_reasons', *INCOMING_REWARD_TOTALS):
                     if key in info:
                         episode_records[-1][key] = info[key]
+                if 'recorded_shot_id' in info:
+                    episode_records[-1]['recorded_shot_id'] = info['recorded_shot_id']
                 if incoming_match:
                     episode_records[-1].update(launch_speed=info['shot']['launch_speed'],
                                                incoming_shots=info['shot_results'])

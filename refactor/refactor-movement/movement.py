@@ -11,7 +11,7 @@ import subprocess
 import sys
 import time
 
-from transport import SerialGantry, send
+from transport import CommandRejected, SerialGantry, send
 
 HERE = Path(__file__).resolve().parent
 DEFAULT_SETTINGS = HERE / 'settings.json'
@@ -119,10 +119,10 @@ def connect_when_available(settings, emit, serial_number=None):
             time.sleep(.5)
 
 
-def query(client, cmd, kind, timeout=None, on_message=None):
+def query(client, cmd, kind, timeout=None, on_message=None, **fields):
     token = client.query_sequence
     client.query_sequence += 1
-    send(client.ser, dict(id=token, cmd=cmd))
+    send(client.ser, dict(id=token, cmd=cmd, **fields))
     deadline = time.monotonic() + (client.query_timeout if timeout is None else timeout)
     partial = b''
     malformed = unmatched = 0
@@ -157,6 +157,35 @@ def query(client, cmd, kind, timeout=None, on_message=None):
 
 def read_scoreboard(client):
     return query(client, 'SCORE_STATE', 'scoreboard', timeout=min(client.query_timeout, .5))
+
+
+def restore_scoreboard(client, robot, opponent):
+    query(client, 'SCORE_SET', 'ACCEPTED', timeout=min(client.query_timeout, .5),
+          robot=robot, opponent=opponent)
+
+
+def reset_scoreboard(client):
+    query(client, 'SCORE_RESET', 'ACCEPTED', timeout=min(client.query_timeout, .5))
+
+
+def stop_game_motion(client, force=False):
+    try:
+        client.stop(force=force, confirm=True)
+    except CommandRejected as error:
+        # The Pico completes the existing bounded move if braking in place would exit the workspace.
+        if error.response.get('reason') != 'stop_leaves_bounds':
+            raise
+
+
+def wait_stopped(client, timeout):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        state = query(client, 'STATE', 'state', min(client.query_timeout, deadline - time.monotonic()))
+        if (state.get('moving') is False and state.get('homing') is False and 'move_id' not in state
+                and state.get('limit_recovery_phase') not in ('settling', 'homing')):
+            return state
+        time.sleep(.02)
+    raise TimeoutError('Gantry did not report that it stopped')
 
 
 def configuration(client, settings):
@@ -370,14 +399,8 @@ def main():
                 return 0
             if args.action == 'stop':
                 client.stop(force=True, confirm=True)
-                deadline = time.monotonic() + settings['park_timeout_s']
-                while time.monotonic() < deadline:
-                    state = query(client, 'STATE', 'state')
-                    if state.get('moving') is False and state.get('homing') is False and 'move_id' not in state:
-                        print(json.dumps(state, indent=2))
-                        return 0
-                    time.sleep(.02)
-                raise TimeoutError('STOP acknowledged but idle not confirmed')
+                print(json.dumps(wait_stopped(client, settings['park_timeout_s']), indent=2))
+                return 0
             config, workspace = configuration(client, settings)
             print(json.dumps(config, indent=2))
             if args.action == 'move':

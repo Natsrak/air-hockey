@@ -106,9 +106,11 @@ So the fastest rest-to-rest time is `T = max(sqrt(6·D / a_max), 1.5·D / v_max)
 
 ## Refactored Pico scoreboard
 
-A Pico with `scoreboard_version: 1` in CONFIG accepts the read-only `SCORE_STATE` query. The response has `type: "scoreboard"`, the matching request ID, protocol `version`, `seq`, Pico `t_ms`, `state`, `kind: "snapshot"`, and the two ADC values in `gp26_adc` and `gp27_adc`. Known totals are included as `robot` and `opponent`.
+A Pico with `scoreboard_version` 1 or 2 in CONFIG accepts the read-only `SCORE_STATE` query. The response has `type: "scoreboard"`, the matching request ID, message `version: 1`, `seq`, Pico `t_ms`, `state`, `kind: "snapshot"`, and the two ADC values in `gp26_adc` and `gp27_adc`. Known totals are included as `robot` and `opponent`. Version 2 firmware adds `power` (`on`, `off`, or `unknown`).
 
-Streamed gantry state frames can contain a nested `scoreboard` object with the same score fields. Its `kind` describes the goal, win, reset, or power state change. Goals and wins also report the credited `side`. Sequence numbers advance on events and start over at Pico boot. After connecting, use the absolute snapshot to synchronize before consuming subsequent events. The Pico handles the reset after 9 independently of the serial connection.
+Streamed gantry state frames can contain a nested `scoreboard` object with the same score fields. Its `kind` describes the goal, win, reset, restore, or power state change. Goals and wins also report the credited `side`. Sequence numbers advance on events and start over at Pico boot. After connecting, use the absolute snapshot before consuming subsequent events.
+
+Version 2 firmware holds the winning score until a reset. If the display is already powered at Pico boot, the Pico enters `awaiting_restore` with unknown totals and leaves the display alone. `{"cmd":"SCORE_SET","robot":4,"opponent":8,"id":42}` adopts saved totals in that state without driving the physical RESET button. A total of 9 restores a finished game. `{"cmd":"SCORE_RESET","id":43}` requests a physical reset when power is confirmed on. Both commands answer `ACCEPTED` or `ERROR`. For a reset, wait for a `playing` snapshot with both totals at zero before starting a game.
 
 ## Uno bench controller (`gantry_uno_test/`)
 

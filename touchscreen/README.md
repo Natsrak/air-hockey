@@ -84,3 +84,98 @@ with `CONTROLLER=deterministic`. For an RL entry, use
 `CONTROLLER=rl` and `MODEL=/path/to/model.npz`. The
 [deterministic runner instructions](../refactor/refactor-intercept/README.md#deterministic-controller)
 describe geometry verification and benchmark logging.
+
+## Home screen with models and music
+
+`home_screen.py` adds pages to the picker. The home page shows the title and
+two tiles. **Start a game** opens the controller list and launches a scoreboard
+game with the selected controller. **Music**
+opens a now-playing card (Play/Stop, Next, Vol-, Vol+) and one tile per
+playlist. A playlist page lists its songs: tap one to play from there, or
+**Shuffle** the playlist. While the robot plays, the running page keeps the
+music card, so songs can be skipped mid-game, and **Playlists and songs** opens
+the music pages without stopping the robot. **< Game** returns to the running
+page. Taps on the bottom **Stop robot** area stop the runner, as before.
+
+The game screen shows **Robot** and **You** at the top. If the Pico disconnects,
+**Last score** marks the last confirmed totals until synchronization resumes.
+At 9, the runner stops the robot and the touchscreen shows the final score.
+**Play again** resets the physical scoreboard to 0–0 and relaunches the same
+model. **Menu** returns home, with a reset on the next game launch. The full
+flow requires version 2 scoreboard firmware and the current Jetson runner.
+
+Each subfolder of `~/hockey_music` is a playlist, and **All songs** combines
+them. Display titles come from `Artist - Title.mp3` file names, without tags
+such as `[NCS Release]` or `(Official Audio)`. Songs play through
+`gst-launch-1.0` on the USB speakers (ALSA card `Audio`), and the volume
+buttons use `amixer` on the `PCM` control.
+
+Copy the four files and the music, then check the songs from SSH before
+using the panel. `--check` plays 3 s of every song and reports any that fail.
+The `scp -r` line creates `~/hockey_music` from a local folder of playlist
+subfolders. If `~/hockey_music` already exists, copy the subfolders into it instead.
+
+```sh
+scp touchscreen/{home_screen,controller_picker,music_player,touch_test,record_benchmark}.py jetson@192.168.55.1:touchscreen/
+scp -r /path/to/music jetson@192.168.55.1:hockey_music
+python3 ~/touchscreen/music_player.py --check
+python3 ~/touchscreen/home_screen.py /dev/ttyUSB0
+```
+
+Taps inside a page repaint only the rows, buttons and labels that changed.
+Only moving to another page clears and redraws the whole screen.
+
+Options:
+
+- `--volume` sets the speaker volume at startup (default 15%). Vol- and Vol+ step by 5%.
+- `--autoplay` shuffles every song at startup.
+- `--music`, `--audio-card` and `--mixer` cover a different folder or speaker.
+- `--char-width` is the width of a digit in the panel font, in pixels (default 9:
+  30 digits fit across the panel). Text is wrapped and cut with "..." from it,
+  counting lowercase letters, spaces and dots as narrower than digits.
+  `--font-test` draws a ruler to measure it: the width is 272 divided by the
+  number of digits that fit on the top row.
+
+Stopping the app stops the music.
+
+## Boot service on the Jetson
+
+The panel only shows this UI while a program on the Jetson draws it. At boot,
+`model-picker.service` starts that program on the touchscreen adapter's fixed
+serial path. Originally it ran `model_picker.py`:
+
+```sh
+/usr/bin/python3 -u /home/jetson/touchscreen/model_picker.py /dev/serial/by-id/usb-FTDI_FT232R_USB_UART_A901L8OZ-if00-port0
+```
+
+A drop-in file switches the service to `home_screen.py` and leaves the unit file
+unchanged. The empty `ExecStart=` clears the original command.
+
+```sh
+sudo mkdir -p /etc/systemd/system/model-picker.service.d
+printf '[Service]
+ExecStart=
+ExecStart=/usr/bin/python3 -u /home/jetson/touchscreen/home_screen.py /dev/serial/by-id/usb-FTDI_FT232R_USB_UART_A901L8OZ-if00-port0
+' | sudo tee /etc/systemd/system/model-picker.service.d/home-screen.conf
+sudo systemctl daemon-reload
+sudo systemctl restart model-picker
+```
+
+`systemctl cat model-picker` shows the unit with the drop-in, and
+`journalctl -u model-picker -f` follows its output. Only one program can use
+the panel at a time, so stop the service (`sudo systemctl stop model-picker`)
+before running a picker or `touch_test.py` by hand. To go back to
+`model_picker.py`, delete the drop-in:
+
+```sh
+sudo rm /etc/systemd/system/model-picker.service.d/home-screen.conf
+sudo systemctl daemon-reload
+sudo systemctl restart model-picker
+```
+
+**Benchmarks** opens a paged menu of recording tools. **Trajectory planning**
+uses the existing model picker with RL models and records a 30-second run.
+Deploy `record_benchmark.py` alongside the other touchscreen scripts. See the
+[benchmark workflow](../benchmarks/README.md#record-from-the-touchscreen-and-import-on-the-mac)
+for Mac import and training. Add future benchmark entries to `BENCHMARKS`
+in `home_screen.py` with the title, script filename, duration, and whether it needs model selection.

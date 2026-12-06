@@ -18,6 +18,8 @@ WIRE = (97, 245, 91)
 APPROACH = (255, 231, 48)
 BRAKE = (232, 140, 245)
 PANEL_HEIGHT = 88
+FONT = cv2.FONT_HERSHEY_SIMPLEX
+LEGEND = (('Model', MODEL), ('Sent', WIRE), ('Scheduled', APPROACH), ('Braking', BRAKE))
 
 
 @dataclass(frozen=True)
@@ -144,16 +146,41 @@ def geometry(comparison, matrix, row=None):
     return paths, markers
 
 
-def draw(image, frame_label, decision_label=None, overlay=None):
-    frame_height, width = image.shape[:2]
-    output = cv2.copyMakeBorder(image, 0, PANEL_HEIGHT, 0, 0, cv2.BORDER_CONSTANT)
+def panel_layout(width, model_name):
     scale = max(.30, min(.60, width / 1600))
+    legend = []
+    x = 10
+    for text, color in LEGEND:
+        legend.append((text, x, color))
+        x += cv2.getTextSize(text, FONT, scale, 1)[0][0] + 18
 
-    def label(text, x, y, color=(235, 235, 235)):
-        cv2.putText(output, text, (x, frame_height + y), cv2.FONT_HERSHEY_SIMPLEX,
-                    scale, color, 1, cv2.LINE_AA)
+    model_label = None
+    panel_height = PANEL_HEIGHT
+    if model_name:
+        text = f'Policy: {model_name}'
+        text_width = cv2.getTextSize(text, FONT, scale, 1)[0][0]
+        if x + text_width <= width - 10:
+            model_label = (text, x, 72, scale)
+        else:
+            # Give the name its own row when the legend leaves too little room.
+            panel_height += 24
+            name_scale = scale * min(1., max(1, width - 22) / text_width)
+            model_label = (text, 10, 96, name_scale)
+    return scale, legend, model_label, panel_height
+
+
+def draw(image, layout, frame_label, decision_label=None, overlay=None):
+    scale, legend, model_label, panel_height = layout
+    frame_height = image.shape[0]
+    output = cv2.copyMakeBorder(image, 0, panel_height, 0, 0, cv2.BORDER_CONSTANT)
+
+    def label(text, x, y, color=(235, 235, 235), font_scale=scale):
+        cv2.putText(output, text, (x, frame_height + y), FONT, font_scale, color, 1, cv2.LINE_AA)
 
     label(frame_label, 10, 20)
+    if model_label:
+        text, x, y, name_scale = model_label
+        label(text, x, y, font_scale=name_scale)
     if decision_label is None:
         return output
     label(decision_label, 10, 47)
@@ -165,10 +192,8 @@ def draw(image, frame_label, decision_label=None, overlay=None):
         size = {cv2.MARKER_TILTED_CROSS: 25, cv2.MARKER_CROSS: 21,
                 cv2.MARKER_DIAMOND: 15, cv2.MARKER_SQUARE: 9}[shape]
         cv2.drawMarker(canvas, tuple(point), color, shape, size, 2, cv2.LINE_AA)
-    x = 10
-    for text, color in (('Model', MODEL), ('Sent', WIRE), ('Scheduled', APPROACH), ('Braking', BRAKE)):
+    for text, x, color in legend:
         label(text, x, 72, color)
-        x += cv2.getTextSize(text, cv2.FONT_HERSHEY_SIMPLEX, scale, 1)[0][0] + 18
     return output
 
 
@@ -185,8 +210,11 @@ def render(directory, output, speed, events, comparisons):
     calibrations, changes, missing = align(directory, events, comparisons, frames, metadata['capture_id'])
     indices = {segment: [key for key, _ in entries] for segment, entries in changes.items()}
     decisions = {item.decision['decision_id']: item for item in comparisons}
+    model = next((event['model'] for event in events if event.get('event') == 'ready'
+                  and isinstance(event.get('model'), str) and event['model']), '')
+    layout = panel_layout(width, Path(model).name)
     blank = np.zeros((height, width, 3), np.uint8)
-    gap = draw(blank, 'Recording gap')
+    gap = draw(blank, layout, 'Recording gap')
 
     @lru_cache(maxsize=1)
     def drawing_for(segment, decision_id):
@@ -214,9 +242,9 @@ def render(directory, output, speed, events, comparisons):
         index = bisect_right(indices.get(frame.segment, ()), frame.number) - 1
         item = changes[frame.segment][index][1] if index >= 0 else None
         if item is None:
-            return draw(image, frame_label), True
+            return draw(image, layout, frame_label), True
         title, overlay = drawing_for(frame.segment, item.decision['decision_id'])
-        return draw(image, frame_label, title, overlay), True
+        return draw(image, layout, frame_label, title, overlay), True
 
     with tempfile.NamedTemporaryFile(dir=output.parent, suffix='.mp4', delete=False) as stream:
         temporary = Path(stream.name)
@@ -224,7 +252,7 @@ def render(directory, output, speed, events, comparisons):
     try:
         # Use even output dimensions for the MP4 encoder without cropping the image.
         encoded_width = width + width % 2
-        encoded_height = height + PANEL_HEIGHT + height % 2
+        encoded_height = gap.shape[0] + height % 2
         with (directory / 'frames.mjpg').open('rb') as video:
             writer = cv2.VideoWriter(str(temporary), cv2.VideoWriter_fourcc(*'mp4v'), fps * speed,
                                      (encoded_width, encoded_height))
