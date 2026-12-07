@@ -83,6 +83,12 @@ class Benchmarks(unittest.TestCase):
         self.assertEqual(detect(image, np.eye(3), bands, 55, 540, 380)[1], 'ambiguous_red_arc')
         self.assertEqual(detect(image * 0, np.eye(3), bands, 55, 540, 380)[1], 'no_reliable_red_arc')
 
+    def test_rim_correction_reports_no_validation_stops(self):
+        matrix, report = rim_correction([])
+        self.assertIsNone(matrix)
+        self.assertEqual(report['points'], 0)
+        self.assertEqual(report['raw_errors_mm'], [])
+
     def test_blob_detector_takes_the_largest_red_contour(self):
         image = np.zeros((380, 540, 3), dtype=np.uint8)
         cv2.rectangle(image, (100, 120), (160, 180), (0, 0, 255), -1)

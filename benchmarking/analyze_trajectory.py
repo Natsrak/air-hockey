@@ -214,8 +214,8 @@ def rim_correction(validation):
     validation items carry center_mm (camera median) and desired_mm (ground truth).
     Returns (matrix or None, report).
     """
-    detected = np.asarray([item['center_mm'] for item in validation])
-    truth = np.asarray([item['desired_mm'] for item in validation])
+    detected = np.asarray([item['center_mm'] for item in validation], float).reshape(-1, 2)
+    truth = np.asarray([item['desired_mm'] for item in validation], float).reshape(-1, 2)
     report = dict(points=len(validation), raw_errors_mm=np.linalg.norm(detected - truth, axis=1).tolist())
     if len(validation) < 4:
         report['reason'] = 'need at least 4 validation stops for a leave-one-out affine fit'
