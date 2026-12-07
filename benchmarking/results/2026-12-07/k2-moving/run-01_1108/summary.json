@@ -1,0 +1,36 @@
+{
+  "complete": true,
+  "processed": 6431,
+  "detected": 6104,
+  "no_puck_fix": 327,
+  "superseded_frames": 639,
+  "misses": 327,
+  "skipped": 639,
+  "mean_ms": 12.820923916779316,
+  "median_ms": 12.470261000089522,
+  "p95_ms": 17.396615000052407,
+  "p99_ms": 18.21744700009731,
+  "maximum_ms": 23.7209370002347,
+  "over_20_ms": 4,
+  "over_20_ms_percent": 0.0655307994757536,
+  "within_20_ms_percent": 99.93446920052425,
+  "pass_rule": "p99 <= 20 ms",
+  "verdicts": {
+    "p99": {
+      "rule": "p99 <= 20 ms",
+      "status": "pass"
+    },
+    "p95": {
+      "rule": "p95 <= 20 ms",
+      "status": "pass"
+    },
+    "strict": {
+      "rule": "zero successful detections over 20 ms",
+      "status": "fail"
+    }
+  },
+  "strict_rule": "zero successful detections over 20 ms",
+  "strict_status": "fail",
+  "status": "pass",
+  "headline": "6104/6431 detected; mean 12.82 median 12.47 p95 17.40 p99 18.22 max 23.72 ms; 4 over 20 ms (0.066%); superseded 639; p99 rule pass, p95 rule pass, strict rule fail"
+}

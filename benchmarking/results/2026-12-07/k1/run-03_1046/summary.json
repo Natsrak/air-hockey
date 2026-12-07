@@ -1,0 +1,24 @@
+{
+  "count": 10,
+  "mean_radial_mm": 3.5359,
+  "max_radial_mm": 7.631,
+  "max_abs_x_mm": 4.222,
+  "max_abs_y_mm": 6.807,
+  "mean_error_x_mm": -1.0419,
+  "mean_error_y_mm": -0.6314,
+  "max_std_mm": 0.425,
+  "min_detection_rate": 0.9836,
+  "over_20_mm": 0,
+  "minimum_positions": 9,
+  "raw_positions": 11,
+  "excluded_positions": [
+    {
+      "position": 5,
+      "reason": "Operator typo: measured x entered as 13.557 instead of 344.359. Camera mean (343.68, 796.85) matches position 6 (343.66, 796.80), where the corrected measurement was re-entered."
+    }
+  ],
+  "raw_csv": "raw_detection_before_cleanup.csv",
+  "measurement_note": "Ground truth measured by hand on the table with a rule; measurement error of a few mm is possible and is included in these errors.",
+  "status": "pass",
+  "headline": "10 positions; radial mean 3.54 max 7.63 mm; max frame std 0.42 mm; min detection 98%"
+}

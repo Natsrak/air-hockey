@@ -1,0 +1,67 @@
+{
+  "version": 1,
+  "run": "run-02_1102",
+  "started_utc": "2026-12-07T16:02:40.606358+00:00",
+  "host_clock_set": true,
+  "host": "jetson-desktop",
+  "python": "3.6.9",
+  "argv": [
+    "/home/jetson/touchscreen/record_timing.py",
+    "--launcher",
+    "/home/jetson/refactor/run_continuous.sh",
+    "--seconds",
+    "60",
+    "--root",
+    "/home/jetson/benchmark-captures",
+    "--kind",
+    "k2-stationary"
+  ],
+  "code": {
+    "git_commit": null,
+    "git_dirty": null,
+    "file_md5": {
+      "benchmarking/benchmark_io.py": "a8f3ddaf96d0c9792aaa4cf927cf5b43",
+      "benchmarking/detection_benchmark.py": "1490cdeeb885cc9842e9b2ab2a509018",
+      "benchmarking/movement_benchmark.py": "b72f90f8a6b3a07c86ac07ffbd9dab9a",
+      "benchmarking/move_decision_benchmark.py": "7865d3a7efadb95d7d8e39c3cba717dc",
+      "benchmarking/arrival_benchmark.py": "d5912827f7ca2836aedd0611950534ca",
+      "benchmarking/trajectory_capture.py": "adfa453db92b0ca8b437a65e16ce4d98",
+      "benchmarking/analyze_trajectory.py": "5b8669d53369379db3558fb8ac740fb5",
+      "benchmarking/jetson_decision_timing.py": "322190039cdc409a38a2e1ba80a55536",
+      "refactor/refactor-vision/vision.py": "d851b26eb4a77a29f67c11804abc7494",
+      "refactor/refactor-vision/settings.json": "b31fd7e8fc191530cb354762a0b5a40e",
+      "refactor/refactor-movement/movement.py": "130f19b4178bbd895073f6709fc37bfe",
+      "refactor/refactor-movement/transport.py": "7fb5d001657706edc7024478adb40a0f",
+      "refactor/refactor-movement/settings.json": "df58b9713b7feb5054947055d669f6a6",
+      "refactor/refactor-homing/homing.py": "c7e9e16837567757aca04859a0fe8a81",
+      "refactor/refactor-homing/settings.json": "be95e89a57935c60a82dc286e3600a74",
+      "refactor/refactor-intercept/intercept.py": "adf2562fe0fce43fa16b12dcf881b433",
+      "touchscreen/record_timing.py": "73dccb4c1665fd7ff63b38aeb788954f",
+      "touchscreen/home_screen.py": "b13e135c13bd798d9e8e9311ae9eee97"
+    }
+  },
+  "spec": "k2-stationary",
+  "session": "2026-12-07",
+  "notes": "Rescored with the K2 pass rule p99 <= 20 ms (Patrick, Dec 7); p95 and the original strict rule reported beside it.",
+  "final": true,
+  "launched_by": "touchscreen",
+  "motor_power": "off",
+  "puck": "stationary",
+  "seconds": 60,
+  "camera": {
+    "backend": "v4l2",
+    "format": "YUYV",
+    "width": 1280,
+    "height": 720,
+    "fps": 120.0
+  },
+  "camera_format": "YUYV",
+  "downsample": 2,
+  "calibration_center_error_xy_mm": [
+    0.18756898793145638,
+    0.22073036075528307
+  ],
+  "status": "pass",
+  "headline": "6399/6399 detected; mean 12.68 median 12.44 p95 16.63 p99 17.92 max 22.56 ms; 4 over 20 ms (0.063%); superseded 650; p99 rule pass, p95 rule pass, strict rule fail",
+  "finished_utc": "2026-12-07T16:06:20.639481+00:00"
+}

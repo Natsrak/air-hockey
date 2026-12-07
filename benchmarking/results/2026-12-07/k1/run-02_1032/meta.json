@@ -1,0 +1,150 @@
+{
+  "version": 1,
+  "run": "run-02_1032",
+  "started_utc": "2026-12-07T15:32:26.009094+00:00",
+  "host_clock_set": true,
+  "host": "jetson-desktop",
+  "python": "3.6.9",
+  "argv": [
+    "detection_benchmark.py"
+  ],
+  "code": {
+    "git_commit": null,
+    "git_dirty": null,
+    "file_md5": {
+      "benchmarking/benchmark_io.py": "a8f3ddaf96d0c9792aaa4cf927cf5b43",
+      "benchmarking/detection_benchmark.py": "1490cdeeb885cc9842e9b2ab2a509018",
+      "benchmarking/movement_benchmark.py": "b72f90f8a6b3a07c86ac07ffbd9dab9a",
+      "benchmarking/move_decision_benchmark.py": "7865d3a7efadb95d7d8e39c3cba717dc",
+      "benchmarking/arrival_benchmark.py": "d5912827f7ca2836aedd0611950534ca",
+      "benchmarking/trajectory_capture.py": "adfa453db92b0ca8b437a65e16ce4d98",
+      "benchmarking/analyze_trajectory.py": "5b8669d53369379db3558fb8ac740fb5",
+      "benchmarking/jetson_decision_timing.py": "322190039cdc409a38a2e1ba80a55536",
+      "refactor/refactor-vision/vision.py": "d851b26eb4a77a29f67c11804abc7494",
+      "refactor/refactor-vision/settings.json": "b31fd7e8fc191530cb354762a0b5a40e",
+      "refactor/refactor-movement/movement.py": "130f19b4178bbd895073f6709fc37bfe",
+      "refactor/refactor-movement/transport.py": "7fb5d001657706edc7024478adb40a0f",
+      "refactor/refactor-movement/settings.json": "df58b9713b7feb5054947055d669f6a6",
+      "refactor/refactor-homing/homing.py": "c7e9e16837567757aca04859a0fe8a81",
+      "refactor/refactor-homing/settings.json": "be95e89a57935c60a82dc286e3600a74",
+      "refactor/refactor-intercept/intercept.py": "adf2562fe0fce43fa16b12dcf881b433",
+      "touchscreen/record_timing.py": "73dccb4c1665fd7ff63b38aeb788954f",
+      "touchscreen/home_screen.py": "b13e135c13bd798d9e8e9311ae9eee97"
+    }
+  },
+  "spec": "k1",
+  "session": "2026-12-07",
+  "notes": "",
+  "final": false,
+  "motor_power": "off",
+  "camera": {
+    "backend": "v4l2",
+    "format": "YUYV",
+    "width": 1280,
+    "height": 720,
+    "fps": 120.0
+  },
+  "camera_format": "YUYV",
+  "downsample": 2,
+  "calibration": {
+    "schema_version": 2,
+    "units": "mm",
+    "frame_name": "table_top_left_x_width_y_length",
+    "image_size": [
+      1280,
+      720
+    ],
+    "points": [
+      [
+        1110.587890625,
+        160.55555725097656
+      ],
+      [
+        1117.496826171875,
+        541.7650146484375
+      ],
+      [
+        213.84878540039062,
+        182.552978515625
+      ],
+      [
+        221.62240600585938,
+        556.3595581054688
+      ],
+      [
+        662.0526733398438,
+        360.5906066894531
+      ],
+      [
+        16.315082550048828,
+        58.22557067871094
+      ]
+    ],
+    "names": [
+      "O-top (right upper)",
+      "O-bottom (right lower)",
+      "D-top (left upper)",
+      "D-bottom (left lower)",
+      "Center blue dot",
+      "Upper-left table origin"
+    ],
+    "matrix": [
+      [
+        0.028643688760927117,
+        1.045801169359101,
+        -61.359694049069304
+      ],
+      [
+        1.0698747992770983,
+        -0.022869935367966793,
+        -16.12348063023765
+      ],
+      [
+        2.2040388946927067e-05,
+        -3.448998992391137e-06,
+        1.0
+      ]
+    ],
+    "dot_width_mm": 390.144,
+    "dot_length_mm": 933.45,
+    "center_consistency_mm": 0.573095822742509,
+    "axes": {
+      "origin": "selected upper-left playing-surface corner",
+      "x": "down across width",
+      "y": "right along length"
+    },
+    "rink_orientation": {
+      "robot_defends": "left",
+      "robot_scores": "right"
+    },
+    "method": "automatic blue-circle layout; measured wall offsets; center independently checked",
+    "point_methods": [
+      "automatic blue circle",
+      "automatic blue circle",
+      "automatic blue circle",
+      "automatic blue circle",
+      "automatic blue circle",
+      "inferred from measured wall offsets"
+    ],
+    "measured_side_offset_mm": 135.128,
+    "measured_end_offset_mm": 207.645,
+    "table_width_mm": 660.4,
+    "table_length_mm": 1348.74,
+    "center_expected_mm": [
+      330.2,
+      674.37
+    ],
+    "center_measured_mm": [
+      330.3010735626126,
+      674.9341444478648
+    ],
+    "center_error_xy_mm": [
+      0.10107356261261202,
+      0.5641444478648054
+    ]
+  },
+  "calibration_center_error_xy_mm": [
+    0.10107356261261202,
+    0.5641444478648054
+  ]
+}

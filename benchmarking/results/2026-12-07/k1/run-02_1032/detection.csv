@@ -1,0 +1,2 @@
+position,measured_x_mm,measured_y_mm,camera_x_mm,camera_y_mm,error_x_mm,error_y_mm,radial_mm,std_x_mm,std_y_mm,detected_frames,processed_frames,detection_rate
+1,4.557441,39.28185,111.165,1002.138,106.608,962.857,968.74,0.135,0.165,60,60,1.0
