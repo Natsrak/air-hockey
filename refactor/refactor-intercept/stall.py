@@ -1,5 +1,4 @@
 """Detect sustained loss or repeated policy destinations during continuous play."""
-import random
 
 from air_hockey_control.planner import distance_xy
 
@@ -54,22 +53,24 @@ class PuckStall:
             self.repeat_handled = True
 
 
-def recovery_target(last_puck, execution, workspace, is_2d):
-    """Sample inside the half of each motion axis opposite the last puck fix."""
-    target = []
-    for axis, puck_axis in zip('xy' if is_2d else 'x', last_puck):
-        lo, hi = execution[axis + '_min'], execution[axis + '_max']
-        if workspace is not None:
-            lo = max(lo, workspace[axis + 'min'] / 1000)
-            hi = min(hi, workspace[axis + 'max'] / 1000)
-        # Verify the intersection before interpolating. It may be degenerate for
-        # an older model whose trained bounds only touch the firmware workspace.
-        if lo >= hi:
+def recovery_target(last_puck, position, execution, workspace, is_2d):
+    """Move in X toward the opposite rail while holding the settled Y position."""
+    x, y = position
+    lo, hi = execution['x_min'], execution['x_max']
+    if workspace is not None:
+        lo = max(lo, workspace['xmin'] / 1000)
+        hi = min(hi, workspace['xmax'] / 1000)
+    if lo >= hi:
+        return None
+    if is_2d:
+        if not execution['y_min'] <= y <= execution['y_max']:
             return None
-        mid = (hi + lo) / 2
-        margin = min(.005, (hi - lo) / 8)
-        if puck_axis <= mid:
-            target.append(random.uniform(mid + margin, hi - margin))
-        else:
-            target.append(random.uniform(lo + margin, mid - margin))
-    return tuple(target) if is_2d else target[0]
+        if workspace is not None and not workspace['ymin'] / 1000 <= y <= workspace['ymax'] / 1000:
+            return None
+
+    margin = min(.005, (hi - lo) / 8)
+    direction = 1 if last_puck[0] <= (lo + hi) / 2 else -1
+    target_x = hi - margin if direction > 0 else lo + margin
+    if direction * (target_x - x) < .0005:
+        return None
+    return (target_x, y) if is_2d else target_x

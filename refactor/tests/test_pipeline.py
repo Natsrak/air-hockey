@@ -721,11 +721,8 @@ class PipelineTests(unittest.TestCase):
                 for _, recovery in recoveries:
                     self.assertEqual(recovery['reason'], 'puck_lost')
                     x, y = recovery['target_m']
-                    hi_y = min(execution['y_max'], WORKSPACE['ymax']/1000)
-                    self.assertGreater(x, (execution['x_min']+execution['x_max'])/2)
-                    self.assertLess(x, min(execution['x_max'], WORKSPACE['xmax']/1000))
-                    self.assertGreater(y, execution['y_min'])
-                    self.assertLess(y, (execution['y_min']+hi_y)/2)
+                    self.assertAlmostEqual(x, min(execution['x_max'], WORKSPACE['xmax']/1000) - .005)
+                    self.assertEqual(y, .35)
                 if play:
                     self.assertGreater(play.decide.call_count, 2)
                     self.assertTrue(all(call.args[5] == 1.5 for call in play.decide.call_args_list))
@@ -757,6 +754,7 @@ class PipelineTests(unittest.TestCase):
         [recovery] = [info for event, info in events if event == 'stall_recovery_queued']
         self.assertEqual(recovery['reason'], 'repeated_destination')
         self.assertGreater(recovery['target_m'][0], policy.mid)
+        self.assertEqual(recovery['target_m'][1], .35)
         [arrival] = [info for event, info in events if event == 'stall_recovery_complete']
         self.assertEqual(arrival['hold_s'], .25)
         arrival_stamp = controller.settled_at.call_args.args[1]
@@ -784,13 +782,20 @@ class PipelineTests(unittest.TestCase):
 
     def test_one_dimensional_recovery_moves_along_the_defensive_line(self):
         limits = dict(x_min=.02, x_max=.64, defense_y=.207645)
-        with patch('stall.random.uniform', side_effect=lambda lo, hi: (lo + hi)/2):
-            high_x = recovery_target((.12, .4), limits, WORKSPACE, is_2d=False)
-            low_x = recovery_target((.58, .4), limits, WORKSPACE, is_2d=False)
-        self.assertLess(WORKSPACE['xmin']/1000, low_x)
-        self.assertLess(low_x, .33)
-        self.assertLess(.33, high_x)
-        self.assertLess(high_x, WORKSPACE['xmax']/1000)
+        position = (.33, limits['defense_y'])
+        high_x = recovery_target((.12, .4), position, limits, WORKSPACE, is_2d=False)
+        low_x = recovery_target((.58, .4), position, limits, WORKSPACE, is_2d=False)
+        self.assertAlmostEqual(high_x, WORKSPACE['xmax']/1000 - .005)
+        self.assertAlmostEqual(low_x, WORKSPACE['xmin']/1000 + .005)
+
+    def test_lateral_recovery_keeps_y_and_skips_moves_back_toward_the_puck(self):
+        limits = dict(x_min=.07, x_max=.64, y_min=.2, y_max=.60)
+        puck = (.62, .22)
+        x, y = recovery_target(puck, (.33, .43), limits, WORKSPACE, is_2d=True)
+        self.assertAlmostEqual(x, .075)
+        self.assertEqual(y, .43)
+        self.assertIsNone(recovery_target(puck, (.072, .43), limits, WORKSPACE, is_2d=True))
+        self.assertIsNone(recovery_target(puck, (.33, .19), limits, WORKSPACE, is_2d=True))
 
     def test_tracking_loss_discards_only_the_unsent_target(self):
         peer = SerialPeer()

@@ -303,8 +303,10 @@ def run_trials(args, policy, execution, camera, profile, settings, controller, e
                     continue
                 reason = stall.reason(received)
                 if shot_start is not None and reason:
-                    if controller.idle_position(now) is not None:
-                        target = recovery_target(stall.last_puck, execution, controller.workspace, policy.is_2d)
+                    position = controller.idle_position(now)
+                    if position is not None:
+                        target = recovery_target(stall.last_puck, position, execution, controller.workspace,
+                                                 policy.is_2d)
                         if target is None:
                             stall.handled(reason)
                             emit('stall_recovery_unavailable', reason=reason)
