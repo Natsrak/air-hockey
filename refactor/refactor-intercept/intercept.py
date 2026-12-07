@@ -20,7 +20,8 @@ sys.path.extend(str(ROOT / name) for name in ('refactor-vision', 'refactor-movem
 
 import homing
 import movement
-from goal_mouth import GOAL_MOUTH_M, GoalSweep
+from camera_recovery import CameraReconnect
+from goal_mouth import CameraGoalSweep, GOAL_MOUTH_M, GoalSweep
 from policy import Policy, PuckTracker, PuckCoast
 from score_feed import ScoreJournal, winning_side
 from stall import PuckStall, recovery_waypoints
@@ -34,6 +35,7 @@ from air_hockey_control.scoring import ScoreTrials, open_source
 
 STALL_RECOVERY_HOLD_S = .25
 TRAJECTORY_VIDEO_FPS = 60
+CAMERA_CLOSE_RETRY_S = 10.
 
 
 class CameraFault(RuntimeError):
@@ -166,7 +168,7 @@ def run_trials(args, policy, execution, camera, profile, settings, controller, e
     stall = PuckStall() if args.continuous_play and controller else None
     goal_sweep = GoalSweep() if stall and policy.is_2d and controller.workspace else None
     recovery_moves = ()
-    recovery_started = None
+    recovery_started = recovery_reason = None
     recovery_hold_until = start
     next_decision = start
     planning_budget = min(.075, .60 * watchdog_s)
@@ -209,6 +211,8 @@ def run_trials(args, policy, execution, camera, profile, settings, controller, e
                     if recovery_xy == (event['target_x_m'], event['target_y_m']):
                         emit('stall_recovery_rejected', target_m=recovery_move, reason=event['reason'])
                         recovery_moves = ()
+                        if recovery_reason == 'stationary_puck':
+                            stall.handled(recovery_reason)
                 if play:
                     if event['event'] in ('move_rejected', 'camera_timing_skipped'):
                         play.rejected()
@@ -308,18 +312,21 @@ def run_trials(args, policy, execution, camera, profile, settings, controller, e
                     recovery_hold_until = now + STALL_RECOVERY_HOLD_S
                     emit('stall_recovery_complete', target_m=recovery_move, hold_s=STALL_RECOVERY_HOLD_S)
                 if now < recovery_hold_until:
+                    if recovery_reason == 'stationary_puck':
+                        stall.handled(recovery_reason)
                     continue
                 reason = stall.reason(received)
                 if shot_start is not None and reason:
                     position = controller.idle_position(now)
                     if position is not None:
                         waypoints = recovery_waypoints(stall.last_puck, position, execution, controller.workspace,
-                                                       policy.is_2d)
+                                                       policy.is_2d, stationary_sweep=reason == 'stationary_puck')
                         if not waypoints:
                             stall.handled(reason)
                             emit('stall_recovery_unavailable', reason=reason)
                         elif controller.target(waypoints[0]):
                             recovery_moves, recovery_started = waypoints, now
+                            recovery_reason = reason
                             stall.handled(reason)
                             next_decision = now
                             center_goal_only = False
@@ -589,6 +596,7 @@ def diagnostic_metadata(value):
 class Diagnostics:
     PADDLE_ONLY_EVENTS = {
         'ready', 'trial_aborted', 'motion_fault', 'motion_paused', 'stop_failed',
+        'camera_recovery_waiting', 'camera_warning',
         'waiting_for_pico_usb', 'pico_usb_lost', 'pico_usb_restored', 'session_failed',
         'resuming_after_limit_backoff',
         'manual_rehome_available', 'manual_rehome_started', 'manual_rehome_complete',
@@ -870,6 +878,39 @@ def check_camera(camera, args):
         raise CameraFault('Camera could not supply a fresh frame')
 
 
+def recover_game_camera(reconnect, controller, args, execution, deadline, park_timeout, emit, warn):
+    sweep = CameraGoalSweep(controller, execution)
+    last_error = None
+    while time.monotonic() < deadline:
+        check_rehome_request(args)
+        for event in controller.drain_events():
+            if event['event'] == 'move_rejected':
+                sweep.rejected(event)
+            emit(**event)
+        if controller.game_over:
+            return
+        controller.heartbeat()
+        receiving = reconnect.receiving()
+        warn(not receiving)
+        finished = not reconnect.thread.is_alive()
+        result = reconnect.take()
+        if result is not None:
+            controller.discard_unsent_target()
+            return result
+        if finished:
+            raise CameraFault(reconnect.error or 'Camera recovery worker exited')
+        if reconnect.error and reconnect.error != last_error:
+            last_error = reconnect.error
+            emit('camera_recovery_retry', reason=last_error)
+        if not receiving:
+            target = sweep.step(time.monotonic(), park_timeout)
+            if target is not None:
+                emit('camera_recovery_sweep', target_m=target)
+        else:
+            controller.discard_unsent_target()
+        time.sleep(min(.02, controller.timeout / 4))
+
+
 def arm_motion(client, policy, execution, workspace, settings):
     center = [policy.mid, execution['defense_y']]
     state = movement.move(client, center, workspace, settings['park_timeout_s'])
@@ -1031,6 +1072,19 @@ def run(args, policy, vision_cfg, motors, home_cfg, limits, emit, score_journal=
     generations = count(1)
     video_segments = count(1)
     segment = None
+    reconnect = None
+    camera_warning = False
+
+    def warn_camera(active):
+        nonlocal camera_warning
+        if active != camera_warning:
+            camera_warning = active
+            emit('camera_warning', active=active)
+
+    def start_reconnect(old_camera):
+        warn_camera(True)
+        return CameraReconnect(old_camera, lambda: new_camera(vision_cfg),
+                               lambda opened: calibration(opened, vision_cfg, args, lambda *a, **kw: None))
 
     def start_video_segment():
         number = next(video_segments)
@@ -1121,16 +1175,18 @@ def run(args, policy, vision_cfg, motors, home_cfg, limits, emit, score_journal=
                            video_segment=segment)
                 break
             except (CameraFault, MotionFault) as error:
-                camera_fault = isinstance(error, CameraFault)
+                camera_fault = isinstance(error, CameraFault) or reconnect is not None
                 if segment is not None:
                     emit('trajectory_video_recovery', phase='camera' if camera_fault else 'motion',
                          monotonic_s=time.monotonic(), video_segment=segment)
-                    if camera_fault:
+                    if camera_fault and camera is not None:
                         camera.set_packet_sink(None)
                 if score:
                     score.finish(valid=False)
                 emit('trial_aborted', reason=str(error))
                 try:
+                    if camera_fault and args.scoreboard_game and reconnect is None:
+                        reconnect, camera = start_reconnect(camera), None
                     backed_off_state = None
                     requested_home = False
                     previous_uptime_ms = previous_received_at = None
@@ -1187,8 +1243,44 @@ def run(args, policy, vision_cfg, motors, home_cfg, limits, emit, score_journal=
                             camera_fault = True
                             if segment is not None:
                                 camera.set_packet_sink(None)
+                    if camera_fault and args.scoreboard_game:
+                        if reconnect is None:
+                            reconnect, camera = start_reconnect(camera), None
+                        update = sync_scoreboard(client, firmware, emit, score_journal)
+                        if finish_if_won(args, client, motors, update):
+                            return
+                        initial = movement.idle_state(client, workspace)
+                        controller = Controller(client, execution, initial, motors['watchdog_ms']/1000,
+                                                workspace=workspace, stream_hz=motors['stream_hz'],
+                                                connection_generation=next(generations), stop_on_win=True)
+                        controller.start()
+                        if requested_home:
+                            emit('manual_rehome_complete')
+                        result = recover_game_camera(reconnect, controller, args, execution, deadline,
+                                                     motors['park_timeout_s'], emit_controller_event, warn_camera)
+                        if result is None:
+                            break
+                        camera, profile = result
+                        reconnect = None
+                        warn_camera(False)
+                        emit('calibrated', profile=profile)
+                        if recorder is not None:
+                            segment = start_video_segment()
+                            emit('trajectory_video_recovery', phase='camera', video_segment=segment,
+                                 monotonic_s=time.monotonic())
+                            emit('trajectory_video_recovery', phase='resumed', video_segment=segment,
+                                 monotonic_s=time.monotonic())
+                        emit('ready_for_next_trial', recovered_from=str(error))
+                        continue
                     if camera_fault:
                         camera.close()
+                        if camera.cap is not None and time.monotonic() < deadline:
+                            wait_s = min(CAMERA_CLOSE_RETRY_S, max(0., deadline - time.monotonic()))
+                            emit('camera_recovery_waiting', reason='Waiting for the camera read to return',
+                                 timeout_s=wait_s)
+                            camera.close(timeout=wait_s)
+                        if time.monotonic() >= deadline:
+                            break
                         if camera.cap is not None:
                             raise RuntimeError('Camera native read is still blocked')
                         camera = new_camera(vision_cfg)
@@ -1236,7 +1328,16 @@ def run(args, policy, vision_cfg, motors, home_cfg, limits, emit, score_journal=
                         emit('trajectory_video_recovery', phase='resumed',
                              monotonic_s=time.monotonic(), video_segment=segment)
                     emit('ready_for_next_trial', recovered_from=str(error))
+                except RehomeRequested:
+                    continue
                 except Exception as recovery_error:
+                    if reconnect is not None and controller is not None:
+                        controller.close()
+                        if controller.game_over:
+                            break
+                        for event in controller.drain_events():
+                            emit_controller_event(**event)
+                        controller = None
                     paused(emit, recovery_error,
                            args if client and hasattr(args, 'rehome_requested') else None)
     except KeyboardInterrupt:
@@ -1244,7 +1345,7 @@ def run(args, policy, vision_cfg, motors, home_cfg, limits, emit, score_journal=
         raise
     finally:
         try:
-            if segment is not None:
+            if segment is not None and camera is not None:
                 camera.set_packet_sink(None)
             if controller:
                 controller.close(force=aborted)
@@ -1263,7 +1364,10 @@ def run(args, policy, vision_cfg, motors, home_cfg, limits, emit, score_journal=
             try:
                 if client:
                     client.close()
-                camera.close()
+                if reconnect is not None:
+                    reconnect.close()
+                if camera is not None:
+                    camera.close()
                 if args.preview:
                     cv2.destroyAllWindows()
                 if score:

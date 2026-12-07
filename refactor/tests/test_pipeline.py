@@ -153,7 +153,7 @@ class SyntheticCamera:
     def set_packet_sink(self, sink):
         self.packet_sink = sink
 
-    def close(self):
+    def close(self, *, timeout=2):
         self.cap = None
 
 
@@ -672,7 +672,10 @@ class PipelineTests(unittest.TestCase):
 
     def test_continuous_loss_recovery_waits_for_idle_and_rearms_for_both_controllers(self):
         corner = [.10, .58]
-        readings = [None]*22 + [corner]*4 + [None]*28 + [corner]*4 + [None]*28 + [corner]*4
+        # Two raw fixes amidst the misses yield one reliable position. The
+        # longer middle segment lets a majority of reliable positions rearm.
+        loss = [None]*13 + [[.14, .58]]*2 + [None]*13
+        readings = [None]*22 + [corner]*4 + loss + [corner]*14 + loss + [corner]*4
         for mode in ('rl', 'deterministic'):
             with self.subTest(controller=mode):
                 argv = ['intercept.py', '--controller', mode, '--trigger-mode', 'continuous']
@@ -746,11 +749,15 @@ class PipelineTests(unittest.TestCase):
         same_target = [.12, .22]
         controller.target.side_effect = lambda target, **options: target != same_target
         events = []
+
+        def observe(*args, **kwargs):
+            return dict(puck_xy_m=[.10 if camera.received < 1.4 else .125, .22])
+
         with patch.object(intercept.time, 'monotonic', side_effect=lambda: camera.received), \
                 patch.object(policy, 'target', return_value=same_target), \
-                patch.object(intercept.vision, 'observe', return_value=dict(puck_xy_m=[.10, .22])):
+                patch.object(intercept.vision, 'observe', side_effect=observe):
             intercept.run_trials(args, policy, policy.meta, camera, {'matrix': np.eye(3)},
-                                 settings, controller, lambda event, **kw: events.append((event, kw)), 3., 10.)
+                                 settings, controller, lambda event, **kw: events.append((event, kw)), 2.3, 10.)
         self.assertTrue(all(not info['queued'] for event, info in events if event == 'decision'))
         [recovery] = [info for event, info in events if event == 'stall_recovery_queued']
         self.assertEqual(recovery['reason'], 'repeated_destination')
@@ -767,10 +774,10 @@ class PipelineTests(unittest.TestCase):
         stall = PuckStall()
         for i in range(12):
             stamp = i/10
-            stall.observe((.10+i*.012, .3), stamp)
+            stall.observe((.10+i*.022, .3), stamp)
             stall.request((.30, .30), stamp)
             self.assertIsNone(stall.reason(stamp))
-        for start, puck in ((2., (.10, .3)), (5., (.12, .3))):
+        for start, puck in ((2., (.10, .3)), (5., (.125, .3))):
             for i in range(12):
                 stamp = start+i/10
                 stall.observe(puck, stamp)
@@ -780,31 +787,156 @@ class PipelineTests(unittest.TestCase):
             stall.observe(puck, stamp+.1)
             self.assertIsNone(stall.reason(stamp+.1))
 
-    def test_puck_loss_timeout_uses_the_last_reliable_puck_y(self):
+    def test_puck_loss_votes_over_the_window_for_the_last_reliable_puck_y(self):
         stall = PuckStall()
-        self.assertIsNone(stall.reason(2.))
-        stall.observe((.10, .149), 0.)
-        stall.observe(None, .599)
-        self.assertIsNone(stall.reason(.599))
-        self.assertEqual(stall.reason(.600), 'puck_lost')
-        stall.handled('puck_lost')
-        self.assertIsNone(stall.reason(.70))
+        stall.observe(None, 0.)
+        self.assertIsNone(stall.reason(0.))
+        for y, window in ((.149, .6), (.150, 1.)):
+            stall = PuckStall()
+            puck = (.10, y)
+            stall.observe(puck, 0.)
+            stall.observe(None, .2)
+            stall.observe(puck, .4)
+            stall.observe(None, window - .001)
+            self.assertIsNone(stall.reason(window - .001))
+            stall.observe(None, window)
+            self.assertEqual(stall.reason(window), 'puck_lost')
 
-        stall.observe((.10, .150), 2.)
-        self.assertIsNone(stall.reason(2.600))
-        self.assertEqual(stall.reason(3.), 'puck_lost')
+    def test_puck_loss_requires_a_majority_and_rearms_after_a_majority_of_fixes(self):
+        stall = PuckStall()
+        puck = (.10, .12)
+        for stamp, observation in ((0., puck), (.1, None), (.2, puck), (.3, None), (.6, puck)):
+            stall.observe(observation, stamp)
+        self.assertIsNone(stall.reason(.6))  # Two fixes and two misses.
+        stall.observe(None, .61)
+        self.assertEqual(stall.reason(.61), 'puck_lost')
+        stall.handled('puck_lost')
+        stall.observe(None, .7)
+        stall.observe(None, .8)
+        stall.observe(puck, .9)
+        self.assertIsNone(stall.reason(.9))  # One fix leaves the episode handled.
+        stall.observe(None, .95)
+        self.assertIsNone(stall.reason(.95))
+        for stamp in (1.1, 1.2, 1.3, 1.4):
+            stall.observe(puck, stamp)
+        self.assertIsNone(stall.reason(1.4))
+        for stamp in (1.5, 1.6, 1.7, 1.8):
+            stall.observe(None, stamp)
+        self.assertEqual(stall.reason(1.8), 'puck_lost')
 
     def test_repeated_destination_still_waits_one_second_below_150_mm(self):
         stall = PuckStall()
-        puck = (.10, .12)
-        target = (.30, .30)
-        for stamp in (0., .6, .999):
+        stall.observe((.10, .12), 0.)
+        stall.request((.30, .30), 0.)
+        puck = (.115, .12)
+        target = (.315, .30)
+        for stamp in (.6, .999):
             stall.observe(puck, stamp)
             stall.request(target, stamp)
             self.assertIsNone(stall.reason(stamp))
         stall.observe(puck, 1.)
         stall.request(target, 1.)
         self.assertEqual(stall.reason(1.), 'repeated_destination')
+
+    def test_stationary_stall_ignores_intermittent_misses_and_restarts_on_movement(self):
+        stall = PuckStall()
+        stall.observe((.10, .12), 0.)
+        stall.observe((.114, .12), 1.499)
+        self.assertIsNone(stall.reason(1.499))
+        stall.observe((.114, .12), 1.4995)
+        stall.observe(None, 1.5)
+        self.assertEqual(stall.reason(1.5), 'stationary_puck')
+        stall.handled('stationary_puck')
+        stall.observe((.114, .12), 4.)
+        self.assertIsNone(stall.reason(4.))
+        stall.observe((.114, .12), 5.5)
+        self.assertEqual(stall.reason(5.5), 'stationary_puck')
+        stall.handled('stationary_puck')
+
+        stall.observe((.114, .12), 8.)
+        stall.observe((.116, .12), 10.)
+        stall.observe((.116, .12), 11.)
+        self.assertIsNone(stall.reason(11.))
+        stall.observe(None, 11.2)
+        stall.observe((.116, .12), 11.4)
+        stall.observe((.116, .12), 11.5)
+        self.assertEqual(stall.reason(11.5), 'stationary_puck')
+
+    def test_stationary_stall_yields_to_tracking_loss_even_after_loss_is_handled(self):
+        stall = PuckStall()
+        puck = (.10, .12)
+        stall.observe(puck, 0.)
+        stall.observe(puck, 1.25)
+        for stamp in (1.3, 1.4, 1.5):
+            stall.observe(None, stamp)
+        self.assertEqual(stall.reason(1.5), 'puck_lost')
+        stall.handled('puck_lost')
+        self.assertIsNone(stall.reason(1.5))
+
+    def test_stationary_stall_retries_ordered_sweeps_after_settle_and_hold_at_low_y(self):
+        with patch.object(sys, 'argv', ['intercept.py', '--trigger-mode', 'continuous']):
+            args = intercept.parse_args()
+        policy, settings, _, _ = intercept.configure(args)
+        camera = SimpleNamespace(received=0., max_age_s=.12)
+
+        def read(divisor):
+            camera.received += .05
+
+        camera.read = read
+        controller = unittest.mock.Mock(workspace=WORKSPACE)
+        controller.drain_events.return_value = []
+        start_position = (.30, .08)
+        puck = (.10, .12)
+        controller.snapshot.return_value = ((*start_position, 0., 0.), None)
+        first_sweep = recovery_waypoints(puck, start_position, policy.meta, WORKSPACE, True,
+                                         stationary_sweep=True)
+        second_sweep = recovery_waypoints(puck, first_sweep[-1], policy.meta, WORKSPACE, True,
+                                          stationary_sweep=True)
+        controller.idle_position.side_effect = [start_position, first_sweep[-1]]
+        sent = []
+
+        def send_target(target, **options):
+            if target in first_sweep or target in second_sweep:
+                sent.append((target, camera.received))
+                return True
+            return False
+
+        controller.settled_at.side_effect = lambda target, now: now >= sent[-1][1] + .5
+        controller.target.side_effect = send_target
+        events = []
+
+        def observe(*args, **kwargs):
+            visible = round(camera.received / .05) % 10 != 0
+            return dict(puck_xy_m=puck if visible else None)
+
+        with patch.object(intercept.time, 'monotonic', side_effect=lambda: camera.received), \
+                patch.object(policy, 'target', side_effect=lambda action: [.2 if round(camera.received/.05) % 2 else .4, .22]), \
+                patch.object(intercept.vision, 'observe', side_effect=observe):
+            intercept.run_trials(args, policy, policy.meta, camera, {'matrix': np.eye(3)}, settings,
+                                 controller, lambda event, **kw: events.append((event, camera.received, kw)),
+                                 6.4, 10.)
+        [start] = [stamp for event, stamp, _ in events if event == 'shot_started']
+        first, second = [(stamp, info) for event, stamp, info in events if event == 'stall_recovery_queued']
+        completed, _ = [stamp for event, stamp, _ in events if event == 'stall_recovery_complete']
+        self.assertGreaterEqual(first[0] - start, 1.5)
+        self.assertLess(first[0] - start, 1.55)
+        self.assertGreaterEqual(second[0] - completed, 1.75)
+        self.assertLess(second[0] - completed, 1.9)
+        self.assertEqual([info['reason'] for _, info in (first, second)], ['stationary_puck'] * 2)
+        self.assertEqual(tuple(info['waypoints_m'] for _, info in (first, second)), (first_sweep, second_sweep))
+        self.assertEqual(tuple(goal for goal, _ in sent), first_sweep + second_sweep)
+        self.assertTrue(all(second[1] >= first[1] + .5 for first, second in zip(sent, sent[1:])))
+
+    def test_stationary_sweep_changes_y_then_x_toward_the_farther_bounds(self):
+        limits = dict(x_min=.07, x_max=.64, y_min=.065, y_max=.65)
+        far_x = WORKSPACE['xmax']/1000 - .005
+        far_y = WORKSPACE['ymax']/1000 - .005
+        near_x, near_y = limits['x_min'] + .005, limits['y_min'] + .005
+        puck = (.10, .12)
+        self.assertEqual(recovery_waypoints(puck, (.08, .08), limits, WORKSPACE, True, stationary_sweep=True),
+                         ((.08, far_y), (far_x, far_y)))
+        self.assertEqual(recovery_waypoints(puck, (far_x, far_y), limits, WORKSPACE, True, stationary_sweep=True),
+                         ((far_x, near_y), (near_x, near_y)))
 
     def test_one_dimensional_recovery_moves_along_the_defensive_line(self):
         limits = dict(x_min=.02, x_max=.64, defense_y=.207645)
@@ -813,12 +945,14 @@ class PipelineTests(unittest.TestCase):
             self.assertEqual(recovery_waypoints((.12, .4), position, limits, WORKSPACE, False), (.24,))
         high_x, = recovery_waypoints((.12, .13), position, limits, WORKSPACE, False)
         self.assertAlmostEqual(high_x, WORKSPACE['xmax']/1000 - .005)
+        self.assertEqual(recovery_waypoints((.12, .4), position, limits, WORKSPACE, False,
+                                            stationary_sweep=True), (high_x,))
 
     def test_low_stall_waypoints_use_the_opposite_rail_and_lowest_allowed_y(self):
         limits = dict(x_min=.07, x_max=.64, y_min=.065, y_max=.60)
         far_x = WORKSPACE['xmax']/1000 - .005
-        self.assertEqual(recovery_waypoints((.07, .4), (.08, .08), limits, WORKSPACE, True),
-                         ((.08, .10), (far_x, .10), (far_x, .065)))
+        self.assertEqual(recovery_waypoints((.07, .4), (.08, .07), limits, WORKSPACE, True),
+                         ((.08, .075), (far_x, .075), (far_x, .065)))
         near_x = limits['x_min'] + .005
         self.assertEqual(recovery_waypoints((.59, .13), (.59, .16), limits, WORKSPACE, True),
                          ((near_x, .16), (near_x, .065)))
@@ -834,7 +968,7 @@ class PipelineTests(unittest.TestCase):
             args = intercept.parse_args()
         policy, settings, _, _ = intercept.configure(args)
         execution = dict(policy.meta, y_min=.065)
-        position = (.1, .08)
+        position = (.1, .07)
         puck = (.1, .12)
         waypoints = recovery_waypoints(puck, position, execution, WORKSPACE, True)
         self.assertEqual(len(waypoints), 3)
@@ -859,12 +993,16 @@ class PipelineTests(unittest.TestCase):
         controller.target.side_effect = target
         controller.settled_at.side_effect = lambda goal, now: now >= sent[-1][1] + .1
         events = []
+
+        def observe(*args, **kwargs):
+            return dict(puck_xy_m=puck if camera.received < 1.4 else (.125, .12))
+
         with patch.object(intercept.time, 'monotonic', side_effect=lambda: camera.received), \
                 patch.object(policy, 'target', return_value=[.12, .22]), \
-                patch.object(intercept.vision, 'observe', return_value=dict(puck_xy_m=puck)):
+                patch.object(intercept.vision, 'observe', side_effect=observe):
             intercept.run_trials(args, policy, execution, camera, {'matrix': np.eye(3)}, settings,
                                  controller, lambda event, **kw: events.append((event, camera.received, kw)),
-                                 3., 10.)
+                                 2.3, 10.)
         self.assertEqual(tuple(goal for goal, _ in sent), waypoints)
         self.assertTrue(all(second[1] >= first[1] + .1 for first, second in zip(sent, sent[1:])))
         [completed] = [(stamp, info) for event, stamp, info in events if event == 'stall_recovery_complete']
@@ -1530,6 +1668,8 @@ class PipelineTests(unittest.TestCase):
             return read(divisor)
 
         camera.read = read_until_stall
+        close = unittest.mock.Mock(wraps=camera.close, side_effect=[None, unittest.mock.DEFAULT])
+        camera.close = close
         events = []
         with patch.object(intercept.movement, 'connect', return_value=client), \
                 patch.object(intercept, 'new_camera', side_effect=[camera, SyntheticCamera()]):
@@ -1537,6 +1677,11 @@ class PipelineTests(unittest.TestCase):
                           lambda event, **fields: events.append((event, fields)))
         names = [name for name, _ in events]
         self.assertEqual(names.count('calibrated'), 2)
+        self.assertEqual(names.count('camera_recovery_waiting'), 1)
+        self.assertNotIn('motion_paused', names)
+        self.assertEqual(close.call_count, 2)
+        self.assertGreater(close.call_args.kwargs['timeout'], 0)
+        self.assertLessEqual(close.call_args.kwargs['timeout'], .65)
         self.assertLess(names.index('trial_aborted'), names.index('ready_for_next_trial'))
         self.assertEqual(names.count('shot_started'), 2)
         self.assertEqual(names.count('parked'), 2)
@@ -1546,6 +1691,83 @@ class PipelineTests(unittest.TestCase):
         self.assertEqual({frame['segment'] for frame in frames}, {'1', '2'})
         self.assertEqual([fields['video_segment'] for event, fields in events
                           if event == 'trajectory_video_segment'], [1, 2])
+
+    def test_game_sweeps_at_the_goal_while_the_camera_reopens(self):
+        class GameCamera(SyntheticCamera):
+            def has_fresh_frame(self):
+                return self.cap is not None and time.monotonic() - getattr(self, 'received', 0) <= self.max_age_s
+
+        args = ['intercept.py', '--execute', '--camera-format', 'MJPG', '--trigger-mode', 'continuous',
+                '--scoreboard-game', '--seconds', '1.6']
+        with patch.object(sys, 'argv', args):
+            args = intercept.parse_args()
+        policy, vision, motors, homing = intercept.configure(args)
+        limits = intercept.movement.motion_limits(policy.meta)
+        peer = SerialPeer()
+        client = client_with(peer)
+        camera = GameCamera()
+        camera_releases = Event()
+        read = camera.read
+        close = camera.close
+        reads = 0
+
+        def read_until_stall(divisor=1):
+            nonlocal reads
+            if divisor != 1:
+                reads += 1
+                if reads > 12:
+                    raise TimeoutError('Simulated camera stall')
+            return read(divisor)
+
+        def close_when_released(*, timeout=2):
+            if camera_releases.wait(min(timeout, .02)):
+                close()
+
+        camera.read = read_until_stall
+        camera.close = close_when_released
+        events = []
+        targets = []
+
+        def emit(event, **fields):
+            events.append((event, fields))
+            if event == 'camera_recovery_sweep':
+                targets.append(fields['target_m'])
+                if len(targets) == 3:
+                    camera_releases.set()
+
+        with patch.object(intercept.movement, 'connect', return_value=client), \
+                patch.object(intercept, 'new_camera', side_effect=[camera, GameCamera()]):
+            intercept.run(args, policy, vision, motors, homing, limits, emit)
+        self.assertEqual(len(targets), 3)
+        self.assertEqual(targets[0], targets[2])
+        self.assertNotEqual(targets[0][0], targets[1][0])
+        self.assertEqual(targets[0][1], targets[1][1])
+        self.assertEqual([fields['active'] for event, fields in events if event == 'camera_warning'], [True, False])
+        names = [event for event, _ in events]
+        self.assertEqual(names.count('shot_started'), 2)
+        self.assertEqual(names.count('parked'), 1)
+        self.assertNotIn('motion_paused', names)
+        self.assertEqual(sum(packet['cmd'] == 'HOME' for packet in peer.sent), 1)
+        self.assertFalse(any(packet['cmd'] == 'SCORE_RESET' for packet in peer.sent))
+
+    def test_camera_goal_sweep_uses_faster_speeds_and_respects_axis_acceleration(self):
+        limits = dict(x_min=.06, x_max=.60, y_min=.06, y_max=.62, max_speed=2.5,
+                      max_acceleration=40., max_acceleration_x=20., max_acceleration_y=20.)
+        controller = unittest.mock.Mock(is_2d=True, workspace=WORKSPACE, meta=limits)
+        controller.target.return_value = controller.settled_at.return_value = True
+        controller.idle_position.side_effect = [(.25, .40), (.25, .072)]
+        sweep = intercept.CameraGoalSweep(controller, limits)
+        self.assertEqual(sweep.step(0., 10.), (.25, .072))
+        self.assertAlmostEqual(controller.target.call_args.kwargs['arrival_duration'], 1.5 * (.40 - .072) / .50 + .005)
+        self.assertEqual(sweep.step(1., 10.), (.41, .072))
+        self.assertAlmostEqual(controller.target.call_args.kwargs['arrival_duration'], 1.5 * (.41 - .25) / .75 + .005)
+
+        controller.idle_position.side_effect = None
+        controller.idle_position.return_value = (.248, .072)
+        limits['max_acceleration_x'] = 4.
+        sweep = intercept.CameraGoalSweep(controller, limits)
+        self.assertEqual(sweep.step(0., 10.), (.25, .072))
+        self.assertAlmostEqual(controller.target.call_args.kwargs['arrival_duration'], math.sqrt(6 * .002 / 4.) + .005)
 
     def test_bad_config_exits_before_homing_or_stop(self):
         with patch.object(sys, 'argv', ['intercept.py', '--execute']):

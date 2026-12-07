@@ -1,6 +1,7 @@
 """Detect a stationary puck at the robot goal and attempt one lateral sweep."""
 
 import math
+from stall import motion_bounds
 from worker import MotionFault
 
 GOAL_MOUTH_M = (.2582, .4022, -.028, .028)  # x min/max, y min/max
@@ -11,6 +12,75 @@ MAX_FRAME_GAP_S = .15
 STILL_RADIUS_M = .010
 STAGE_SPEED_M_S = .20
 SWEEP_SPEED_M_S = .75
+CAMERA_STAGE_SPEED_M_S = .50
+
+
+class CameraGoalSweep:
+    """Repeat a bounded sweep across the goal using Pico telemetry alone."""
+
+    def __init__(self, controller, execution):
+        self.controller = controller
+        self.index = self.target = self.started = None
+        self.at_goal = False
+        self.suspended = False
+        x_lo, x_hi = motion_bounds('x', execution, controller.workspace)
+        left, right = max(SWEEP_START[0], x_lo + .010), min(SWEEP_END[0], x_hi - .010)
+        self.ends = ()
+        if right <= left:
+            return
+        if controller.is_2d:
+            y_lo, y_hi = motion_bounds('y', execution, controller.workspace)
+            goal_y = max(SWEEP_START[1], y_lo + .012)
+            if goal_y > y_hi - .012:
+                return
+            self.ends = ((left, goal_y), (right, goal_y))
+        else:
+            self.ends = (left, right)
+
+    def rejected(self, event):
+        xy = self.target if self.controller.is_2d else (self.target, self.controller.meta['defense_y'])
+        if xy == (event['target_x_m'], event['target_y_m']):
+            self.suspended = True
+
+    def step(self, now, timeout):
+        if not self.ends or self.suspended:
+            return
+        if self.target is not None:
+            if not self.controller.settled_at(self.target, now):
+                if now - self.started >= timeout:
+                    raise MotionFault('Camera recovery sweep move timed out')
+                return
+            self.target = None
+            self.index = 1 - self.index
+            self.at_goal = True
+        position = self.controller.idle_position(now)
+        if position is None:
+            return
+        if self.index is None:
+            left, right = (end[0] if self.controller.is_2d else end for end in self.ends)
+            self.index = int(position[0] > (left + right) / 2)
+        target = self.ends[self.index]
+        x, y = target if self.controller.is_2d else (target, position[1])
+        dx, dy = abs(x - position[0]), abs(y - position[1])
+        distance = math.hypot(dx, dy)
+        if distance <= .0005:
+            self.index = 1 - self.index
+            self.at_goal = True
+            return
+        speed = SWEEP_SPEED_M_S if self.at_goal else CAMERA_STAGE_SPEED_M_S
+        limits = self.controller.meta
+        # A rest-to-rest cubic peaks at 1.5d/t for speed and 6d/t² for acceleration.
+        motor_distance = dx + dy
+        duration = max(.02, 1.5 * distance / speed, 1.5 * motor_distance / limits['max_speed'],
+                       math.sqrt(6 * motor_distance / limits['max_acceleration']),
+                       math.sqrt(6 * dx / limits['max_acceleration_x']),
+                       math.sqrt(6 * dy / limits['max_acceleration_y'])) + .005  # Pico handoff
+        if duration > 5.:
+            self.suspended = True
+            return
+        if self.controller.target(target, arrival_duration=duration):
+            self.target, self.started = target, now
+            return target
 
 
 class GoalSweep:

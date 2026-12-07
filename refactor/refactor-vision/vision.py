@@ -339,6 +339,10 @@ class LatestCamera:
             with self.condition:
                 self.error = error
                 self.condition.notify_all()
+        finally:
+            if self.stopping and self.cap is not None:
+                self.cap.release()
+                self.cap = None
 
     def read(self, divisor=1):
         if divisor not in (1, 2, 4, 8):
@@ -382,10 +386,15 @@ class LatestCamera:
                 self.paddle_calibration = None
         return decoded
 
-    def close(self):
+    def has_fresh_frame(self):
+        with self.condition:
+            return (not self.stopping and self.error is None and self.latest is not None
+                    and time.monotonic() - self.latest[1] <= self.max_age_s)
+
+    def close(self, *, timeout=2):
         self.stopping = True
         if self.worker:
-            self.worker.join(timeout=2)
+            self.worker.join(timeout=timeout)
             if self.worker.is_alive():
                 return  # Do not release a capture concurrently with a blocked native read.
         if self.cap is not None:

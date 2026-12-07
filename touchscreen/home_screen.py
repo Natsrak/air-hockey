@@ -312,6 +312,7 @@ class RunnerStatus(PickerRunnerStatus):
         super().__init__(switches)
         self.can_rehome = False
         self.rehoming = False
+        self.camera_warning = False
 
     def consume(self, line):
         super().consume(line)
@@ -326,6 +327,8 @@ class RunnerStatus(PickerRunnerStatus):
         kind = event.get("event")
         if kind == "manual_rehome_available":
             self.can_rehome = True
+        elif kind == "camera_warning":
+            self.camera_warning = event.get("active") is True
         elif kind == "manual_rehome_started":
             self.rehoming = True
             self.paused = False
@@ -449,6 +452,7 @@ class App:
                 self.draw_rehome(PAUSED_REHOME)
         elif self.page == "running":
             self.draw_running_score()
+            self.draw_running_model()
             self.draw_rehome(RUN_REHOME)
         elif self.page in ("music", "songs"):
             self.draw_music_score()
@@ -1212,13 +1216,23 @@ class App:
         paint = self.paint
         paint.clear()
         self.draw_running_score()
-        model_box = (8, 120, 256, 42)
-        paint.card(*model_box, CARD)
-        paint.box_text(model_box, self.running_name, DIM, CARD, lines=2, inset=10)
+        self.draw_running_model()
         self.draw_music_card(RUN_MUSIC_Y)
         paint.button(RUN_MUSIC_MENU, "Playlists >", CARD_HI)
         self.draw_rehome(RUN_REHOME)
         paint.button(STOP, "Stop robot", RED)
+
+    def draw_running_model(self):
+        warning = self.status.camera_warning
+        view = (self.running_name, warning)
+        if view != self.shown.get("running_model"):
+            box = (8, 120, 256, 42)
+            if warning:
+                self.paint.button(box, "Camera feed lost", GOLD, BG)
+            else:
+                self.paint.card(*box, CARD)
+                self.paint.box_text(box, self.running_name, DIM, CARD, lines=2, inset=10)
+            self.shown["running_model"] = view
 
     def draw_rehome(self, box):
         busy = self.status.rehoming

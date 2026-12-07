@@ -205,6 +205,43 @@ def test_rehome_keeps_score_and_does_not_disable_playlists_or_stop(tmp_path, mon
     assert app.page == "stopping"
 
 
+def test_camera_warning_keeps_gameplay_controls_and_clears_on_return(tmp_path, monkeypatch):
+    child = Mock()
+    child.poll.return_value = None
+    monkeypatch.setattr(home, "launch", Mock(return_value=child))
+    monkeypatch.setattr(home, "Thread", Mock())
+    app, panel, player = make_app(tmp_path, monkeypatch, [])
+    app.selected = Selection(tmp_path / "net_a.npz")
+    app.start_run()
+
+    def update(event, **fields):
+        app.messages.put(json.dumps(dict(event=event, **fields)))
+        app.service_runner()
+
+    update("manual_rehome_available")
+    update("scoreboard", state="playing", robot=3, opponent=2)
+    update("camera_warning", active=True)
+    assert app.page == "running"
+    assert any('"Camera feed lost"' in command for command in panel.commands)
+    assert app.shown["score"] == ("Live score", (3, 2))
+    app.tap(*center(dict(home.music_buttons(home.RUN_MUSIC_Y))["up"]))
+    assert player.calls[-1] == ("volume", 5)
+    app.tap(*center(home.RUN_REHOME))
+    child.send_signal.assert_called_once_with(signal.SIGUSR1)
+    app.tap(*center(home.RUN_MUSIC_MENU))
+    assert app.page == "music"
+    app.tap(*center(home.BACK))
+    assert app.page == "running" and app.shown["running_model"][1]
+    panel.commands.clear()
+    update("camera_warning", active=False)
+    assert not app.shown["running_model"][1]
+    assert any('"net a"' in command for command in panel.commands)
+    update("camera_warning", active=True)
+    app.tap(*center(home.STOP))
+    child.send_signal.assert_called_with(signal.SIGINT)
+    assert app.page == "stopping"
+
+
 def test_now_playing_shows_the_artist_only_on_the_music_page(tmp_path, monkeypatch):
     app, panel, player = make_app(tmp_path, monkeypatch, [])
     playlist = library()[-1]

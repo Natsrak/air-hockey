@@ -1,10 +1,11 @@
-"""Detect sustained loss or repeated policy destinations during continuous play."""
+"""Detect tracking loss, repeated policy destinations, or a stationary puck."""
+from collections import deque
 import random
 
 from air_hockey_control.planner import distance_xy
 
 LOW_Y_M = .150
-CROSSOVER_Y_M = .100
+CROSSOVER_Y_M = .075
 SETTLE_TOLERANCE_M = .0005
 
 
@@ -12,11 +13,16 @@ class PuckStall:
     LOSS_SECONDS = 1.
     LOW_Y_LOSS_SECONDS = .6
     REPEAT_SECONDS = 1.
-    TOLERANCE_M = .010
+    TOLERANCE_M = .020
+    STILL_SECONDS = 1.5
+    STILL_RADIUS_M = .015
 
     def __init__(self):
         self.last_puck = self.last_seen = self.stationary_at = None
+        self.first_seen = None
+        self.tracking_frames = deque()
         self.loss_handled = self.repeat_handled = False
+        self.still_anchor = self.still_since = None
         self._clear_destinations()
 
     def _clear_destinations(self):
@@ -24,11 +30,23 @@ class PuckStall:
         self.repeated = False
 
     def observe(self, puck, stamp):
+        if self.first_seen is None:
+            if puck is None:
+                return
+            self.first_seen = stamp
+        self.tracking_frames.append((stamp, puck is None))
+        # Keep the longer window available when the latest fix crosses LOW_Y_M.
+        cutoff = stamp - self.LOSS_SECONDS
+        while self.tracking_frames[0][0] <= cutoff:
+            self.tracking_frames.popleft()
         if puck is None:
             self._clear_destinations()
             return
         self.last_puck, self.last_seen = tuple(puck[:2]), stamp
-        self.loss_handled = False
+        if self.still_anchor is None or distance_xy(self.last_puck, self.still_anchor) > self.STILL_RADIUS_M:
+            self.still_anchor, self.still_since = self.last_puck, stamp
+        elif self.still_since is None:
+            self.still_since = stamp
         if (self.stationary_at is None
                 or distance_xy(self.last_puck, self.stationary_at) > self.TOLERANCE_M):
             self.stationary_at = self.last_puck
@@ -48,8 +66,21 @@ class PuckStall:
         if self.last_seen is None:
             return None
         loss_seconds = self.LOW_Y_LOSS_SECONDS if self.last_puck[1] < LOW_Y_M else self.LOSS_SECONDS
-        if not self.loss_handled and stamp - self.last_seen >= loss_seconds:
-            return 'puck_lost'
+        cutoff = stamp - loss_seconds
+        if cutoff >= self.first_seen:
+            frames = missed = 0
+            for observed_at, missing in reversed(self.tracking_frames):
+                if observed_at <= cutoff:
+                    break
+                frames += 1
+                missed += missing
+            if missed * 2 > frames:
+                return None if self.loss_handled else 'puck_lost'
+            if missed * 2 < frames:
+                self.loss_handled = False
+        if (self.still_since is not None and self.last_seen > self.still_since
+                and stamp - self.still_since >= self.STILL_SECONDS):
+            return 'stationary_puck'
         if self.repeated and not self.repeat_handled:
             return 'repeated_destination'
         return None
@@ -57,6 +88,9 @@ class PuckStall:
     def handled(self, reason):
         if reason == 'puck_lost':
             self.loss_handled = True
+        elif reason == 'stationary_puck':
+            self.still_since = None
+            self._clear_destinations()
         else:
             self.repeat_handled = True
 
@@ -69,7 +103,7 @@ def motion_bounds(axis, execution, workspace):
     return lo, hi
 
 
-def recovery_waypoints(last_puck, position, execution, workspace, is_2d):
+def recovery_waypoints(last_puck, position, execution, workspace, is_2d, *, stationary_sweep=False):
     """Return ordered stall recovery targets within the model and firmware bounds."""
     x, y = position
     x_lo, x_hi = motion_bounds('x', execution, workspace)
@@ -79,22 +113,26 @@ def recovery_waypoints(last_puck, position, execution, workspace, is_2d):
     far_x = x_hi - x_margin if x <= (x_lo + x_hi) / 2 else x_lo + x_margin
     low = min(y, last_puck[1]) < LOW_Y_M
     if not is_2d:
-        x_target = far_x if low else random.uniform(x_lo + x_margin, x_hi - x_margin)
+        x_target = far_x if stationary_sweep or low else random.uniform(x_lo + x_margin, x_hi - x_margin)
         return (x_target,) if abs(x_target - x) > SETTLE_TOLERANCE_M else ()
 
     y_lo, y_hi = motion_bounds('y', execution, workspace)
     if y_lo >= y_hi or not (x_lo <= x <= x_hi and y_lo <= y <= y_hi):
         return ()
-    if low:
-        # Cross at 100 mm or the current Y if already higher. With a raised
+    if low and not stationary_sweep:
+        # Cross at 75 mm or the current Y if already higher. With a raised
         # floor, leave space for the final leg down to the lowest allowed Y.
         clearance = min(.005, (y_hi - y_lo) / 2)
         turn_y = min(y_hi, max(CROSSOVER_Y_M, y, y_lo + clearance))
         goals = ((x, turn_y), (far_x, turn_y), (far_x, y_lo))
     else:
         y_margin = min(.005, (y_hi - y_lo) / 8)
-        goals = ((random.uniform(x_lo + x_margin, x_hi - x_margin),
-                  random.uniform(y_lo + y_margin, y_hi - y_margin)),)
+        if stationary_sweep:
+            far_y = y_hi - y_margin if y <= (y_lo + y_hi) / 2 else y_lo + y_margin
+            goals = ((x, far_y), (far_x, far_y))
+        else:
+            goals = ((random.uniform(x_lo + x_margin, x_hi - x_margin),
+                      random.uniform(y_lo + y_margin, y_hi - y_margin)),)
 
     waypoints = []
     for goal in goals:
