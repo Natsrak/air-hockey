@@ -28,6 +28,14 @@ class Peer:
 
 
 class Benchmarks(unittest.TestCase):
+    def test_k6_caliper_gaps_give_signed_full_drift(self):
+        from trajectory_capture import caliper_offset
+        # Marks start touching the rim. A +X drift of 1.2 mm opens 1.2 at the -X mark and
+        # covers the +X mark; a -Y drift of 0.5 opens 0.5 at the +Y mark.
+        self.assertEqual(caliper_offset([1.2, 0, 0, .5]), [1.2, -.5])
+        self.assertEqual(caliper_offset([0, .7, .3, 0]), [-.7, .3])
+        self.assertEqual(caliper_offset([.4, -.1]), [.4, -.1])
+
     def test_arrival_before_or_after_done_is_collected(self):
         accepted = dict(id=42, status='ACCEPTED')
         done = dict(id=42, status='DONE')

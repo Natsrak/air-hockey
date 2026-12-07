@@ -66,10 +66,17 @@ def clock_samples(client):
 
 
 def caliper_offset(readings):
+    """Mallet drift from the four tape marks placed touching the rim before the run.
+
+    Each reading is the gap that opened between a mark and the rim, 0 where the rim
+    still touches or covers the mark. A +X drift of d opens d at the -X mark (L), so
+    dx = L - R and dy = N - F. (K4's (R - L)/2 is for distances from a center line;
+    here it would flip the sign and halve the size.) Two readings are dx dy directly.
+    """
     if len(readings) == 2:
-        return readings
+        return list(readings)
     left, right, near, far = readings
-    return [(right - left) / 2, (far - near) / 2]
+    return [left - right, near - far]
 
 
 class Capture:
@@ -202,8 +209,9 @@ class Capture:
         self.stress()
         self.return_to_reference('after')
         readings = self.prompt_numbers(
-            'Caliper drift', 'Gaps from each tape mark to the rim, mm.', ['L', 'R', 'N', 'F'],
-            'Caliper: gaps from the -X, +X, -Y, +Y marks to the rim as "L R N F", or "dx dy" (or quit): ', (2, 4))
+            'Caliper drift', 'Gap opened at each mark, mm. 0 if the rim covers it.', ['L', 'R', 'N', 'F'],
+            'Caliper: gap opened between the -X, +X, -Y, +Y marks and the rim as "L R N F" '
+            '(0 where the rim touches or covers a mark), or "dx dy" (or quit): ', (2, 4))
         offset = caliper_offset(readings)
         self.emit('caliper_drift', readings_mm=readings, offset_mm=offset)
         state = self.state()

@@ -203,7 +203,8 @@ No puck and no other red objects on the table. Keep the full mallet front visibl
   center), 3 reference returns to (330, 200), tape marks around the rim, the scheduled
   course (1,500 ms moves), a fast course (fastest-time moves across the workspace),
   ≥ 60 s of off-camera stress moves, a final return, a camera capture and the caliper
-  gaps from the marks (`L R N F`).
+  gaps that opened at the -X, +X, -Y, +Y marks (`L R N F`, 0 where the rim still touches
+  or covers a mark; drift = (L - R, N - F)).
 * Video: frames are sampled to 30 fps and re-encoded from YUYV to JPEG (quality 80) in
   `rink-video/frames.mjpg`; they are not native MJPEG. Dropped and pending frames are
   reported and fail the `video` item.
