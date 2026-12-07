@@ -32,6 +32,8 @@ def simulate_opening(env, rng, options, *, feed=None):
     launch = env.first_shot_speed
     hit = False
     shot = options['shot']
+    rail_contacts = options.get('rail_contacts', 1)
+    rail_target = options.get('rail_target', False)
     last_time = 0.
     for tick in range(round(6. / dt)):
         if launch is None:
@@ -62,11 +64,21 @@ def simulate_opening(env, rng, options, *, feed=None):
         flight.step(puck.xpos[:2], puck.cvel[3:5])
         x, y = env.script.side.position(puck.xpos[:2])
         velocity = env.script.side.velocity(puck.cvel[3:5])
-        if physics.check_goal() == goal and flight.matches(shot):
-            return dict(launch_speed=launch, arrival_speed=flight.arrival_speed,
-                        crossing_x=float(x), first_bounce_y=flight.hits[0][1] if flight.hits else None)
-        if (len(flight.hits) > (shot != 'direct')
-                or (flight.hits and not flight.matches(shot))
+        matched = (len(flight.hits) == rail_contacts and
+                   flight.matches(shot, rail_contacts=rail_contacts))
+        reached_target = rail_target and matched and flight.arrival_speed is not None and (
+            len(flight.rebound_speeds) >= rail_contacts)
+        scored = physics.check_goal() == goal and flight.matches(shot, rail_contacts=rail_contacts)
+        if scored or reached_target:
+            result = dict(launch_speed=launch, arrival_speed=flight.arrival_speed,
+                          crossing_x=float(x), first_bounce_y=flight.hits[0][1] if flight.hits else None)
+            if not flight.require_early_bank:
+                result.update(first_bounce_speed=flight.rebound_speeds[0] if flight.rebound_speeds else None,
+                              last_bounce_y=flight.hits[-1][1] if flight.hits else None,
+                              rebound_speeds=list(flight.rebound_speeds), rails=list(flight.hits),
+                              rail_target=rail_target)
+            return result
+        if ((flight.hits and not flight.matches(shot, rail_contacts=rail_contacts, complete=False))
                 or velocity[1] <= 0. or tick * dt - last_time > 4.5):
             break
         if y > 2 * flight.midfield + .04:

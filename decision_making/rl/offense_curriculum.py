@@ -114,6 +114,8 @@ def training_start(seed, episode):
 
 
 class OffenseCurriculumEnv(BankCurriculumEnv):
+    possession_starts = True
+
     def __init__(self, agent, config, catalog, *, training_steps=None, arm='control',
                  forward_speed_cap=None):
         if arm not in ARMS:
@@ -134,7 +136,7 @@ class OffenseCurriculumEnv(BankCurriculumEnv):
 
     def reset(self, *, seed=None, options=None):
         options = dict(options or {})
-        if self.training_steps is not None:
+        if self.training_steps is not None and self.possession_starts:
             seed, kind = training_start(self.training_seed, self.episode_index)
             if kind:
                 options['learner_possession'] = kind
