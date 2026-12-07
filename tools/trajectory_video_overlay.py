@@ -1,8 +1,7 @@
 """Project trajectory comparisons onto the corresponding raw rink frames."""
 from bisect import bisect_right
-from collections import defaultdict
+from collections import defaultdict, namedtuple
 import csv
-from dataclasses import dataclass
 from functools import lru_cache
 import json
 import math
@@ -27,13 +26,8 @@ FONT = cv2.FONT_HERSHEY_SIMPLEX
 LEGEND = (('Model', MODEL), ('Sent', WIRE), ('Scheduled', APPROACH), ('Braking', BRAKE))
 
 
-@dataclass(frozen=True)
-class Frame:
-    segment: int
-    number: int
-    received_s: float
-    offset: int
-    nbytes: int
+# An immutable frame index row. A namedtuple because the Jetson's Python 3.6 has no dataclasses.
+Frame = namedtuple('Frame', 'segment number received_s offset nbytes')
 
 
 def read_index(directory):

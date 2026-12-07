@@ -2,7 +2,6 @@
 import argparse
 from collections import Counter
 import csv
-from dataclasses import dataclass
 import json
 import math
 from pathlib import Path
@@ -38,11 +37,22 @@ def limit_switch_names(events):
             for switch in (event.get('switches') or {}).get('switches', ())}
 
 
-@dataclass
-class Plan:
-    rx_us: int
-    start_us: int
-    pieces: list
+class Record:
+    """Field equality and repr for plain records. The Jetson runs Python 3.6, which predates dataclasses."""
+
+    def __eq__(self, other):
+        return type(self) is type(other) and vars(self) == vars(other)
+
+    def __repr__(self):
+        fields = ', '.join('{}={!r}'.format(key, value) for key, value in vars(self).items())
+        return '{}({})'.format(type(self).__name__, fields)
+
+
+class Plan(Record):
+    def __init__(self, rx_us, start_us, pieces):
+        self.rx_us = rx_us
+        self.start_us = start_us
+        self.pieces = pieces
 
     @classmethod
     def decode(cls, trace):
@@ -111,15 +121,16 @@ class Plan:
         return peak
 
 
-@dataclass
-class Comparison:
-    decision: dict
-    dispatch: dict = None
-    skip_reason: str = None
-    reply: dict = None
-    completion: str = 'unknown'
-    plan: Plan = None
-    trace_error: str = None
+class Comparison(Record):
+    def __init__(self, decision, dispatch=None, skip_reason=None, reply=None, completion='unknown',
+                 plan=None, trace_error=None):
+        self.decision = decision
+        self.dispatch = dispatch
+        self.skip_reason = skip_reason
+        self.reply = reply
+        self.completion = completion
+        self.plan = plan
+        self.trace_error = trace_error
 
     @property
     def outcome(self):
