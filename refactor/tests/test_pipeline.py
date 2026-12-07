@@ -1092,7 +1092,7 @@ class PipelineTests(unittest.TestCase):
             settings['min_motion_y_mm'] = 200.
             settings_file = root / 'settings.json'
             settings_file.write_text(json.dumps(settings))
-            args = ['intercept.py', '--execute', '--control-when-visible', '--seconds', '.32',
+            args = ['intercept.py', '--execute', '--camera-format', 'MJPG', '--control-when-visible', '--seconds', '.32',
                     '--clamp-to-workspace', '--trace-trajectories', '--log', str(log),
                     '--record-video', str(recording), '--config', str(settings_file), '--paddle-only']
             with patch.object(sys, 'argv', args):
@@ -1160,7 +1160,7 @@ class PipelineTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             video = root / 'video'
-            with patch.object(sys, 'argv', ['intercept.py', '--execute', '--trace-trajectories',
+            with patch.object(sys, 'argv', ['intercept.py', '--execute', '--camera-format', 'MJPG', '--trace-trajectories',
                                            '--record-video', str(video), '--log', str(root / 'log')]):
                 args = intercept.parse_args()
             policy, vision, motors, homing = intercept.configure(args)
@@ -1424,7 +1424,8 @@ class PipelineTests(unittest.TestCase):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         root = Path(directory.name)
-        args = ['intercept.py', '--execute', '--trigger-mode', 'continuous', '--seconds', '.65',
+        # SyntheticCamera delivers JPEG packets; the settings default is now YUYV.
+        args = ['intercept.py', '--execute', '--camera-format', 'MJPG', '--trigger-mode', 'continuous', '--seconds', '.65',
                 '--trace-trajectories', '--record-video', str(root / 'video'), '--log', str(root / 'log')]
         with patch.object(sys, 'argv', args):
             args = intercept.parse_args()

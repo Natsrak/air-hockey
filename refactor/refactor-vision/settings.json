@@ -4,6 +4,7 @@
     "width": 1280,
     "height": 720,
     "fps": 120,
+    "format": "YUYV",
     "downsample": 2,
     "stall_timeout_s": 2,
     "max_age_ms": 120

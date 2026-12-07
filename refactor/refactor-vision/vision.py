@@ -32,6 +32,10 @@ def add_opponent_tracking_flags(parser):
 
 
 CAMERA_FORMATS = ('MJPG', 'YUYV')
+# The one default for gameplay and every benchmark. On the Jetson, CPU MJPEG decode
+# took ~32 ms per frame against ~13 ms for YUYV (WORK_SUMMARIES/Dec6_yuy2-k2-results.md).
+# macOS AVFoundation delivers decoded BGR, so the V4L2 format does not apply there.
+DEFAULT_CAMERA_FORMAT = 'MJPG' if sys.platform == 'darwin' else 'YUYV'
 
 
 def load_settings(path, *, opponent_tracking=None, camera_format=None):
@@ -59,7 +63,12 @@ def load_settings(path, *, opponent_tracking=None, camera_format=None):
     for key in ('width', 'height'):
         field('camera', key, positive_int, 'a positive integer')
     options = settings['camera']
-    options['format'] = camera_format if camera_format is not None else options.get('format', 'MJPG')
+    if camera_format is not None:
+        options['format'] = camera_format
+    elif sys.platform == 'darwin':
+        options['format'] = 'MJPG'  # AVFoundation ignores the V4L2 format setting.
+    else:
+        options['format'] = options.get('format', DEFAULT_CAMERA_FORMAT)
     field('camera', 'format', lambda v: v in CAMERA_FORMATS, 'MJPG or YUYV')
     if options['format'] == 'YUYV' and options['width'] % 2:
         raise ValueError('YUYV requires an even camera width')
@@ -226,6 +235,7 @@ class LatestCamera:
         self.paddle_calibration = None
         self.paddle_tracking = {}
         self.packet_sink = None
+        self.negotiated = None
 
     def set_packet_sink(self, sink):
         with self.condition:
@@ -261,6 +271,8 @@ class LatestCamera:
             raise RuntimeError('macOS camera did not report a valid frame size')
         self.width, self.height = int(width), int(height)
         fps = self.cap.get(cv2.CAP_PROP_FPS)
+        self.negotiated = dict(backend='avfoundation', format='BGR', width=self.width, height=self.height,
+                               fps=fps if math.isfinite(fps) and fps > 0 else None)
         rate = f'{fps:g} FPS reported' if math.isfinite(fps) and fps > 0 else 'FPS unavailable'
         print(f'CAMERA {self.width}x{self.height} AVFoundation BGR, {rate} '
               f'({self.fps:g} requested), index {source}', flush=True)
@@ -290,6 +302,8 @@ class LatestCamera:
         ):
             raise RuntimeError(f'Camera did not negotiate {self.camera_format} '
                                f'{self.width}x{self.height} @ {self.fps:g} FPS: {actual}')
+        self.negotiated = dict(backend='v4l2', format=self.camera_format, width=int(actual[0]),
+                               height=int(actual[1]), fps=actual[2])
         self.cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
         if not self.cap.set(cv2.CAP_PROP_CONVERT_RGB, 0):
             raise RuntimeError(f'Camera backend must deliver native {self.camera_format} frames')
@@ -752,14 +766,21 @@ class DetectionTiming:
                  result_monotonic_s=finished, detected=detected, elapsed_ms=elapsed_ms)
         latencies.sort()
         late = sum(ms > 20 for ms in latencies)
+        # Strict K2 rule, unchanged: pass only if no successful detection exceeds 20 ms.
         passed = complete and bool(latencies) and late == 0
+
+        def rank(fraction):  # nearest-rank percentile of the successful detections
+            return latencies[math.ceil(fraction * len(latencies)) - 1] if latencies else None
+
         no_puck_fix = len(self.samples) - len(latencies)
         emit('detection_timing_summary', complete=complete, passed=passed, processed=len(self.samples),
              detected=len(latencies), no_puck_fix=no_puck_fix, superseded_frames=self.skipped,
              misses=no_puck_fix, skipped=self.skipped,
              mean_ms=math.fsum(latencies) / len(latencies) if latencies else None,
-             p95_ms=latencies[math.ceil(.95 * len(latencies)) - 1] if latencies else None,
-             maximum_ms=latencies[-1] if latencies else None, over_20_ms=late)
+             median_ms=rank(.5), p95_ms=rank(.95), p99_ms=rank(.99),
+             maximum_ms=latencies[-1] if latencies else None, over_20_ms=late,
+             over_20_ms_percent=100 * late / len(latencies) if latencies else None,
+             within_20_ms_percent=100 * (len(latencies) - late) / len(latencies) if latencies else None)
         return passed
 
 
@@ -865,7 +886,8 @@ def main():
                 (settings['zone_dots']['end_offset_mm'] + test['defensive_line_margin_mm']) / 1000
                 if one_dimensional else 0
             )
-            report('tracking', camera_format=options['format'], downsample=divisor, min_y_m=min_y_m)
+            report('tracking', camera_format=options['format'], camera=getattr(camera, 'negotiated', None), downsample=divisor,
+                   min_y_m=min_y_m, calibration_center_error_xy_mm=profile.get('center_error_xy_mm'))
             start = next_report = time.monotonic()
             timing = None
             if args.trace_detection_timing:

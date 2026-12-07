@@ -40,12 +40,13 @@ case "$CONTROLLER" in
     *) printf 'CONTROLLER must be rl or deterministic.\n' >&2; exit 2 ;;
 esac
 
-default_camera_format=MJPG
-if [[ "$OSTYPE" == linux* ]]; then
-    default_camera_format=YUYV
-fi
+# The camera format comes from refactor-vision/settings.json (vision.DEFAULT_CAMERA_FORMAT,
+# YUYV on Linux, when the file omits it). Set CAMERA_FORMAT=MJPG or YUYV to override one run.
 options=(--seconds "$SECONDS_TO_RUN" --continuous-play-default
-    --port "$PORT" --source "$CAMERA" --camera-format "$default_camera_format")
+    --port "$PORT" --source "$CAMERA")
+if [[ -n "${CAMERA_FORMAT:-}" ]]; then
+    options+=(--camera-format "$CAMERA_FORMAT")
+fi
 if [[ -n "$TRIGGER_MODE" ]]; then
     options+=(--trigger-mode "$TRIGGER_MODE")
 fi
