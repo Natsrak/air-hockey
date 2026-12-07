@@ -23,7 +23,15 @@ NAMES = [
 ]
 
 
-def load_settings(path):
+def add_opponent_tracking_flags(parser):
+    flags = parser.add_mutually_exclusive_group()
+    flags.add_argument('--opponent-tracking', action='store_true', default=None,
+                       help='Enable green opponent-paddle diagnostics')
+    flags.add_argument('--no-opponent-tracking', dest='opponent_tracking', action='store_false',
+                       help='Disable green opponent-paddle diagnostics')
+
+
+def load_settings(path, *, opponent_tracking=None):
     settings = json.loads(path.read_text())
 
     def field(section, key, valid, description):
@@ -119,16 +127,25 @@ def load_settings(path):
               'a nonempty list of ordered OpenCV HSV bounds')
 
     validate_detector('hsv')
-    if 'opponent_paddle' in settings:
+    section = 'opponent_paddle'
+    if opponent_tracking is False:
+        if isinstance(settings.get(section), dict):
+            settings[section]['enabled'] = False
+        else:
+            settings.pop(section, None)
+    elif section in settings or opponent_tracking is True:
         try:
-            section = 'opponent_paddle'
-            field(section, 'enabled', lambda v: type(v) is bool, 'true or false')
-            field(section, 'sample_interval_s', positive, 'positive and finite')
-            if settings[section]['enabled']:
+            enabled = opponent_tracking is True or field(section, 'enabled', lambda v: type(v) is bool,
+                                                         'true or false')
+            if enabled:
+                field(section, 'sample_interval_s', positive, 'positive and finite')
                 settings[section].setdefault('occlusion_hold_s', 1.5)
                 field(section, 'occlusion_hold_s', positive, 'positive and finite')
                 validate_detector(section)
+                settings[section]['enabled'] = True
         except (ValueError, OverflowError) as error:
+            if opponent_tracking is True:
+                raise ValueError(f'Cannot enable opponent paddle tracking: {error}') from error
             print(f'Opponent paddle tracking disabled: {error}', file=sys.stderr, flush=True)
             settings.pop('opponent_paddle')
     return settings
@@ -719,6 +736,7 @@ class DetectionTiming:
         emit('detection_timing_summary', complete=complete, passed=passed, processed=len(self.samples),
              detected=len(latencies), misses=len(self.samples) - len(latencies),
              skipped=self.skipped,
+             mean_ms=math.fsum(latencies) / len(latencies) if latencies else None,
              p95_ms=latencies[math.ceil(.95 * len(latencies)) - 1] if latencies else None,
              maximum_ms=latencies[-1] if latencies else None, over_20_ms=late)
         return passed
@@ -755,6 +773,7 @@ def track(camera, divisor, matrix, hsv, table, min_y_m, max_age_s,
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--config', type=Path, default=DEFAULT_CONFIG)
+    add_opponent_tracking_flags(parser)
     parser.add_argument('--source', help='Camera device path or index')
     parser.add_argument(
         '--seconds', type=float, help='Tracking duration after calibration'
@@ -778,7 +797,7 @@ def main():
 
     phase = 'configuration'
     try:
-        settings = load_settings(args.config)
+        settings = load_settings(args.config, opponent_tracking=args.opponent_tracking)
         test = settings['test']
         seconds = test['seconds'] if args.seconds is None else args.seconds
         one_dimensional = (

@@ -831,14 +831,16 @@ class App:
 
     def draw_benchmark_saved(self):
         self.header("Capture saved")
+        capture_y = 85
         if "passed" in self.benchmark_result:
             passed = self.benchmark_result["passed"]
             self.paint.text(16, 85, 240, "Timing passed" if passed else "Timing failed",
                             GREEN if passed else RED, BG)
-            for index, metric in enumerate(self.benchmark_result["metrics"]):
+            metrics = self.benchmark_result["metrics"]
+            for index, metric in enumerate(metrics):
                 self.paint.text(16, 120 + 25 * index, 240, metric, TEXT, BG)
-        self.paint.text(16, 226 if "passed" in self.benchmark_result else 85, 240,
-                        self.saved_capture, TEXT, BG, lines=4)
+            capture_y = max(226, 120 + 25 * len(metrics) + 5)
+        self.paint.text(16, capture_y, 240, self.saved_capture, TEXT, BG, lines=4)
         self.paint.button(LAUNCH, "Benchmarks", CARD_HI)
 
     def draw_rink(self):

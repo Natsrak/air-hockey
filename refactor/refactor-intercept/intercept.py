@@ -673,6 +673,7 @@ def parse_args():
     for section in ('vision', 'homing', 'movement'):
         parser.add_argument(f'--{section}-config', type=Path,
                             default=ROOT / f'refactor-{section}/settings.json')
+    vision.add_opponent_tracking_flags(parser)
     parser.add_argument('--port')
     parser.add_argument('--source')
     parser.add_argument('--downsample', type=int, choices=(1, 2, 4, 8))
@@ -759,7 +760,7 @@ def configure(args):
             raise ValueError('--trace-trajectories requires live RL execution')
     if args.log is None and settings['log'] is not None:
         args.log = base / settings['log']
-    camera = vision.load_settings(args.vision_config)
+    camera = vision.load_settings(args.vision_config, opponent_tracking=args.opponent_tracking)
     if args.controller == 'deterministic':
         if args.model is not None:
             raise ValueError('Deterministic mode uses --deterministic-config')

@@ -186,11 +186,13 @@ class PipelineTests(unittest.TestCase):
 
     def test_detection_timing_excludes_miss_latency_from_deadline(self):
         trace = intercept.vision.DetectionTiming(1., 2.)
-        trace.samples = [(1, 1., 1.01, True), (2, 1.1, 1.2, False)]
+        trace.samples = [(1, 1., 1.01, True), (2, 1.1, 1.2, False), (3, 1.2, 1.216, True)]
         events = {}
         self.assertTrue(trace.report(lambda event, **fields: events.update({event: fields}), True))
         self.assertEqual(events['detection_timing_summary']['misses'], 1)
         self.assertEqual(events['detection_timing_summary']['over_20_ms'], 0)
+        self.assertAlmostEqual(events['detection_timing_summary']['mean_ms'], 13.)
+        self.assertAlmostEqual(events['detection_timing_summary']['p95_ms'], 16.)
 
     def test_move_decision_benchmark_matches_replies_and_requires_pico_timing(self):
         from benchmarking.move_decision_benchmark import Benchmark
@@ -959,6 +961,35 @@ class PipelineTests(unittest.TestCase):
             self.assertIn('x=130.0 mm · y=120.0 mm · estimated (partial view)', output.call_args.args[0])
             detector.report(np.zeros_like(image), np.eye(3), settings['table'], now+.1, 2)
             self.assertIn('no green', output.call_args.args[0])
+
+    def test_live_opponent_tracking_only_samples_when_enabled(self):
+        vision = intercept.vision
+        packet = SyntheticCamera().packet
+
+        class Camera(vision.LatestCamera):
+            def read(self, divisor=1):
+                self.latest = packet, time.monotonic()
+                self.sequence += 1
+                return super().read(divisor)
+
+        with tempfile.TemporaryDirectory() as directory:
+            config = Path(directory) / 'vision.json'
+            enabled_config = json.loads(vision.DEFAULT_CONFIG.read_text())
+            enabled_config['opponent_paddle']['enabled'] = True
+            config.write_text(json.dumps(enabled_config))
+            for flags, enabled in (([], False), (['--opponent-tracking'], True),
+                                   (['--vision-config', str(config)], True),
+                                   (['--vision-config', str(config), '--no-opponent-tracking'], False)):
+                with self.subTest(flags=flags), patch.object(sys, 'argv', ['intercept.py', *flags]):
+                    args = intercept.parse_args()
+                    _, settings, _, _ = intercept.configure(args)
+                    camera = Camera('0', 1280, 720, 120, 1, .12)
+                    camera.decoded_capture = False
+                    with patch.object(vision, 'PaddleReporter') as reporter:
+                        vision.calibrate(camera, settings)
+                        camera.read(2)
+                        self.assertEqual(reporter.called, enabled)
+                        self.assertEqual(reporter.return_value.sample.called, enabled)
 
     def test_reduced_decode_detects_geometry_changes_hidden_by_rounding(self):
         _, packet = cv2.imencode('.jpg', np.zeros((720, 1279, 3), np.uint8))

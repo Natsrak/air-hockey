@@ -379,13 +379,18 @@ def test_timing_benchmarks_require_motor_power_confirmation_and_show_result(tmp_
     assert "--model" not in command
     app.messages.put('{"event": "ready"}')
     app.messages.put('{"event": "benchmark_saved", "capture": "k2-moving.demo", '
-                     '"passed": false, "metrics": ["Max 21.00 ms"]}')
+                     '"passed": false, "metrics": ["Max 21.00 ms", "Mean 14.00 ms", '
+                     '"P95 20.00 ms", "1 over 20 ms", "2 misses"]}')
     app.messages.put(None)
     process.poll.return_value = 0
     app.service_runner()
     assert app.page == "benchmark_saved"
     assert any("Timing failed" in command for command in panel.commands)
     assert any("Max 21.00 ms" in command for command in panel.commands)
+    assert any("Mean 14.00 ms" in command for command in panel.commands)
+    assert any("P95 20.00 ms" in command for command in panel.commands)
+    assert any(command.startswith("xstr 16,250,") and "k2-moving.demo" in command
+               for command in panel.commands)
 
     app.tap(*center(home.BACK))
     app.tap(*center(home.model_row_box(3)))

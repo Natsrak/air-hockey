@@ -22,9 +22,11 @@ def detection_result(log):
                         if event['event'] == 'detection_timing_summary' and event['complete']), None)
     if summary is None:
         raise ValueError('Detection timing run did not complete')
-    maximum = summary['maximum_ms']
-    peak = f"Max {maximum:.2f} ms" if maximum is not None else "No puck detected"
-    return [peak, f"{summary['over_20_ms']} over 20 ms", f"{summary['misses']} misses"]
+    metrics = [f'{label} {summary[key]:.2f} ms'
+               for label, key in (('Max', 'maximum_ms'), ('Mean', 'mean_ms'), ('P95', 'p95_ms'))
+               if summary.get(key) is not None]
+    return (metrics or ['No puck detected']) + [f"{summary['over_20_ms']} over 20 ms",
+                                                f"{summary['misses']} misses"]
 
 
 def move_result(capture):
