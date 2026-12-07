@@ -43,6 +43,45 @@ def detection_tracking(log):
         return next((event for event in map(json.loads, source) if event['event'] == 'tracking'), {})
 
 
+K2_LIMIT_MS = 20
+K2_PASS_RULE = 'p99 <= 20 ms'
+
+
+def k2_verdicts(summary):
+    """K2 verdicts: p99 (the pass rule), p95, and the original zero-frames-over-20-ms rule.
+
+    Patrick chose p99 on Dec 7: a few slow frames in 6,000+ shouldn't fail the spec. The
+    original strict rule and p95 are kept beside it so all three can be reported.
+    """
+    detected = bool(summary.get('detected'))
+
+    def at_most(key):
+        value = summary.get(key)
+        return 'pass' if detected and value is not None and value <= K2_LIMIT_MS else 'fail'
+
+    rules = dict(p99=dict(rule='p99 <= 20 ms', status=at_most('p99_ms')),
+                 p95=dict(rule='p95 <= 20 ms', status=at_most('p95_ms')),
+                 strict=dict(rule='zero successful detections over 20 ms',
+                             status='pass' if detected and summary.get('over_20_ms') == 0 else 'fail'))
+    return rules['p99']['status'], rules
+
+
+def k2_summary(summary):
+    """The stored K2 summary: vision's numbers plus the three verdicts."""
+    status, rules = k2_verdicts(summary)
+    result = {key: value for key, value in summary.items() if key not in ('event', 'passed')}
+    result.update(pass_rule=K2_PASS_RULE, verdicts=rules,
+                  strict_rule=rules['strict']['rule'], strict_status=rules['strict']['status'])
+    return result, status
+
+
+def k2_headline(result):
+    verdicts = result['verdicts']
+    return '{}; p99 rule {}, p95 rule {}, strict rule {}'.format(
+        detection_headline(result), verdicts['p99']['status'], verdicts['p95']['status'],
+        verdicts['strict']['status'])
+
+
 def detection_result(summary):
     metrics = ['{} {:.2f} ms'.format(label, summary[key])
                for label, key in (('Max', 'maximum_ms'), ('Mean', 'mean_ms'), ('P95', 'p95_ms'),
@@ -53,8 +92,11 @@ def detection_result(summary):
     late = '{} over 20 ms'.format(summary['over_20_ms'])
     if summary.get('within_20_ms_percent') is not None:
         late += ' ({:.2f}% within)'.format(summary['within_20_ms_percent'])
-    return (metrics or ['No puck position']) + [late, 'Superseded: {}'.format(superseded),
-                                               'No puck fix: {}'.format(no_puck_fix)]
+    rules = summary.get('verdicts')
+    verdicts = (['P99 {} / P95 {} / strict {}'.format(rules['p99']['status'], rules['p95']['status'],
+                                                      rules['strict']['status'])] if rules else [])
+    return (metrics or ['No puck position']) + verdicts + [late, 'Superseded: {}'.format(superseded),
+                                                           'No puck fix: {}'.format(no_puck_fix)]
 
 
 def detection_headline(summary):
@@ -65,7 +107,7 @@ def detection_headline(summary):
             'superseded {superseded_frames}'.format(**summary))
 
 
-def plot_detection(benchmark_io, log, directory):
+def plot_detection(benchmark_io, log, directory, summary=None):
     plt = benchmark_io.pyplot()
     if plt is None:
         return
@@ -77,6 +119,10 @@ def plot_detection(benchmark_io, log, directory):
     figure, axis = plt.subplots(figsize=(7, 3.5))
     axis.hist(latencies, bins=60, color='C0')
     axis.axvline(20, color='k', linestyle='--', linewidth=1, label='20 ms limit')
+    for key, label, style in (('p95_ms', 'p95', ':'), ('p99_ms', 'p99', '-.')):
+        if summary and summary.get(key) is not None:
+            axis.axvline(summary[key], color='C1', linestyle=style, linewidth=1,
+                         label='{} {:.2f} ms'.format(label, summary[key]))
     axis.set_yscale('log')
     axis.set_xlabel('Frame receipt to puck position (ms)')
     axis.set_ylabel('Frames')
@@ -208,9 +254,9 @@ def record(args):
                                     camera_format=tracking.get('camera_format'),
                                     downsample=tracking.get('downsample'),
                                     calibration_center_error_xy_mm=tracking.get('calibration_center_error_xy_mm'))
-            benchmark_io.finish_run(capture, dict(summary, strict_rule='zero successful detections over 20 ms'),
-                                    'pass' if summary['passed'] else 'fail', detection_headline(summary))
-            plot_detection(benchmark_io, log, capture)
+            result, status = k2_summary(summary)
+            benchmark_io.finish_run(capture, result, status, k2_headline(result))
+            plot_detection(benchmark_io, log, capture, result)
     if interrupted[0] or code == 130:
         return 130
     if code not in (0, 2):

@@ -154,9 +154,13 @@ before powered play. K4, K5 (powered) and K6 home by themselves.
   `vision.load_settings`. 60 s per run after a 5 s warm-up.
 * `summary.json`: processed, detected, no-puck-fix, superseded, mean, median, p95,
   p99, max, count and percent over 20 ms, percent within 20 ms.
-* **Strict rule unchanged:** pass only if zero successful detections exceed 20 ms.
-  The percent within 20 ms is reported beside it (see the summary to Patrick).
-* Plot: latency histogram with the 20 ms line.
+* **Pass rule: p99 ≤ 20 ms** (Patrick's decision on Dec 7: a handful of slow frames in
+  6,000+ shouldn't fail the spec). `summary.json` → `verdicts` also reports p95 ≤ 20 ms
+  and the original strict rule (zero successful detections over 20 ms), with
+  `strict_status`, so all three can be quoted. Computed in `touchscreen/record_timing.py`;
+  `vision.py`'s own `passed` field (strict) is dropped from the stored summary to avoid
+  two conflicting pass flags.
+* Plot: latency histogram with the 20 ms line and the p95/p99 lines.
 
 ### K3: Pico decision within 3 ms (and Jetson dispatch within one frame)
 
