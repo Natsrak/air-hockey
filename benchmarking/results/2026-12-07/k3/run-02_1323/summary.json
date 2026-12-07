@@ -1,0 +1,49 @@
+{
+  "batches": {
+    "rest": {
+      "count": 100,
+      "median_us": 1419,
+      "p95_us": 1458,
+      "maximum_us": 1563,
+      "over_3000_us": 0
+    },
+    "long": {
+      "count": 100,
+      "median_us": 1428,
+      "p95_us": 1459,
+      "maximum_us": 1541,
+      "over_3000_us": 0
+    },
+    "replacement": {
+      "count": 100,
+      "median_us": 1004,
+      "p95_us": 1059,
+      "maximum_us": 1177,
+      "over_3000_us": 0
+    },
+    "rejection": {
+      "count": 100,
+      "median_us": 384,
+      "p95_us": 427,
+      "maximum_us": 441,
+      "over_3000_us": 0
+    },
+    "too_fast": {
+      "count": 100,
+      "median_us": 335,
+      "p95_us": 373,
+      "maximum_us": 404,
+      "over_3000_us": 0
+    },
+    "too_hard": {
+      "count": 100,
+      "median_us": 351,
+      "p95_us": 389,
+      "maximum_us": 510,
+      "over_3000_us": 0
+    }
+  },
+  "limit_us": 3000,
+  "status": "pass",
+  "headline": "worst 1563 us; Rest med 1419 p95 1458 max 1563 us; Long med 1428 p95 1459 max 1541 us; Replace med 1004 p95 1059 max 1177 us; Out of bounds med 384 p95 427 max 441 us; Too fast med 335 p95 373 max 404 us; Too hard med 351 p95 389 max 510 us"
+}

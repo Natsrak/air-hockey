@@ -1,0 +1,44 @@
+{
+  "version": 1,
+  "run": "run-01_1328",
+  "started_utc": "2026-12-07T18:28:11.945568+00:00",
+  "host_clock_set": true,
+  "host": "jetson-desktop",
+  "python": "3.6.9",
+  "argv": [
+    "/home/jetson/benchmarking/jetson_decision_timing.py",
+    "/home/jetson/k3-jetson-runner-1.jsonl"
+  ],
+  "code": {
+    "git_commit": null,
+    "git_dirty": null,
+    "file_md5": {
+      "benchmarking/benchmark_io.py": "a8f3ddaf96d0c9792aaa4cf927cf5b43",
+      "benchmarking/detection_benchmark.py": "1490cdeeb885cc9842e9b2ab2a509018",
+      "benchmarking/movement_benchmark.py": "b72f90f8a6b3a07c86ac07ffbd9dab9a",
+      "benchmarking/move_decision_benchmark.py": "7865d3a7efadb95d7d8e39c3cba717dc",
+      "benchmarking/arrival_benchmark.py": "ba0e1b28f3c0b55239535561bc705d2d",
+      "benchmarking/trajectory_capture.py": "adfa453db92b0ca8b437a65e16ce4d98",
+      "benchmarking/analyze_trajectory.py": "de1335cd84946a12360de6273aeb0548",
+      "benchmarking/jetson_decision_timing.py": "322190039cdc409a38a2e1ba80a55536",
+      "refactor/refactor-vision/vision.py": "d851b26eb4a77a29f67c11804abc7494",
+      "refactor/refactor-vision/settings.json": "b31fd7e8fc191530cb354762a0b5a40e",
+      "refactor/refactor-movement/movement.py": "130f19b4178bbd895073f6709fc37bfe",
+      "refactor/refactor-movement/transport.py": "7fb5d001657706edc7024478adb40a0f",
+      "refactor/refactor-movement/settings.json": "df58b9713b7feb5054947055d669f6a6",
+      "refactor/refactor-homing/homing.py": "c7e9e16837567757aca04859a0fe8a81",
+      "refactor/refactor-homing/settings.json": "be95e89a57935c60a82dc286e3600a74",
+      "refactor/refactor-intercept/intercept.py": "adf2562fe0fce43fa16b12dcf881b433",
+      "touchscreen/record_timing.py": "6446c6889a3fa8b0edef69ecb351abdd",
+      "touchscreen/home_screen.py": "b13e135c13bd798d9e8e9311ae9eee97"
+    }
+  },
+  "spec": "k3-jetson",
+  "session": "2026-12-07",
+  "notes": "",
+  "final": false,
+  "source_log": "/home/jetson/k3-jetson-runner-1.jsonl",
+  "status": "fail",
+  "headline": "1411 MOVEs over 90 s; receipt->MOVE median 27.38 p95 39.49 max 48.39 ms; 0.0% within 8.33 ms; Pico rejections 0.0%",
+  "finished_utc": "2026-12-07T18:28:12.068076+00:00"
+}

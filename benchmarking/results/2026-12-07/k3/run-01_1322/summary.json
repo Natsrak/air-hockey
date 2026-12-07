@@ -1,0 +1,14 @@
+{
+  "batches": {
+    "rest": {
+      "count": 100,
+      "median_us": 1416,
+      "p95_us": 1452,
+      "maximum_us": 1532,
+      "over_3000_us": 0
+    }
+  },
+  "error": "",
+  "status": "invalid",
+  "headline": "invalid: "
+}
