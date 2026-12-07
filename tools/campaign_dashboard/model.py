@@ -1,13 +1,16 @@
 """Normalize existing campaign artifacts without importing training code."""
 import csv
+from collections import Counter
 import hashlib
 import io
 import json
+import math
 import posixpath
 import shlex
 from pathlib import PurePosixPath as Path
 import tempfile
 from .collect import INCOMING_METRIC, PATRICKS_METRIC, TRAINING_METRICS
+from .standalone import standalone_campaign
 
 METRICS = ('success_rate', 'mean_return', 'successful_return_rate', 'win_rate',
            'goal_scored_rate', 'goal_conceded_rate', 'command_rejection_rate',
@@ -29,6 +32,31 @@ STAGES = ['pilot', 'interception-search', 'interception-confirm', 'parents',
 
 def is_metric(key):
     return key in METRICS or INCOMING_METRIC.match(key) is not None or PATRICKS_METRIC.match(key) is not None
+
+
+def training_runtime(rows, summary):
+    """Sum elapsed session timers, using the finished summary for the final tail."""
+    last = None
+    completed = []
+    for row in rows:
+        elapsed = row.get('elapsed_seconds')
+        if not isinstance(elapsed, (int, float)) or not math.isfinite(elapsed) or elapsed <= 0:
+            continue
+        if last is not None and elapsed < last:
+            completed.append(last)
+        last = elapsed
+    elapsed = summary.get('elapsed_seconds')
+    if isinstance(elapsed, (int, float)) and math.isfinite(elapsed) and elapsed > 0:
+        last = max(last or 0, elapsed)
+    return (sum(completed) + last) if last is not None else None
+
+
+def add_training_totals(campaign):
+    if 'recorded_run_count' in campaign:
+        return
+    timing = [r['training_seconds'] for r in campaign['runs'] if r.get('training_seconds') is not None]
+    campaign.update(recorded_run_count=len(campaign['runs']), timed_run_count=len(timing),
+                    training_seconds=sum(timing) if timing else None)
 
 
 def job_root(job):
@@ -161,12 +189,14 @@ def legacy_campaign(root, bundle):
                 if 'environment_steps' not in values:continue
                 # Old step-zero rows may contain clone-qualification scores.
                 if context is None and values['environment_steps']==0:continue
-                parsed.append({k:v for k,v in values.items() if is_metric(k) or k=='environment_steps'})
+                parsed.append({k:v for k,v in values.items()
+                               if is_metric(k) or k in ('environment_steps', 'elapsed_seconds')})
             except (TypeError,ValueError):continue
         rel=path[len(prefix):].split('/')
         runs.append(dict(id=directory,stage=rel[0],name=Path(directory).name,seed=config.get('seed'),
             condition=rel[1].split('_seed')[0] if len(rel)>1 else None,
             architecture=config.get('network',{}).get('hidden_sizes',[]),initialization=None,
+            training_seconds=training_runtime(parsed, read(directory+'/summary.json')),
             revision=experiment.get('code_fingerprint'),rows=parsed[::max(1,len(parsed)//1200)],config=config,
             suite_id=suite_identity(config,context,experiment.get('code_fingerprint')),
             evaluation_note='Historical step-zero qualification excluded; suite inferred from recorded config' if context is None else 'Recorded common suite'))
@@ -202,17 +232,28 @@ def normalize(bundle):
             return {} if default is None else default
 
     campaigns = []
+    locations = {}
+    roots = sorted(bundle['roots'])
     for root in bundle['roots']:
         prefix = root.rstrip('/') + '/'
-        paths = {p: v for p, v in files.items() if p.startswith(prefix)}
+        nested = tuple(other.rstrip('/') + '/' for other in roots if other.startswith(prefix))
+        paths = {p: v for p, v in files.items() if p.startswith(prefix) and not p.startswith(nested)}
         config = read(prefix + 'campaign.json')
+        if prefix + 'campaign.json' not in files:
+            standalone = standalone_campaign(root, bundle, read)
+            if standalone is not None:
+                campaigns.append(standalone)
+                locations[standalone['id']] = Path(root).parent.name
+                continue
         legacy = read(prefix + 'experiment.json')
         if not config and legacy.get('tasks') and all(isinstance(t,dict) and {'stage','condition','seed','config'} <= set(t) for t in legacy['tasks']):
             campaigns.append(legacy_campaign(root,bundle))
+            locations[campaigns[-1]['id']] = Path(root).parent.name
             continue
         registration = next((r for r in bundle.get('registrations', []) if r.get('root') == root), {})
         state = read(str(Path(registration.get('path', '/missing')).parent / 'state.json'))
         cid = hashlib.sha256(root.encode()).hexdigest()[:16]
+        locations[cid] = Path(root).parent.name
         stages, runs, studies, scores, models = [], [], [], [], []
         reconstructed = {}
         result_by_run = {}
@@ -338,6 +379,7 @@ def normalize(bundle):
                     architecture=run_config.get('network', {}).get('hidden_sizes', []),
                     initialization=training_result.get('initialization', metadata.get('initialization', run_config.get('initialization'))),
                     revision=metadata.get('revision') or config.get('code_fingerprint'),
+                    training_seconds=training_runtime(rows, read(directory + '/summary.json')),
                     rows=sampled, config=run_config,condition=training_result.get('condition'),
                     selected_from=training_result.get('selected_from'),
                     recipe_id=training_result.get('recipe_id'),parent_recipe_id=training_result.get('parent_recipe_id'),
@@ -448,6 +490,8 @@ def normalize(bundle):
                         validation={k: v for k, v in validation_by_id.get(policy, {}).items() if is_metric(k)},
                         test=[score for score in scores if score['policy'] == policy and score['split'] == 'test'],
                         qualification='held-out simulation finalist'))
+        config_only = (prefix + 'campaign.json' in files and not
+                       (stages or runs or scores or related_jobs or registration))
         campaigns.append(dict(id=cid, name=registration.get('name', Path(root).name),
             status=status, stage=state.get('stage') or next((j['stage'] for j in related_jobs if j['stage']), None),
             reason=state.get('reason') or ('Qualification unmet; thresholds unchanged' if status=='blocked' and any(s['target_met'] is False for s in stages) else None) or ('Waiting for upstream ' + ', '.join(state['dependency'].get('stages', [])) if status == 'waiting' else None),
@@ -462,8 +506,14 @@ def normalize(bundle):
             search_rankings={stage:read(prefix+stage+'/collected.json').get('ranking') for stage in ('interception-evaluation','selection','match-search','match-confirm','match-pool','match-test')
                              if read(prefix+stage+'/collected.json').get('ranking')},
             physical_limits=config.get('stage_configs',{}).get('interception',{}).get('xy',{}).get('environment_kwargs',{}).get('limits')))
+        if config_only:
+            campaigns[-1].update(status='configuration only', reason='This copy contains campaign configuration only.')
+    name_counts = Counter(c['name'] for c in campaigns)
+    for campaign in campaigns:
+        if name_counts[campaign['name']] > 1:
+            campaign['name'] = f'{locations[campaign["id"]]} / {campaign["name"]}'
+        add_training_totals(campaign)
     # Round-trip eliminates NaN/Infinity from partially written metrics or library output.
-    import math
     def clean(value):
         if isinstance(value, float) and not math.isfinite(value): return None
         if isinstance(value, dict): return {k: clean(v) for k, v in value.items()}

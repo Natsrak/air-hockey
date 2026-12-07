@@ -175,6 +175,19 @@ def evaluate_rallies(task):
                 row.update(reference_arrival_speed=feed['arrival_speed'],
                            reference_bounce_y=feed['first_bounce_y'],
                            protocol=feed.get('protocol', 'previous_launch'))
+                if 'segment' in feed:
+                    row.update(segment=feed['segment'], opening_method=feed['method'],
+                               reference_bounce_speed=feed['first_bounce_speed'])
+            elif 'opening_index' in options:
+                pool = catalog[phase][options['shot']][str(int(options['learner_far']))]
+                opening = pool[options['opening_index']]
+                row.update(segment=opening['segment'], opening_method=opening['method'],
+                           reference_arrival_speed=opening['arrival_speed'],
+                           reference_bounce_y=opening['first_bounce_y'],
+                           reference_bounce_speed=opening['first_bounce_speed'],
+                           reference_last_bounce_y=opening['last_bounce_y'],
+                           reference_rail_target=opening['rail_target'],
+                           reference_rails=opening['rails'])
             rows.append(row)
         return rows
     finally:

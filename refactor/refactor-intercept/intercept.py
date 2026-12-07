@@ -33,6 +33,7 @@ from air_hockey_control.scoring import ScoreTrials, open_source
 
 
 STALL_RECOVERY_HOLD_S = .25
+TRAJECTORY_VIDEO_FPS = 60
 
 
 class CameraFault(RuntimeError):
@@ -682,7 +683,7 @@ def parse_args():
     parser.add_argument('--trace-trajectories', action='store_true',
                         help='Record live RL decisions and committed Pico trajectories in --log')
     parser.add_argument('--record-video', type=Path, metavar='DIR',
-                        help='Record up to 30 fps of rink footage for offline overlays in a new directory')
+                        help=f'Record up to {TRAJECTORY_VIDEO_FPS} fps of rink footage for offline overlays in a new directory')
     parser.add_argument('--validate', action='store_true', help='Validate JSON and model without opening devices')
     for name in ('execute', 'continuous', 'preview', 'clamp-to-workspace', 'print-decisions',
                  'paddle-only', 'camera-intercept-timing'):
@@ -1044,7 +1045,7 @@ def run(args, policy, vision_cfg, motors, home_cfg, limits, emit, score_journal=
         if args.record_video is not None:
             mode = vision_cfg['camera']
             recorder = VideoRecorder(args.record_video, mode['width'], mode['height'], mode['fps'],
-                                     camera_format=mode['format'], seconds=args.seconds)
+                                     camera_format=mode['format'], seconds=args.seconds, max_fps=TRAJECTORY_VIDEO_FPS)
             emit('trajectory_video_started', capture_id=recorder.capture_id)
         if args.benchmark or args.score_source:
             score = ScoreTrials(open_source(args.score_source) if args.score_source else None, emit)

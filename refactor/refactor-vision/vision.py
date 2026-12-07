@@ -35,7 +35,7 @@ CAMERA_FORMATS = ('MJPG', 'YUYV')
 # The one default for gameplay and every benchmark. On the Jetson, CPU MJPEG decode
 # took ~32 ms per frame against ~13 ms for YUYV (WORK_SUMMARIES/Dec6_yuy2-k2-results.md).
 # macOS AVFoundation delivers decoded BGR, so the V4L2 format does not apply there.
-DEFAULT_CAMERA_FORMAT = 'MJPG' if sys.platform == 'darwin' else 'YUYV'
+DEFAULT_CAMERA_FORMAT = 'YUYV'
 
 
 def load_settings(path, *, opponent_tracking=None, camera_format=None):

@@ -1029,16 +1029,19 @@ class PipelineTests(unittest.TestCase):
         self.assertEqual(settings['camera']['format'], 'YUYV')
         self.assertEqual(settings['camera']['fps'], 120)
 
-    def test_yuyv_trajectory_video_encodes_one_frame_per_30_fps_slot(self):
+    def test_yuyv_trajectory_video_encodes_one_frame_per_60_fps_slot(self):
         with tempfile.TemporaryDirectory() as directory:
             capture = Path(directory) / 'recording'
-            recorder = intercept.VideoRecorder(capture, 4, 2, 120, camera_format='YUYV', seconds=1.)
+            recorder = intercept.VideoRecorder(capture, 4, 2, 120, camera_format='YUYV', seconds=1.,
+                                               max_fps=intercept.TRAJECTORY_VIDEO_FPS)
             packet = np.zeros((2, 4, 2), dtype=np.uint8)
             for index in range(120):
                 recorder.offer(1, index + 1, 100. + index / 120, packet)
-            self.assertEqual(recorder.close()['written_frames'], 30)
+            self.assertEqual(recorder.close()['written_frames'], 60)
+            metadata = json.loads((capture / 'metadata.json').read_text())
+            self.assertEqual((metadata['source_fps'], metadata['fps']), (120, 60))
             with (capture / 'frames.csv').open() as stream:
-                self.assertEqual([int(row['frame']) for row in csv.DictReader(stream)], list(range(1, 121, 4)))
+                self.assertEqual([int(row['frame']) for row in csv.DictReader(stream)], list(range(1, 121, 2)))
             video = (capture / 'frames.mjpg').read_bytes()
             self.assertEqual(cv2.imdecode(np.frombuffer(video, np.uint8), cv2.IMREAD_COLOR).shape, (2, 4, 3))
 

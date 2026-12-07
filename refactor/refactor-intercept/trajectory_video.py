@@ -14,12 +14,14 @@ DISK_RESERVE_BYTES = 64_000_000
 
 
 class VideoRecorder:
-    def __init__(self, directory, width, height, fps, queue_size=64, *, camera_format='MJPG', seconds=0):
-        self.fps = min(fps, 30)
+    def __init__(self, directory, width, height, fps, queue_size=64, *, camera_format='MJPG', seconds=0, max_fps=30):
+        self.fps = min(fps, max_fps)
         self.started = None
         self.last_slot = -1
-        # Allow for the padded 262,008-byte packets of the 720p MJPEG mode.
-        estimated_packet_bytes = math.ceil(262_008 * width * height / (1280 * 720))
+        # At 720p, allow about twice the measured JPEG size for YUYV recordings.
+        # The camera's native MJPEG mode has separate padding.
+        packet_bytes_720p = 200_000 if camera_format == 'YUYV' else 262_008
+        estimated_packet_bytes = math.ceil(packet_bytes_720p * width * height / (1280 * 720))
         required = (math.ceil(seconds * self.fps) + 1) * estimated_packet_bytes + DISK_RESERVE_BYTES
         if shutil.disk_usage(directory.parent).free < required:
             raise ValueError(f'Free at least {required / 1_000_000:.0f} MB in the trajectory capture directory')

@@ -14,13 +14,12 @@ uint64_t fakeTime=0;
 
 static constexpr uint32_t XM=1u<<16, XP=1u<<11, YM=1u<<17, YM2=1u<<10, YP=1u<<13;
 static constexpr float frontSwitchMm=639.445f;
-static uint32_t rearSwitches=YM;
 static void sampleSwitches(uint32_t forced=0) {
   const auto p=countedPosition();
   uint32_t switches=forced;
   if (p.x<=home_settings::XMIN) switches|=XM;
   if (p.x>=home_settings::XMAX) switches|=XP;
-  if (p.y<=home_settings::YMIN) switches|=rearSwitches;
+  if (p.y<=home_settings::YMIN) switches|=YM;
   if (p.y>=frontSwitchMm) switches|=YP;
   constexpr uint32_t mask=XM|XP|YM|YM2|YP;
   uint32_t changed=(fakeLevels^switches)&mask;
@@ -171,10 +170,12 @@ int main() {
   // Five millimetres of backoff from the physical +Y switch cannot reach the new ceiling.
   backOffFrom({300,frontSwitchMm+1},YP,false,-1,true);
   backOffFrom({300,home_settings::YMIN-1},YM,false,1);
-  rearSwitches=YM2;
-  backOffFrom({300,home_settings::YMIN-1},YM2,false,1);
-  rearSwitches=YM|YM2;
-  backOffFrom({300,home_settings::YMIN-1},YM|YM2,false,1);
+  // GPIO 10 is not installed and must not register as a trip.
+  for (unsigned i=0;i<30;++i) {
+    sampleSwitches(YM2);
+    motionCore1Loop();
+  }
+  assert(!motionSwitchInputs() && !motionLimitTrip());
   assert(!motionCanBackOffLimit(XM|YM,XM|YM));
 
   // A contact at an unexpected coordinate preserves the counted position.

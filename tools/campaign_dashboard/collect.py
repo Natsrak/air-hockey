@@ -16,7 +16,8 @@ NAMES = {'campaign.json', 'config.json', 'metadata.json', 'summary.json',
          'evaluation_context.json', 'evaluation_config.json', 'comparison_contract.json', 'jobs.txt'}
 SKIP = {'source', 'checkpoints', '.git', '.venv', '__pycache__', 'evaluation'}
 BULK_JSON = {'tasks.json', 'collected.json', 'comparison.json', 'campaign.json',
-             'comparison_contract.json', 'result.json', 'test_report.json', 'report.json'}
+             'comparison_contract.json', 'result.json', 'test_report.json', 'report.json',
+             'manifest.json', 'ranking.json'}
 TRAINING_METRICS = ('actor_loss', 'critic_loss', 'mean_episode_return')
 INCOMING_METRIC = re.compile(
     r'^(?:incoming_|(?:training_)?mean_(?:goal_reward|approach_reward|slow_approach_penalty|'
@@ -33,6 +34,7 @@ PATRICKS_METRIC = re.compile(
 
 def collect(config, cache=None):
     files, warnings, roots, registrations = {}, [], set(), []
+    standalone_roots = set()
     fingerprints = {}
     cache = cache or {}
     cached_files = cache.get('files', {})
@@ -42,6 +44,8 @@ def collect(config, cache=None):
     curve_sampling = {}
     visited = set()
     deferred = 0
+    training = {}
+    training_jobs = {}
 
     def read(path, *, large_search=False):
         nonlocal total, deferred
@@ -117,6 +121,20 @@ def collect(config, cache=None):
     def recognized(path):
         if (path/'campaign.json').is_file():
             return True
+        standalone = ((path/'jobs.tsv').is_file() and
+                      any((path/name).is_file() for name in ('spec.json', 'manifest.json', 'report.json')))
+        if not standalone:
+            try:
+                manifest = json.loads((path/'manifest.json').read_text())
+                standalone = isinstance(manifest, dict) and (
+                    {'learner', 'parent_sha256', 'tasks'} <= manifest.keys()
+                    or {'stage', 'source', 'settings', 'seed'} <= manifest.keys()
+                    and manifest['stage'] in ('cycle', 'defense'))
+            except (OSError, ValueError):
+                pass
+        if standalone:
+            standalone_roots.add(str(path))
+            return True
         try:
             legacy = json.loads((path/'experiment.json').read_text())
             return bool(legacy.get('tasks')) and all(
@@ -128,8 +146,9 @@ def collect(config, cache=None):
     for base in config.get('search_directories', []):
         base = Path(base)
         candidates = ([base] if recognized(base) else
-                      list(base.glob('*/decision_making/runs/*')) +
-                      list(base.glob('*/*/decision_making/runs/*'))) # optional category/checkout layout
+                      [p for pattern in ('*/decision_making/runs/*', '*/*/decision_making/runs/*',
+                                         '*/run', '*/results', '*/manifest.json')
+                       for p in (match.parent if match.is_file() else match for match in base.glob(pattern))])
         for p in candidates:
             if recognized(p):
                 roots.add(str(p))
@@ -142,6 +161,19 @@ def collect(config, cache=None):
     for root in sorted(roots, key=lambda key: (-latest_run(key), key)):
         if not Path(root).is_dir():
             warnings.append('Missing campaign directory: ' + root)
+            continue
+        if root in standalone_roots:
+            for name in ('jobs.tsv', 'spec.json', 'manifest.json', 'report.json', 'ranking.json',
+                         'summary.json', 'baseline.json', 'pilot_report.json', 'smoke/report.json'):
+                artifact = Path(root, name)
+                if artifact.is_file() and not artifact.is_symlink():
+                    read(artifact)
+            ledger = Path(root, 'jobs.tsv')
+            if ledger.is_file():
+                try:
+                    collect_training_runs(Path(root), ledger.read_text(), training, training_jobs)
+                except OSError as error:
+                    warnings.append(f'{ledger}: {error}')
             continue
         try:
             large_search = bool(json.loads((Path(root)/'campaign.json').read_text()).get('workflow',{}).get('search'))
@@ -164,11 +196,50 @@ def collect(config, cache=None):
         jobs = response.get('jobs', [])
     except (OSError, ValueError, subprocess.TimeoutExpired) as e:
         warnings.append('Scheduler unavailable: ' + str(e))
+    if training_jobs:
+        try:
+            result = subprocess.run(['sacct', '-X', '-n', '-P', '-j', ','.join(training_jobs),
+                                     '--format=JobID%80,State,ElapsedRaw'],
+                                    capture_output=True, text=True, timeout=25, check=True)
+            for line in result.stdout.splitlines():
+                job_task, state, seconds = line.split('|')
+                job, _, task = job_task.partition('_')
+                if state != 'COMPLETED' or not seconds.isdecimal():
+                    continue
+                for run in training_jobs.get(job, {}).get(int(task) if task.isdecimal() else 0, []):
+                    run['seconds'] = int(seconds)
+        except (OSError, ValueError, subprocess.SubprocessError) as error:
+            warnings.append('Training job timing unavailable: ' + str(error))
     if deferred:
         warnings.append(f'{deferred} artifacts deferred at the {total_limit//1000000} MB transfer limit. Refresh again to continue.')
     return dict(collected_at=datetime.now(timezone.utc).isoformat(), files=files,
                 roots=sorted(roots), registrations=registrations, jobs=jobs, warnings=warnings,
-                curve_sampling=curve_sampling, fingerprints=fingerprints)
+                curve_sampling=curve_sampling, fingerprints=fingerprints, training=training)
+
+
+def collect_training_runs(root, ledger, training, training_jobs):
+    """Count actual trained array entries. Successful skips never wrote a trained policy."""
+    records = training[str(root)] = {}
+    for line in ledger.splitlines():
+        parts = line.split()
+        if len(parts) != 2:
+            continue
+        stage, job = parts
+        if stage not in ('screen', 'train', 'confirm') or not job.isdecimal():
+            continue
+        directory = root / ('confirm' if stage == 'train' else stage)
+        for path in directory.glob('*.json'):
+            if not path.stem.isdecimal():
+                continue
+            try:
+                row = json.loads(path.read_text())
+            except (OSError, ValueError):
+                continue
+            steps = row.get('steps')
+            if not isinstance(steps, int) or steps <= 0 or row.get('skipped'):
+                continue
+            record = records.setdefault(f'{directory.name}/{path.stem}', {'seconds': None})
+            training_jobs.setdefault(job, {}).setdefault(int(path.stem), []).append(record)
 
 
 if __name__ == '__main__':

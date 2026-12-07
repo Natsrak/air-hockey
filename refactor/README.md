@@ -16,7 +16,7 @@ bash run_continuous.sh
 
 For a device-free configuration check, run `bash run_continuous.sh validate`. Normal startup checks CONFIG and the workspace, homes, calibrates in the home corner, applies the model limits, and parks. The terminal shows startup progress, trial transitions, move acknowledgements, and faults. The launcher creates no log files with the shipped settings. Press Ctrl+C to request STOP.
 
-On the Jetson, gameplay and trajectory benchmarks use `YUYV` (YUY2) by default, including games started by `model-picker.service`. Pass `--camera-format MJPG` to select JPEG capture. Trajectory video saves up to 30 fps while gameplay uses the full-rate camera stream. See the [Jetson K2 comparison](../WORK_SUMMARIES/Dec6_yuy2-k2-results.md).
+On the Jetson, gameplay and trajectory benchmarks use `YUYV` (YUY2) by default, including games started by `model-picker.service`. Pass `--camera-format MJPG` to select JPEG capture. Trajectory video saves up to 60 fps while gameplay uses the full-rate camera stream. See the [Jetson K2 comparison](../WORK_SUMMARIES/Dec6_yuy2-k2-results.md).
 
 During normal RL or deterministic play, the controller starts on a reliable puck estimate and stays at the last target between moves. After sustained tracking loss or repeated destinations with a stationary puck, the paddle makes one random recovery move away from the last puck fix. Use `bash run_continuous_legacy.sh` for the previous launcher behavior. To pick another mode from the main launcher, pass `--trigger-mode` or set `TRIGGER_MODE` in the launcher. See the [interception README](refactor-intercept/README.md) for mode details.
 

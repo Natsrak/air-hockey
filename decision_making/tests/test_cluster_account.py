@@ -31,7 +31,8 @@ def test_account_defaults_and_offline_cache(monkeypatch, tmp_path):
     first = resolve_target(refresh=True)
     first_cache = default_cache(first)
     first_dashboard = Dashboard(first, first_cache)
-    (first_cache / 'snapshot.json').write_text('{"campaigns": ["cached first account"]}')
+    cached_campaign = {'id': 'first-account', 'name': 'Cached first account'}
+    (first_cache / 'snapshot.json').write_text(json.dumps({'campaigns': [cached_campaign]}))
     monkeypatch.setenv('NETID', 'teammate42')
     second = resolve_target(refresh=True)
     assert second['search_directories'] == ['/usr/project/xtmp/teammate42/ECE459']
@@ -41,7 +42,7 @@ def test_account_defaults_and_offline_cache(monkeypatch, tmp_path):
     assert Dashboard(second, first_cache).control != first_dashboard.control
     monkeypatch.delenv('NETID')
     offline = Dashboard(resolve_target(), first_cache)
-    assert offline.snapshot['campaigns'] == ['cached first account']
+    assert offline.snapshot['campaigns'] == [cached_campaign]
     assert not offline.refresh()
     monkeypatch.setenv('NETID', '../bad')
     with pytest.raises(ValueError, match='Set NETID'):
@@ -85,7 +86,8 @@ def test_dashboard_refresh_uses_netid(tmp_path):
                """echo '{"collected_at": "2026-11-24T00:00:00Z", "roots": [], "files": {}}'""")
     env = dict(os.environ, NETID='teammate42', PATH=f'{tmp_path}:{os.environ["PATH"]}',
                PYTHONPATH=str(REPO))
-    process = subprocess.run([sys.executable, '-m', 'tools.campaign_dashboard.app', '--refresh-once'],
+    process = subprocess.run([sys.executable, '-m', 'tools.campaign_dashboard.app', '--refresh-once',
+                              '--local-runs', str(tmp_path / 'empty-runs')],
                              cwd=tmp_path, env=env, capture_output=True, text=True)
     assert process.returncode == 0, process.stderr
     assert 'Collected 0 campaigns' in process.stdout

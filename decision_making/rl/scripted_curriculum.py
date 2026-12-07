@@ -109,7 +109,7 @@ class ScriptedMallet(PolicyMallet):
 class ShotFlight:
     """Record actual rail-contact onsets, not the selected shot label."""
 
-    def __init__(self, physics, side, defense_y):
+    def __init__(self, physics, side, defense_y, *, require_early_bank=True):
         self.physics, self.side = physics, side
         self.defense_y = defense_y
         self.midfield = float(physics.model.geom('table').pos[1])
@@ -119,7 +119,9 @@ class ShotFlight:
                       if model.geom(index).name.startswith(('rail_', 'corner_', 'nub_'))}
         self.previous = set()
         self.hits = []
+        self.rebound_speeds = []
         self.arrival_speed = None
+        self.require_early_bank = require_early_bank
 
     def step(self, position, velocity):
         _, y = self.side.position(position)
@@ -134,6 +136,8 @@ class ShotFlight:
             if self.side.opposite and name in ('rail_left_straight', 'rail_right_straight'):
                 name = 'rail_right_straight' if name == 'rail_left_straight' else 'rail_left_straight'
             self.hits.append((name, float(y)))
+        if self.previous and not active:
+            self.rebound_speeds.append(float(np.linalg.norm(velocity)))
         self.previous = active
         if self.arrival_speed is None and y >= 2 * self.midfield - self.defense_y:
             self.arrival_speed = float(np.linalg.norm(velocity))
@@ -142,16 +146,21 @@ class ShotFlight:
         expected = 'rail_left_straight' if shot == 'left_bank' else 'rail_right_straight'
         return bool(self.hits) and self.hits[0][0] == expected and self.hits[0][1] < self.midfield
 
-    def matches(self, shot):
-        if shot == 'direct':
-            return not self.hits
-        return len(self.hits) == 1 and self.early_bank(shot)
+    def matches(self, shot, *, rail_contacts=1, complete=True):
+        rails = ('rail_left_straight', 'rail_right_straight')
+        first = int(shot == 'right_bank')
+        expected = [] if shot == 'direct' else [rails[(first + i) % 2] for i in range(rail_contacts)]
+        observed = [rail for rail, _ in self.hits]
+        if self.require_early_bank and self.hits and self.hits[0][1] >= self.midfield:
+            return False
+        return observed == (expected if complete else expected[:len(observed)])
 
 
 class ScriptedRallyEnv(CornerSelfPlayEnv):
     stall_rate = 0.
     terminal_stall_cost = 0.
     mixtures = MIXTURES
+    require_early_bank = True
 
     def __init__(self, agent, config, catalog=None, *, training_steps=None, opponent='gantry',
                  attack_observer=None):
@@ -197,7 +206,8 @@ class ScriptedRallyEnv(CornerSelfPlayEnv):
         self.learner_hit = False
         self.learner_pending = False
         observation, info = super().reset(seed=seed, options=options)
-        self.flight = ShotFlight(self.physics, self.script.side, self.controller.env.defense_y)
+        self.flight = ShotFlight(self.physics, self.script.side, self.controller.env.defense_y,
+                                 require_early_bank=self.require_early_bank)
         if self.attack_observer is not None:
             self.attack_observer.reset(self.script.side, self.table.dt)
         return observation, dict(info, shot=self.shot, curriculum_phase=self.live_phase)
@@ -343,6 +353,11 @@ class BankCurriculumEnv(ScriptedRallyEnv):
 
 
 def campaign_environment(agent, config, spec, catalog, *, training_steps=None):
+    if spec.get('rules') == 'campaign4_full_rail':
+        from .full_rail_curriculum import FullRailCurriculumEnv
+        return FullRailCurriculumEnv(agent, config, catalog, training_steps=training_steps,
+                                     forward_speed_cap=spec.get('forward_speed_cap'),
+                                     require_early_bank=spec.get('require_early_bank', False))
     if spec.get('rules') == 'campaign4_offense':
         from .offense_curriculum import OffenseCurriculumEnv
         return OffenseCurriculumEnv(agent, config, catalog, training_steps=training_steps,
