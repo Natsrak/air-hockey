@@ -102,12 +102,45 @@ static uint64_t handoff(Vec2 *p, Vec2 *v) {
   return start;
 }
 
-static void commit(Trajectory &tr, uint64_t start, long id) {
+#ifdef COREXY_BENCH_MOTION_TIMING
+static long measuredId = -1;
+static uint64_t measuredRx, measuredPlan, measuredRequest, nextArrivalPollUs;
+
+static void reportArrival(const char *outcome, uint64_t observed = 0) {
+  if (measuredId < 0) return;
+  JsonDocument report;
+  report["id"] = measuredId;
+  report["status"] = "ARRIVAL";
+  report["outcome"] = outcome;
+  report["rx_us"] = measuredRx;
+  report["planned_arrival_us"] = measuredPlan;
+  if (measuredRequest) report["requested_arrival_us"] = measuredRequest;
+  if (observed) report["observed_arrival_us"] = observed;
+  report["faults"] = motionFaults();
+  measuredId = -1;
+  send(report);
+}
+
+static void readArrival() {
+  MotionArrival result;
+  if (measuredId >= 0 && motionTakeArrival(result) && result.id == measuredId)
+    reportArrival(result.status, result.observedUs);
+}
+#endif
+
+static void commit(Trajectory &tr, uint64_t start, long id, long arrivalId = -1,
+                   const char *previousOutcome = "preempted") {
+  #ifdef COREXY_BENCH_MOTION_TIMING
+  readArrival();
+  reportArrival(previousOutcome);
+  #else
+  (void)previousOutcome;
+  #endif
   tr.startUs = start;
   if (moveId >= 0) reply(moveId, "PREEMPTED");
   submitted = tr;
   moveId = id;
-  motionSubmit(tr);
+  motionSubmit(tr, arrivalId);
 }
 
 // ---------- commands
@@ -159,9 +192,24 @@ static void cmdMove(JsonDocument &d, long id, uint64_t rxUs) {
   PlanResult r = planMove(p0, v0, goal, vGoal, T, moveLimits, &tr);
   if (r != PLAN_OK) return reject(planResultName(r));
   activeYFloor=moveLimits.strictYMin ? moveLimits.yMin : NAN;
-  commit(tr, start, id);
+  long arrivalId = -1;
+  #ifdef COREXY_BENCH_MOTION_TIMING
+  bool measure = id >= 0 && (d["measure_arrival"] | false);
+  if (measure && speed == 0 && hypotf(v0.x, v0.y) < .001f) arrivalId = id;
+  #endif
+  commit(tr, start, id, arrivalId);
   #ifdef COREXY_BENCH_MOVE_DECISION
   uint32_t elapsedUs = uint32_t(time_us_64() - rxUs);
+  #endif
+  #ifdef COREXY_BENCH_MOTION_TIMING
+  if (measure) {
+    measuredId = id;
+    measuredRx = rxUs;
+    measuredPlan = start + uint64_t(tr.arriveS * 1e6f);
+    nextArrivalPollUs = measuredPlan;
+    measuredRequest = tMs > 0 ? rxUs + uint64_t(tMs * 1000.f) : 0;
+    if (arrivalId < 0) reportArrival("unmeasurable");
+  }
   #endif
 
   JsonDocument out;
@@ -221,7 +269,7 @@ static void cmdStop(long id, bool preserveLimitRecovery) {
   }
   if (moveId >= 0) reply(moveId, "ABORTED");
   moveId = -1;
-  commit(tr, start, -1);
+  commit(tr, start, -1, -1, "aborted");
   reply(id, "ACCEPTED");
 }
 
@@ -272,6 +320,10 @@ static void cmdConfig(long id) {
   JsonDocument d;
   if (id >= 0) d["id"] = id;
   d["status"] = "CONFIG";
+  #ifdef COREXY_BENCH_MOTION_TIMING
+  d["move_arrival_result"] = true;
+  d["benchmark_clock"] = true;
+  #endif
   #ifdef COREXY_BENCH_MOVE_DECISION
   d["move_decision_timing"] = true;
   #endif
@@ -320,6 +372,9 @@ static void checkLimitTrip() {
   }
   if (tripReported) return;
   tripReported = true;
+  #ifdef COREXY_BENCH_MOTION_TIMING
+  reportArrival("faulted");
+  #endif
 
   JsonDocument d;
   if (moveId >= 0) d["id"] = moveId;
@@ -416,6 +471,10 @@ static void cmdHome(long id) {
   if (moving(time_us_64())) return reply(id,"ERROR","moving");
   if (motionFaults()) return reply(id,"ERROR","step_timing_fault");
   if (!motionHomeStart()) return reply(id,"ERROR","homing_busy");
+  #ifdef COREXY_BENCH_MOTION_TIMING
+  readArrival();
+  reportArrival("aborted");
+  #endif
   automaticLimitBackoff=false; recoveryFailed=false;
   activeYFloor=NAN;
   lastHomeError=nullptr; recoveryPhase="manual_homing";
@@ -549,6 +608,16 @@ static void handleLine(const char *s, uint64_t rxUs) {
   }
 
   if (!strcmp(cmd, "MOVE")) return cmdMove(d, id, rxUs);
+  #ifdef COREXY_BENCH_MOTION_TIMING
+  if (!strcmp(cmd, "BENCH_CLOCK")) {
+    JsonDocument out;
+    out["id"] = id;
+    out["status"] = "BENCH_CLOCK";
+    out["pico_us"] = rxUs;
+    send(out);
+    return;
+  }
+  #endif
 
   if (homeBusy() && strcmp(cmd,"STOP") && strcmp(cmd,"STATE") && strcmp(cmd,"SWITCHES") && strcmp(cmd,"CONFIG") && strcmp(cmd,"STREAM"))
     return reply(id,"ERROR","homing_busy");
@@ -622,6 +691,12 @@ void loop() {
   processLimitRecovery();
   pollSerial();
   uint64_t now = time_us_64();
+  #ifdef COREXY_BENCH_MOTION_TIMING
+  if (measuredId >= 0 && now >= nextArrivalPollUs) {
+    nextArrivalPollUs = now + SEG_US;
+    readArrival();
+  }
+  #endif
   if (moveId >= 0 && now >= submitted.startUs + (uint64_t)(submitted.arriveS * 1e6f)) {
     reply(moveId, "DONE");
     moveId = -1;

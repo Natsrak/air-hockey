@@ -106,11 +106,20 @@ BENCHMARKS = (
               "Keep the blue dots visible. Feed the puck when Measuring appears."),
     Benchmark("K3 Pico timing", "record_timing.py", 0, False, "k3",
               "Use timing firmware and leave Pico USB connected. Home before play."),
+    Benchmark("K5 Arrival timing", "record_timing.py", 0, False, "k5",
+              "Leave Pico USB connected. For powered testing, clear the gantry and table."),
+    Benchmark("K6 Mallet tracking", "record_timing.py", 0, False, "k6",
+              "Remove the puck, clear the table, and turn motor power ON. The gantry will home."),
 )
 
 MODEL_ROWS, MODEL_TOP, MODEL_STEP, MODEL_H = 4, 58, 72, 66
 MODEL_PREV, MODEL_NEXT = (8, 348, 124, 42), (140, 348, 124, 42)
 LAUNCH = (8, 398, 256, 74)
+BENCH_POWER_OFF = (8, 310, 256, 72)
+BENCH_CAPTURE = (8, 323, 256, 62)
+BENCH_KEYS = tuple((key, (8 + (i % 3) * 87, 171 + (i // 3) * 43, 82, 39))
+                   for i, key in enumerate("123456789.0<"))
+BENCH_NUMBER_NEXT = (8, 347, 256, 43)
 MUSIC_CARD_Y = 56
 PLAYLIST_TILES = tuple((8 + col * 132, 240 + row * 64, 124, 58) for row in range(3) for col in range(2))
 PLAYLIST_PREV, PLAYLIST_NEXT = (8, 434, 124, 40), (140, 434, 124, 40)
@@ -351,6 +360,9 @@ class App:
         self.saved_capture = None
         self.benchmark_result = {}
         self.benchmark_phase = None
+        self.benchmark_prompt = None
+        self.benchmark_values = []
+        self.benchmark_number = ""
         self.error_title = self.error_detail = ""
         self.shown = {}  # what draw_music_card and friends last put on screen
 
@@ -396,6 +408,11 @@ class App:
                         self.benchmark_result = event
                     elif event["event"] == "benchmark_phase":
                         self.benchmark_phase = event["phase"]
+                    elif event["event"] == "benchmark_prompt" and self.page != "stopping":
+                        self.benchmark_prompt = event
+                        self.benchmark_values = []
+                        self.benchmark_number = ""
+                        self.show("benchmark_input")
             except Empty:
                 break
         if self.status.ready and not self.benchmark:
@@ -450,7 +467,7 @@ class App:
         self.running_name = model_label(self.selected)
         self.show("running")
 
-    def start_benchmark(self):
+    def start_benchmark(self, power=None):
         entry = self.benchmark
         command = [sys.executable, "-u", str(Path(__file__).with_name(entry.script)),
                    "--launcher", str(self.args.launcher), "--seconds", str(entry.seconds),
@@ -459,11 +476,15 @@ class App:
             command.extend(("--model", str(self.selected.model)))
         if entry.kind:
             command.extend(("--kind", entry.kind))
+        if power:
+            command.append(power)
         if self.args.demo:
             command = [sys.executable, "-u", "-c", 'import time; print(\'{"event": "ready"}\'); time.sleep(3); print(\'{"event": "benchmark_saved", "capture": "demo"}\')']
         try:
-            self.process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                            encoding="utf-8", errors="replace", start_new_session=True)
+            stdin = subprocess.PIPE if entry.kind == "k6" else None
+            self.process = subprocess.Popen(command, stdin=stdin, stdout=subprocess.PIPE,
+                                            stderr=subprocess.STDOUT, encoding="utf-8",
+                                            errors="replace", start_new_session=True)
         except OSError as error:
             self.show_error("Capture launch failed", str(error))
             return
@@ -471,6 +492,7 @@ class App:
         self.status = RunnerStatus(self.switches)
         self.benchmark_ready_at = self.saved_capture = self.benchmark_phase = None
         self.benchmark_result = {}
+        self.benchmark_prompt = None
         Thread(target=output_lines, args=(self.process, self.messages), daemon=True).start()
         self.show("benchmark_running")
 
@@ -532,6 +554,8 @@ class App:
         elif page == "benchmark_running":
             if y >= STOP[1]:
                 self.request_stop()
+        elif page == "benchmark_input":
+            self.tap_benchmark_input(x, y)
         elif page == "benchmark_saved":
             if inside(BACK, x, y) or inside(LAUNCH, x, y):
                 self.show("benchmarks")
@@ -592,8 +616,50 @@ class App:
             self.draw_benchmarks()
 
     def tap_benchmark_confirm(self, x, y):
-        if inside(LAUNCH, x, y):
+        if self.benchmark.kind == "k5":
+            if inside(BENCH_POWER_OFF, x, y):
+                self.start_benchmark("--motor-power-off")
+            elif inside(LAUNCH, x, y):
+                self.start_benchmark("--motor-power-on")
+        elif inside(LAUNCH, x, y):
             self.start_benchmark()
+
+    def tap_benchmark_input(self, x, y):
+        if y >= STOP[1] or inside(BACK, x, y):
+            self.request_stop()
+            return
+        mode = self.benchmark_prompt["mode"]
+        if mode == "continue":
+            if inside(BENCH_CAPTURE, x, y):
+                self.reply_to_benchmark("")
+            return
+        for key, box in BENCH_KEYS:
+            if inside(box, x, y):
+                if key == "<":
+                    self.benchmark_number = self.benchmark_number[:-1]
+                elif len(self.benchmark_number) < 8 and (key != "." or "." not in self.benchmark_number):
+                    self.benchmark_number += key
+                self.draw_benchmark_number()
+                return
+        if inside(BENCH_NUMBER_NEXT, x, y) and self.benchmark_number not in ("", "."):
+            if mode == "radius" and float(self.benchmark_number) <= 0:
+                return
+            self.benchmark_values.append(self.benchmark_number)
+            if mode == "xy" and len(self.benchmark_values) == 1:
+                self.benchmark_number = ""
+                self.draw_benchmark_number()
+            else:
+                self.reply_to_benchmark(" ".join(self.benchmark_values))
+
+    def reply_to_benchmark(self, value):
+        try:
+            self.process.stdin.write(value + "\n")
+            self.process.stdin.flush()
+        except (OSError, ValueError):
+            self.request_stop()
+            return
+        self.benchmark_prompt = None
+        self.show("benchmark_running")
 
     def benchmark_rows(self):
         start = self.benchmark_page * MODEL_ROWS
@@ -778,7 +844,8 @@ class App:
             x, y, w, h = model_row_box(row)
             self.paint.card(x, y, w, h, CARD)
             self.paint.text(x + 12, y + 10, w - 24, entry.title, TEXT, CARD)
-            detail = "300 MOVE commands" if entry.kind == "k3" else f"{entry.seconds} s capture"
+            detail = {"k3": "300 MOVE commands", "k5": "Pico arrival schedule",
+                      "k6": "Video path and drift"}.get(entry.kind, f"{entry.seconds} s capture")
             self.paint.text(x + 12, y + 34, w - 24, detail, DIM, CARD)
         if self.benchmark_page:
             self.paint.button(MODEL_PREV, "Previous", CARD_HI)
@@ -788,7 +855,12 @@ class App:
     def draw_benchmark_confirm(self):
         self.header("Benchmarks")
         self.paint.text(16, 84, 240, self.benchmark.title, TEXT, BG, lines=2)
-        if self.benchmark.kind:
+        if self.benchmark.kind in ("k5", "k6"):
+            self.paint.text(16, 145, 240, self.benchmark.instructions, TEXT, BG, lines=5)
+            if self.benchmark.kind == "k5":
+                self.paint.button(BENCH_POWER_OFF, "Motor OFF - Dry run", CARD_HI)
+            self.paint.button(LAUNCH, "Motor ON - Start", GREEN)
+        elif self.benchmark.kind:
             self.paint.text(16, 145, 240, "Motor power OFF.", GOLD, BG)
             self.paint.text(16, 179, 240, self.benchmark.instructions, TEXT, BG, lines=5)
             self.paint.button(LAUNCH, "Power off - Start", GREEN)
@@ -801,7 +873,9 @@ class App:
         paint.text(16, 24, 240, self.benchmark.title, ICE, BG)
         if self.benchmark.pick_model:
             paint.text(16, 64, 240, model_label(self.selected), DIM, BG, lines=2)
-        if self.benchmark.kind:
+        if self.benchmark.kind in ("k5", "k6"):
+            paint.text(16, 118, 240, "Keep the table clear.", GOLD, BG)
+        elif self.benchmark.kind:
             paint.text(16, 118, 240, "Motor power stays OFF", GOLD, BG)
         self.draw_benchmark_progress()
         paint.button(STOP, "Stop test" if self.benchmark.kind else "Stop robot", RED)
@@ -812,6 +886,13 @@ class App:
         if self.benchmark.kind == "k3":
             message = {"rest": "Moves from rest...", "replacement": "Replacing moves...",
                        "rejection": "Checking rejections..."}.get(self.benchmark_phase, "Checking Pico...")
+        elif self.benchmark.kind == "k5":
+            message = {"automatic": "Automatic moves...", "scheduled": "Timed moves..."}.get(
+                self.benchmark_phase, "Preparing gantry...")
+        elif self.benchmark.kind == "k6":
+            message = {"calibrating": "Calibrating camera...", "homing": "Homing gantry...",
+                       "trajectory": "Recording moves...", "analysis": "Analyzing video..."}.get(
+                self.benchmark_phase, "Preparing capture...")
         elif self.benchmark.kind:
             if elapsed is None:
                 message = "Calibrating camera..."
@@ -829,18 +910,42 @@ class App:
             self.paint.text(16, 152, 240, message, TEXT, BG)
             self.shown["benchmark_progress"] = message
 
+    def draw_benchmark_input(self):
+        mode = self.benchmark_prompt["mode"]
+        self.header(self.benchmark_prompt["title"])
+        self.paint.text(16, 66, 240, self.benchmark_prompt["detail"], TEXT, BG, lines=3)
+        if mode == "continue":
+            self.paint.button(BENCH_CAPTURE, "Capture", GREEN)
+        else:
+            for key, box in BENCH_KEYS:
+                self.paint.button(box, key, CARD_HI)
+            self.draw_benchmark_number()
+        self.paint.button(STOP, "Stop test", RED)
+
+    def draw_benchmark_number(self):
+        mode = self.benchmark_prompt["mode"]
+        label = "Radius" if mode == "radius" else "Y" if self.benchmark_values else "X"
+        self.paint.fill(16, 132, 240, LINE_H, BG)
+        self.paint.text(16, 132, 240, f"{label} mm  {self.benchmark_number or '_'}", TEXT, BG)
+        self.paint.button(BENCH_NUMBER_NEXT, "Enter Y" if label == "X" else "Continue", GREEN)
+
     def draw_benchmark_saved(self):
         self.header("Capture saved")
-        capture_y = 85
-        if "passed" in self.benchmark_result:
+        y = 85
+        has_verdict = "passed" in self.benchmark_result
+        if has_verdict:
             passed = self.benchmark_result["passed"]
-            self.paint.text(16, 85, 240, "Timing passed" if passed else "Timing failed",
+            self.paint.text(16, y, 240, "Timing passed" if passed else "Timing failed",
                             GREEN if passed else RED, BG)
-            metrics = self.benchmark_result["metrics"]
-            for index, metric in enumerate(metrics):
-                self.paint.text(16, 120 + 25 * index, 240, metric, TEXT, BG)
-            capture_y = max(226, 120 + 25 * len(metrics) + 5)
-        self.paint.text(16, capture_y, 240, self.saved_capture, TEXT, BG, lines=4)
+            y += 35
+        for metric in self.benchmark_result.get("metrics", []):
+            if metric:
+                self.paint.text(16, y, 240, metric, TEXT, BG)
+                y += 25
+        capture_y = y + 16 if y > 85 else y
+        if has_verdict:
+            capture_y = max(226, y + 5)
+        self.paint.text(16, capture_y, 240, self.saved_capture, DIM, BG, lines=4)
         self.paint.button(LAUNCH, "Benchmarks", CARD_HI)
 
     def draw_rink(self):

@@ -204,3 +204,19 @@ The panel shows the timing result and saves the full K2 JSONL or K3 CSV under
 `~/benchmark-captures`. Keep the K3 collector and its CSV helper in
 `~/benchmarking`, beside the deployed `~/refactor` directory. See the
 [firmware and command-line instructions](../benchmarking/README.md#k3-move-decision-timing-on-the-pico).
+
+
+### K5 and K6
+
+Tap **Benchmarks → Next** for **K5 Arrival timing** and **K6 Mallet tracking**.
+K5 offers an unpowered dry run and a powered run. K6 is powered and prompts
+for the measured red rim radius, validation X/Y coordinates, and stationary
+reference captures. Remove the puck before K6. Both screens report numeric
+results and a capture directory.
+
+Deploy the updated `home_screen.py` and `record_timing.py` to `~/touchscreen`.
+Install the collectors, analyzer, and their existing benchmark helpers in
+`~/benchmarking`. Copy `compare_trajectories.py` and
+`trajectory_video_overlay.py` from the repo's `tools/` directory to
+`~/tools`. Use the [K5/K6 timing firmware](../benchmarking/README.md#k5-pico-arrival-timing)
+and restart `model-picker.service` while idle.

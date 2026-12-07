@@ -16,7 +16,15 @@ Vec2 stepsToXY(int32_t a, int32_t b);
 
 // Core 0 side
 bool motionReady();                          // true once core 1 has started
-void motionSubmit(const Trajectory &t);      // core 1 adopts it at t.startUs
+void motionSubmit(const Trajectory &t, long arrivalId = -1); // adopts at t.startUs
+#ifdef COREXY_BENCH_MOTION_TIMING
+struct MotionArrival {
+  long id;
+  uint64_t observedUs;
+  const char *status;
+};
+bool motionTakeArrival(MotionArrival &result);
+#endif
 void motionReadSteps(int32_t *a, int32_t *b);
 uint32_t motionFaults();                     // count of clamped or late segments
 // GPIO mask of the limit switch(es) that stopped motion, 0 if none. Stays set

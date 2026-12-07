@@ -113,3 +113,61 @@ python3 analyze_latency.py movement_square_TIMESTAMP.csv
 ```
 
 The script writes a timing plot and summary CSV beside the input. The signed difference is Pico step-count arrival minus the Pico's predicted duration. A negative difference is possible because the step counts can reach the rounded endpoint before the continuous trajectory ends. Older CSVs contain Jetson stopwatch timings and require a new benchmark run for this comparison.
+
+## K5 Pico arrival timing
+
+Build the deployed refactor gantry sketch with
+`COREXY_BENCH_MOTION_TIMING` and `COREXY_BENCH_MOVE_DECISION`. Generate the
+homing and movement headers from the **deployed Jetson settings** before
+compiling. The movement settings include the scoreboard ADC thresholds.
+With both headers generated for the target, the Arduino CLI build property is:
+
+```sh
+--build-property 'compiler.cpp.extra_flags=-DCOREXY_BENCH_MOTION_TIMING -DCOREXY_BENCH_MOVE_DECISION'
+```
+
+Use the usual USB flash procedure with gantry motor power off. After reboot,
+inspect CONFIG and check the homing digest, pull-downs, `backoff_or_pause`,
+K3 `move_decision_timing`, K5 `move_arrival_result`, and K6 `benchmark_clock`.
+Check scoreboard status with the scoreboard powered on before returning to play.
+
+With gameplay stopped, open **Benchmarks → Next → K5 Arrival timing** on the
+touchscreen. Choose **Motor OFF - Dry run** for the unpowered check or
+**Motor ON - Start** for the powered run. Clear the gantry and table before
+starting a powered run. The powered collector starts by homing.
+The powered and unpowered runs use three automatic-timing and three
+1,500 ms square-and-diagonal runs. The timestamped CSV includes requested,
+committed, and observed times on the Pico clock in microseconds. The
+observed time comes from emitted steps. Negative error means the rounded
+endpoint was reached early. The timing threshold is **±2 ms**. A step
+fault, unexpected reply, or incomplete measurement invalidates the run.
+An unpowered run sets a temporary reference, so home before powered play.
+
+## K6 camera trajectory and return drift
+
+Use the same benchmark image. Stop gameplay, remove the puck and other red
+objects, and open **Benchmarks → Next → K6 Mallet tracking**. Enter the measured
+red rim radius on the touchscreen. Keep the full mallet front visible.
+The collector calibrates the camera, homes once, and prompts for five
+independently measured mallet centers in table X/Y millimeters. Clear the
+camera view before submitting each measurement. Keep the camera and table
+reference fixed throughout the run.
+
+The collector records three reference returns at **(330, 200) mm**, the
+timed motion course, and one final return. It saves native MJPEG, the frame
+index, accepted Pico trajectories, bracketing clock queries, and gantry
+state. The touchscreen waits for analysis and shows numeric trajectory,
+coverage, and drift results. Copy the displayed capture directory to the Mac
+to inspect the detailed report.
+
+The new `k6-report` directory contains an overlay, per-frame CSV, and JSON
+summary. The overlay marks the inferred mallet center in green and the
+planned point in cyan. It is for review. Use the indexed CSV timestamps for
+timing. The detector must agree with all five independent reference
+measurements to within 5 mm. For each move the report includes 90% coverage
+and 20 mm error checks, plus the position allowance attributable to clock
+synchronization. Frame timestamps are from host receipt, so the report
+labels the physical time-aligned result **inconclusive** until
+exposure-to-host latency can be bounded. The separate reference comparison
+reports absolute offsets, net drift, and the measured repeatability
+allowance for evaluating the **1 mm** target.

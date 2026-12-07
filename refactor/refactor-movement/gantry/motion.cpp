@@ -7,6 +7,9 @@
 #include "config.h"
 #include "motion.h"
 #include "limit_safety.h"
+#ifdef COREXY_BENCH_MOTION_TIMING
+#include "arrival_timing.h"
+#endif
 
 struct Axis {
   uint8_t pul, dir;
@@ -32,6 +35,29 @@ static volatile uint32_t faults = 0;
 static volatile uint32_t limitTrip = 0;  // written only by core 1
 static limit_safety::ActiveDebounce normalDebounce;
 static volatile uint32_t qualifiedInputs=0;
+
+#ifdef COREXY_BENCH_MOTION_TIMING
+static long pendingArrivalId = -1; // under lock
+static MotionArrival arrivalResult{-1, 0, nullptr}; // under lock
+static long arrivalId = -1; // core 1 only
+static uint32_t arrivalFaults;
+static ArrivalTiming arrivalTiming;
+
+static void publishArrival(const char *status) {
+  critical_section_enter_blocking(&lock);
+  arrivalResult = {arrivalId, arrivalTiming.reachedUs, status};
+  critical_section_exit(&lock);
+  arrivalId = -1;
+}
+
+bool motionTakeArrival(MotionArrival &result) {
+  critical_section_enter_blocking(&lock);
+  result = arrivalResult;
+  arrivalResult.id = -1;
+  critical_section_exit(&lock);
+  return result.id >= 0;
+}
+#endif
 
 // Shared mailbox fields are guarded by lock; homing engine is core-1 only.
 static HomeSnapshot homeState={HomeStatus::Idle,0,homing::Phase::Idle,nullptr,{0,0}};
@@ -137,9 +163,14 @@ bool motionCanBackOffLimit(uint32_t trip, uint32_t inputs) {
 
 bool motionReady() { return ready; }
 
-void motionSubmit(const Trajectory &t) {
+void motionSubmit(const Trajectory &t, long arrivalId) {
   critical_section_enter_blocking(&lock);
   pending = t;
+  #ifdef COREXY_BENCH_MOTION_TIMING
+  pendingArrivalId = arrivalId;
+  #else
+  (void)arrivalId;
+  #endif
   hasPending = true;
   critical_section_exit(&lock);
 }
@@ -248,6 +279,12 @@ static inline void __not_in_flash_func(service)(Axis &ax, uint64_t now) {
     ax.high = true;
     ax.pulseOffUs = now + PULSE_US;
     ax.count += ax.dirSign;
+    #ifdef COREXY_BENCH_MOTION_TIMING
+    if (arrivalId >= 0) {
+      bool atEndpoint = axA.count == arrivalTiming.targetA && axB.count == arrivalTiming.targetB;
+      arrivalTiming.observe(axA.count, axB.count, atEndpoint ? time_us_64() : now);
+    }
+    #endif
     ax.remaining--;
     ax.nextQ16 += ax.intervalQ16;
     restore_interrupts(saved);
@@ -479,10 +516,28 @@ void __not_in_flash_func(motionCore1Loop)() {
       if (!limitTrip) {
         active = pending;
         adopted = true;
+        #ifdef COREXY_BENCH_MOTION_TIMING
+        arrivalId = pendingArrivalId;
+        #endif
       }
       hasPending = false;
     }
     critical_section_exit(&lock);
+    #ifdef COREXY_BENCH_MOTION_TIMING
+    if (adopted && arrivalId >= 0) {
+      Vec2 endpoint, velocity;
+      float a, b;
+      active.eval(active.arriveS, &endpoint, &velocity);
+      xyToSteps(endpoint, &a, &b);
+      arrivalTiming.plannedUs = active.startUs + uint64_t(active.arriveS * 1e6f);
+      arrivalTiming.reachedUs = 0;
+      arrivalTiming.targetA = lroundf(a);
+      arrivalTiming.targetB = lroundf(b);
+      arrivalFaults = faults;
+      if (axA.count == arrivalTiming.targetA && axB.count == arrivalTiming.targetB)
+        publishArrival("unmeasurable");
+    }
+    #endif
     if (adopted && active.resetSteps) {
       // SET_POS: redefine where we are, no motion
       Vec2 p, v;
@@ -546,5 +601,15 @@ void __not_in_flash_func(motionCore1Loop)() {
     service(axA, now);
     service(axB, now);
   }
+  #ifdef COREXY_BENCH_MOTION_TIMING
+  if (arrivalId >= 0) {
+    switch (arrivalTiming.finishSegment(segEnd, faults != arrivalFaults || limitTrip)) {
+      case ArrivalOutcome::Faulted: publishArrival("faulted"); break;
+      case ArrivalOutcome::Measured: publishArrival("measured"); break;
+      case ArrivalOutcome::Unmeasurable: publishArrival("unmeasurable"); break;
+      case ArrivalOutcome::Pending: break;
+    }
+  }
+  #endif
   segStart = segEnd;
 }

@@ -333,7 +333,7 @@ def test_benchmark_menu_pages_and_keeps_recording_separate(tmp_path, monkeypatch
     app.tap(*center(home.HOME_BENCHMARKS))
     assert app.page == "benchmarks"
     app.tap(*center(home.MODEL_NEXT))
-    assert any('"Future 3"' in cmd for cmd in panel.commands)
+    assert any('"K5 Arrival timing"' in cmd for cmd in panel.commands)
     app.tap(*center(home.model_row_box(0)))
     assert app.page == "benchmark_confirm"
     app.tap(*center(home.BACK))
@@ -407,3 +407,50 @@ def test_timing_benchmarks_require_motor_power_confirmation_and_show_result(tmp_
     assert app.benchmark_phase == "rejection"
     app.tap(*center(home.STOP))
     process.send_signal.assert_called_once_with(signal.SIGINT)
+
+
+def test_motion_benchmarks_launch_and_present_values(tmp_path, monkeypatch):
+    process = Mock()
+    process.poll.return_value = None
+    start = Mock(return_value=process)
+    monkeypatch.setattr(home.subprocess, "Popen", start)
+    monkeypatch.setattr(home, "Thread", Mock())
+    app, panel, _ = make_app(tmp_path, monkeypatch, [])
+
+    app.tap(*center(home.HOME_BENCHMARKS))
+    app.tap(*center(home.MODEL_NEXT))
+    app.tap(*center(home.model_row_box(0)))
+    app.tap(*center(home.BENCH_POWER_OFF))
+    assert "--motor-power-off" in start.call_args.args[0]
+    assert "k5" in start.call_args.args[0]
+    app.messages.put(json.dumps(dict(event="benchmark_saved", capture="k5.test", metrics=["P95 abs 2.300 ms"])))
+    app.messages.put(None)
+    process.poll.return_value = 0
+    app.service_runner()
+    assert app.page == "benchmark_saved"
+    assert any("P95 abs 2.300 ms" in command for command in panel.commands)
+    assert not any("Timing failed" in command or "Timing passed" in command for command in panel.commands)
+
+    app.tap(*center(home.BACK))
+    app.tap(*center(home.model_row_box(1)))
+    app.tap(*center(home.LAUNCH))
+    process.poll.return_value = None
+    assert "k6" in start.call_args.args[0]
+    assert start.call_args.kwargs["stdin"] == home.subprocess.PIPE
+
+    app.messages.put(json.dumps(dict(event="benchmark_prompt", mode="xy", title="Calibration 1/5", detail="Measure")))
+    app.service_runner()
+    assert app.page == "benchmark_input"
+    keys = dict(home.BENCH_KEYS)
+    for key in "330.5":
+        app.tap(*center(keys[key]))
+    app.tap(*center(home.BENCH_NUMBER_NEXT))
+    for key in "200":
+        app.tap(*center(keys[key]))
+    app.tap(*center(home.BENCH_NUMBER_NEXT))
+    process.stdin.write.assert_called_once_with("330.5 200\n")
+    assert app.page == "benchmark_running"
+    app.messages.put(json.dumps(dict(event="benchmark_prompt", mode="continue", title="Reference", detail="Clear")))
+    app.service_runner()
+    app.tap(*center(home.BENCH_CAPTURE))
+    assert process.stdin.write.call_args.args == ("\n",)
