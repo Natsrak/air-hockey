@@ -77,6 +77,19 @@ def test_command_survives_apostrophes_and_spaces():
     assert command[-1] == "audio-sink=alsasink device=plughw:CARD=Audio,DEV=0"
 
 
+def test_songs_play_with_pulseaudio_autospawn_off():
+    options = {}
+
+    def spawn(command, **given):
+        options.update(given)
+        return FakeProcess(command, given["stderr"])
+
+    music.Player(spawn=spawn).play(tracks("a"))
+    config = Path(options["env"]["PULSE_CLIENTCONFIG"])
+    assert config.read_text() == "autospawn = no\n"
+    assert options["env"]["LC_ALL"] == "C"
+
+
 def test_songs_advance_loop_and_skip():
     clock = [0.0]
     player, spawned = make_player(clock)

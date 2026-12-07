@@ -35,6 +35,24 @@ BUSY_DEVICE_ERRORS = ("device or resource busy", "device is busy", "device busy"
                       "device is being used by another application")
 OUTPUT_DEVICE_ERRORS = ("alsasink", "audio device", "playback open error", "cannot find card",
                         "unknown pcm")
+# Every ALSA program runs the PulseAudio hook in alsa.conf.d/pulse.conf, which connects
+# to PulseAudio. The boot service has no desktop session, so libpulse can't find the
+# desktop's daemon and starts a second one. That daemon takes the USB speakers for
+# several seconds, and the song that started it fails as busy. Songs play straight to
+# plughw, so gst-launch gets a client config with autospawn turned off.
+PULSE_CLIENT_CONFIG = "autospawn = no\n"
+
+
+def pulse_client_config():
+    """Path of a PulseAudio client config with autospawn off, or None if it can't be written."""
+    path = Path(tempfile.gettempdir()) / "hockey-music-pulse-client.conf"
+    try:
+        if not path.is_file() or path.read_text() != PULSE_CLIENT_CONFIG:
+            path.write_text(PULSE_CLIENT_CONFIG)
+    except OSError as error:
+        print(f"Cannot write {path}: {error}", file=sys.stderr)
+        return None
+    return path
 
 
 class Track(NamedTuple):
@@ -251,9 +269,13 @@ class Player:
             # A file lets the child report errors without blocking on a pipe
             # while the touchscreen is waiting for input.
             self._stderr = tempfile.TemporaryFile(mode="w+b")
+            env = dict(os.environ, LC_ALL="C")
+            config = pulse_client_config()
+            if config is not None:
+                env["PULSE_CLIENTCONFIG"] = str(config)
             self.process = self.spawn(self.command(track), stdin=subprocess.DEVNULL,
                                       stdout=subprocess.DEVNULL, stderr=self._stderr,
-                                      env=dict(os.environ, LC_ALL="C"), start_new_session=True)
+                                      env=env, start_new_session=True)
         except OSError as error:
             self.stop()
             self.error = "gst-launch-1.0 not found" if isinstance(error, FileNotFoundError) else str(error)
