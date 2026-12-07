@@ -52,7 +52,7 @@
     {
       "name": "bottom_left",
       "location_in_camera": "bottom-left",
-      "installed": true,
+      "installed": false,
       "gpio": 10,
       "axis": "y",
       "guards_direction": -1,
@@ -175,8 +175,7 @@
   ],
   "endpoint_groups": {
     "y_min": [
-      "top_left",
-      "bottom_left"
+      "top_left"
     ],
     "y_max": [
       "top_right"
@@ -240,5 +239,5 @@
   ],
   "paired_switch_policy": "use_first_pressed_reference",
   "pin_role_overrides": {},
-  "workspace_source": "Normal workspace has a 5 mm inset at the positive Y endpoint. The other bounds match measured switch endpoints. Interrupt-based limit stopping and HOME-only recovery remain enabled; homing retains 5 mm post-release clearance."
+  "workspace_source": "Normal workspace reaches measured switch endpoints with no inset. Interrupt-based limit stopping and HOME-only recovery remain enabled; homing retains 5 mm post-release clearance."
 }
