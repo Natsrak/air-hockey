@@ -83,6 +83,16 @@ class Benchmarks(unittest.TestCase):
         self.assertEqual(detect(image, np.eye(3), bands, 55, 540, 380)[1], 'ambiguous_red_arc')
         self.assertEqual(detect(image * 0, np.eye(3), bands, 55, 540, 380)[1], 'no_reliable_red_arc')
 
+    def test_blob_detector_takes_the_largest_red_contour(self):
+        image = np.zeros((380, 540, 3), dtype=np.uint8)
+        cv2.rectangle(image, (100, 120), (160, 180), (0, 0, 255), -1)
+        cv2.circle(image, (400, 150), 15, (0, 0, 255), -1)
+        bands = [dict(lower=(0, 130, 30), upper=(4, 255, 255))]
+        found, reason = detect(image, np.eye(3), bands, 55, 540, 380, 'blob')
+        self.assertEqual(reason, '')
+        np.testing.assert_allclose(found, (130, 150), atol=1)
+        self.assertEqual(detect(image * 0, np.eye(3), bands, 55, 540, 380, 'blob')[1], 'no_red_blob')
+
     def test_reference_drift_retains_absolute_position_errors(self):
         desired = (330., 200.)
         stats = {f'before_{i}': reference_stats([(332., 198.)] * 30, desired) for i in range(1, 4)}

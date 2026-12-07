@@ -220,10 +220,20 @@ No puck and no other red objects on the table. Keep the full mallet front visibl
 * Video: frames are sampled to 30 fps and re-encoded from YUYV to JPEG (quality 80) in
   `rink-video/frames.mjpg`; they are not native MJPEG. Dropped and pending frames are
   reported and fail the `video` item.
-* Mallet color: the detector uses `mallet.ranges` from the vision settings if present,
-  else the puck bands. The mallet is darker maroon than the puck: check the per-stop
-  detection rates in `k6-report/summary.json` → `validation` and add a `mallet` section
-  to the Jetson's vision `settings.json` if they are low.
+* Mallet color: the capture records `mallet.ranges` from the vision settings if present,
+  else the puck bands. Checked on Dec 7: the mallet rim is magenta, hue 170–174, below the
+  puck's 175–179 band, so the puck bands catch only fragments, and the arc fit fails. The
+  orange arm (hue 4–7) covers part of the rim. Detection runs only in analysis, from the
+  saved video, so rerun it with a band rather than editing settings:
+  ```bash
+  python3 ~/benchmarking/analyze_trajectory.py RUN --radius-mm R \
+    --mallet-hsv '[{"lower": [165, 130, 30], "upper": [179, 255, 255]}]' [--detector blob]
+  ```
+  On a still frame at (74.85, 75.25), that band gave one contour. The arc fit found
+  (74.1, 68.0) at r = 35 but failed at r = 34, 38 and 40–43. The blob centroid found
+  (74.3, 68.9). `--detector blob` takes the area centroid of the largest red contour no
+  wider than 2.4 r. That centroid is biased toward the visible part of the rim, so report
+  it beside the arc fit rather than in place of it.
 * `k6-report/summary.json` items, each pass / fail / inconclusive / estimate:
   * `detector_raw`: every validation stop within 5 mm uncorrected (original rule);
   * `detector_corrected_loo`: same after an affine rim-plane (parallax) correction,

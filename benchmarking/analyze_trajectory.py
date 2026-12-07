@@ -70,23 +70,48 @@ def fit_arc(points, radius):
     return center
 
 
-def detect(image, matrix, bands, radius, width, length):
+DETECTORS = ('arc', 'blob')
+
+
+def blob_center(points):
+    """Area centroid (mm) of a contour already projected onto the table plane."""
+    polygon = np.asarray(points, np.float32).reshape(-1, 1, 2)
+    moments = cv2.moments(polygon)
+    if moments['m00'] <= 0:
+        return None
+    return np.array([moments['m10'] / moments['m00'], moments['m01'] / moments['m00']])
+
+
+def detect(image, matrix, bands, radius, width, length, method='arc'):
+    """Mallet center in table mm, or (None, reason).
+
+    arc: fit the visible rim circle of the given radius (one fit allowed per frame).
+    blob: area centroid of the largest red contour that is no wider than the rim. The arm
+    and perspective hide part of the rim, so this is biased toward the visible part; the
+    rim-plane correction absorbs a constant bias, not one that changes across the table.
+    """
     hsv = cv2.cvtColor(image, cv2.COLOR_BGR2HSV)
     mask = np.zeros(hsv.shape[:2], dtype=np.uint8)
     for band in bands:
         mask |= cv2.inRange(hsv, tuple(band['lower']), tuple(band['upper']))
     mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
-    contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
-    centers = []
+    contours = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)[-2]
+    centers, blobs = [], []
     for contour in contours:
-        if cv2.contourArea(contour) < 150:
+        area = cv2.contourArea(contour)
+        if area < 150:
             continue
         points = project(matrix, contour[:, 0])
         if not np.isfinite(points).all() or max(np.ptp(points, axis=0)) > 2.4 * radius:
             continue
-        center = fit_arc(points, radius)
+        center = fit_arc(points, radius) if method == 'arc' else blob_center(points)
         if center is not None and 0 <= center[0] <= width and 0 <= center[1] <= length:
             centers.append(center)
+            blobs.append(area)
+    if method == 'blob':
+        if not centers:
+            return None, 'no_red_blob'
+        return centers[int(np.argmax(blobs))], ''
     if len(centers) != 1:
         return None, 'ambiguous_red_arc' if centers else 'no_reliable_red_arc'
     return centers[0], ''
@@ -252,11 +277,16 @@ def item(status, **fields):
     return dict(fields, status=status)
 
 
-def analyze(capture, output, radius):
+def analyze(capture, output, radius, bands=None, method='arc'):
     events = [json.loads(line) for line in (capture / 'capture.jsonl').read_text().splitlines()]
     if not events or events[-1]['event'] != 'complete':
         raise ValueError('Capture did not complete. Inspect capture.jsonl for its invalidation reason.')
     config = next(event for event in events if event['event'] == 'config')
+    hsv_source = config.get('mallet_hsv_source', 'puck')
+    if bands is None:
+        bands = config['red_hsv']
+    else:
+        hsv_source = 'analysis_override'
     profile = config['profile']
     matrix = np.asarray(profile['matrix'])
     inverse = np.linalg.inv(matrix)
@@ -293,7 +323,7 @@ def analyze(capture, output, radius):
                 packet = packets.read(frame.nbytes)
                 image = cv2.imdecode(np.frombuffer(packet, dtype=np.uint8), cv2.IMREAD_COLOR) if packet else None
                 point, reason = (None, 'undecodable_frame') if image is None else detect(
-                    image, matrix, config['red_hsv'], radius, profile['table_width_mm'], profile['table_length_mm'])
+                    image, matrix, bands, radius, profile['table_width_mm'], profile['table_length_mm'], method)
                 timepoint = low = high = error = allowance = None
                 wanted = stage.get('desired_mm')
                 if frame.segment in plans:
@@ -434,8 +464,8 @@ def analyze(capture, output, radius):
                   headline_numbers=headline_numbers, validation=validation, rim_correction=rim,
                   frame_offset_mm=frame_offset.tolist(), camera_minus_commanded_mm=raw_offset.tolist(),
                   lag_curve=lag_curve, moves=moves, stationary_errors=stationary_errors,
-                  drift=camera_drift, caliper_drift=caliper, mallet_hsv=config['red_hsv'],
-                  mallet_hsv_source=config.get('mallet_hsv_source', 'puck'), radius_mm=radius,
+                  drift=camera_drift, caliper_drift=caliper, mallet_hsv=bands,
+                  mallet_hsv_source=hsv_source, detector=method, radius_mm=radius,
                   detector_validation_passed=items['detector_raw']['status'] == 'pass',
                   host_receipt_tolerance_passed=overall == 'pass',
                   limit_recovery_seen=events[-1]['limit_recovery_seen'])
@@ -500,12 +530,18 @@ def main():
     parser.add_argument('capture', type=Path)
     parser.add_argument('--radius-mm', type=float, required=True, help='Measured radius of the visible red rim')
     parser.add_argument('--output', type=Path)
+    parser.add_argument('--detector', choices=DETECTORS, default='arc',
+                        help='arc: fit the rim circle (default); blob: centroid of the largest red contour')
+    parser.add_argument('--mallet-hsv', type=json.loads, metavar='JSON',
+                        help='Override the capture HSV bands, e.g. '
+                             '[{"lower": [165, 130, 30], "upper": [179, 255, 255]}]')
     args = parser.parse_args()
     if not math.isfinite(args.radius_mm) or args.radius_mm <= 0:
         parser.error('--radius-mm must be positive and finite')
     managed = bool(read_meta(args.capture))  # a benchmark-results run folder
     try:
-        result = analyze(args.capture, args.output or args.capture / 'k6-report', args.radius_mm)
+        result = analyze(args.capture, args.output or args.capture / 'k6-report', args.radius_mm,
+                         args.mallet_hsv, args.detector)
     except (OSError, ValueError, RuntimeError, KeyError) as error:
         if managed:
             finish_run(args.capture, dict(error=str(error)), 'invalid', 'analysis failed: {}'.format(error))
