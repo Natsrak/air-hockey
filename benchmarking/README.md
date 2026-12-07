@@ -102,8 +102,8 @@ copied over.
 * Free disk. K6's recorder refuses to start without about 510 MB free (it budgets
   262 KB per frame for ~56 s at 30 fps, plus a 64 MB reserve). The root filesystem had 498 MB free.
 * The robot mallet is red and sits in view at the robot's goal. With no puck on the
-  table the detector found a "puck" in 83 of 901 frames. Cover the mallet with
-  something white for K1 and K2, and check K1's per-position std.
+  table the detector found a "puck" in 83 of 901 frames. Cover the mallet (any
+  non-red, non-blue tape) for K1 and K2, uncover it before K6, and check K1's per-position std.
 * If STATE shows `limits` set while the carriage rests at the robot's goal end, that's
   the y-min (top_left, GP17) switch being pressed. With 36 V off, slide the carriage a
   few cm away **slowly** before homing.
@@ -113,14 +113,22 @@ Run order, assuming the sweep image is flashed, the clock is set (or
 
 | # | Spec | Command | Motor power | Puck | Est. time |
 |---|---|---|---|---|---|
-| 1 | K3 Pico | Touchscreen **Benchmarks → K3 Pico timing**, or `python3 ~/benchmarking/move_decision_benchmark.py --port auto --motor-power-off` | **OFF** | no | 4 min |
+| 1 | K1 | `cd ~/benchmarking && python3 detection_benchmark.py` | OFF | 1 | 25 min (≥ 9 positions) |
 | 2 | K2 stationary | Touchscreen **K2 Stationary puck** | OFF | 1, still | 2 min |
 | 3 | K2 moving | Touchscreen **K2 Moving puck** (feed the puck by hand when Measuring appears) | OFF | 1, moving | 2 min |
-| 4 | K1 | `cd ~/benchmarking && python3 detection_benchmark.py` | OFF | 1 | 25 min (≥ 9 positions) |
-| 5 | K5 | Touchscreen **K5 Arrival timing → Motor ON - Start** (report this powered run) | **ON** | no, table clear | 4 min |
-| 6 | K4 | `cd ~/benchmarking && python3 movement_benchmark.py --motor-power-on` | ON | no | 35 min (3 × 14 stops) |
-| 7 | K6 | Touchscreen **K6 Mallet tracking** (enter the rim radius) | ON | **none**, no red objects | 35 min incl. analysis |
+| 4 | K5 | Touchscreen **K5 Arrival timing → Motor ON - Start** (report this powered run) | **ON** | no, table clear | 4 min |
+| 5 | K4 | `cd ~/benchmarking && python3 movement_benchmark.py --motor-power-on` | ON | no | 35 min (3 × 14 stops) |
+| 6 | K6 | Touchscreen **K6 Mallet tracking** (enter the rim radius) | ON | **none**, no red objects | 35 min incl. analysis |
+| 7 | K3 Pico | Touchscreen **Benchmarks → K3 Pico timing**, or `python3 ~/benchmarking/move_decision_benchmark.py --port auto --motor-power-off` | **OFF** | no | 4 min |
 | 8 | K3 Jetson | Gameplay log, then `python3 ~/benchmarking/jetson_decision_timing.py LOG` (below) | ON | yes, play | 5 min |
+
+**Why K3 Pico is not first:** the firmware refuses `SET_POS` while `recovery_failed`
+is set or any switch reads pressed (`gantry.ino` `cmdSetPos`), and only a successful
+`HOME` clears `recovery_failed`. On Dec 7 the Pico booted with the carriage on the
+y-min switch, failed its automatic recovery (`ambiguous_limit_reference`), and stayed
+that way. Slide the carriage off the switch with 36 V off, then let K5's homing clear it.
+Run K3 Pico after the powered runs, with 36 V off. Gameplay homes at start, so K3 Jetson
+can follow it.
 
 Every SET_POS-based run (K3, unpowered K5) leaves a temporary reference, so home
 before powered play. K4, K5 (powered) and K6 home by themselves.
