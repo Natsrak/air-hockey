@@ -677,9 +677,10 @@ def main():
     parser.add_argument('capture', type=Path)
     parser.add_argument('--radius-mm', type=float, required=True, help='Measured radius of the visible red rim')
     parser.add_argument('--output', type=Path)
-    parser.add_argument('--detector', choices=DETECTORS, default='arc',
-                        help='arc: fit the rim circle (default); blob: centroid of the largest red contour; '
-                             'ring: fit only the outer rim edge, skipping the arm and chain')
+    parser.add_argument('--detector', choices=DETECTORS, default='ring',
+                        help='ring: fit only the outer rim edge, skipping the arm and chain (default, '
+                             'official from Dec 7); arc: fit the rim circle to every contour point; '
+                             'blob: centroid of the largest red contour')
     parser.add_argument('--mallet-hsv', type=json.loads, metavar='JSON',
                         help='Override the capture HSV bands (ring defaults to RING_BANDS), e.g. '
                              '[{"lower": [165, 130, 30], "upper": [179, 255, 255]}]')

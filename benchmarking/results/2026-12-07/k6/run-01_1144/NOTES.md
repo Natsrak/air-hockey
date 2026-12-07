@@ -20,20 +20,21 @@
 
 ## Analysis settings
 
-* Arc detector (the run's `summary.json` and MANIFEST line): mallet HSV band 165–179,
-  r = 36.8 mm. The touchscreen run had 73.5 mm, the diameter, and crashed with no
-  detections (fixed in e12a46a).
-* Ring detector, `k6-report-ring/`, added after the run: red bands 165–179 and 0–8, fit to
-  the rim's outer edge only (`--detector ring`). Its settings were chosen while looking at
-  this run's validation stops and missed frames, so a second capture is needed to show
+* **Ring detector, official** (the run's `summary.json` and MANIFEST line), in
+  `k6-report-ring/`. Added after the run: red bands 165–179 and 0–8, fit to the rim's
+  outer edge only (`--detector ring`), r = 36.8 mm. Its settings were chosen while looking
+  at this run's validation stops and missed frames, so a second capture is needed to show
   they generalize.
+* Arc detector, `k6-report/`: the original analysis, kept for comparison. Mallet HSV band
+  165–179, r = 36.8 mm. The touchscreen run had 73.5 mm, the diameter, and crashed with no
+  detections (fixed in e12a46a).
 * Blob detector, `k6-report-blob/`: for comparison only. Corrected validation max 29.3 mm.
 * Videos aren't in git (235 MB): `../benchmark-videos/2026-12-07/k6/run-01_1144/` next to
   the repo (rink-video/frames.mjpg, k6-report*/overlay.mp4), and on the Jetson.
 
 ## Results, overall **fail** under the original rules (both detectors)
 
-| Item | Arc (official summary) | Ring |
+| Item | Arc (`k6-report/`) | Ring (official) |
 |---|---|---|
 | Validation stops with ≥ 30 detections | 6 of 9 (y = 120 row: 2, 4, 20) | 9 of 9, 100% of frames |
 | Validation spread (p95 per stop) | | 0.3–1.0 mm |
