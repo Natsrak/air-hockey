@@ -49,7 +49,7 @@ CONTROLLER=rl MODEL="$model" bash run_continuous.sh \
 
 The `ready` event in `trajectory.jsonl` records the model's absolute path and
 SHA-256 for each run. Tracking uses the full-rate 120 fps YUY2 camera feed.
-The video recorder selects up to 30 frames per second and compresses those
+The video recorder selects up to 60 frames per second and compresses those
 frames to JPEG in a separate writer. The overlay exporter also reads older
 MJPEG captures.
 
@@ -94,9 +94,9 @@ to export at real-time speed.
 On the Jetson touchscreen, tap **Benchmarks → Trajectory planning**, select
 an exported RL model, then tap **Record 30 s**. Play once the countdown starts.
 **Stop robot** ends the run early. The capture is saved to
-`~/benchmark-captures/`. At 720p, the recorder checks for about 300 MB of free
-space before a 30-second run. The camera-only verification saved 900 frames
-in 88 MB, and file size varies by scene. The touchscreen and the latest
+`~/benchmark-captures/`. At 720p in YUY2 mode, the recorder checks for about
+425 MB of free space before a 30-second run. The actual file size varies by
+scene. The touchscreen and the latest
 refactor runner must both be deployed. The recorder can also be run directly
 on the Jetson:
 
@@ -106,12 +106,18 @@ python3 ~/touchscreen/record_benchmark.py \
 ```
 
 From the Mac repo root, import the latest completed capture and open the
-quarter-speed trajectory overlay. The importer uses OpenCV and MuJoCo in
+trajectory overlay in QuickTime. The importer uses OpenCV and MuJoCo in
 the local Python environment.
 
 ```sh
-.venv/bin/python tools/import_benchmark.py --open
+.venv/bin/python tools/import_benchmark.py --open --video-speed 1
 ```
+
+Use `--video-speed 0.5` for half speed, or omit the option for the default
+quarter-speed export. Use **More Controls → Playback Speed** in QuickTime to
+adjust playback after opening the video. That control is relative to the
+exported speed, so export at `1` to start from real time.
+[Apple QuickTime Player guide](https://support.apple.com/en-ca/guide/quicktime-player/qtp6cee0761b/mac)
 
 Use `--host user@hostname` for another Jetson, `--capture trajectory-capture.ID`
 for a specific run, or `--local PATH` for an original capture already copied

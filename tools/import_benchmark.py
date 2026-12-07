@@ -28,7 +28,7 @@ import vision
 
 CAPTURE_NAME = re.compile(r"trajectory-capture\.[A-Za-z0-9_-]+")
 HOST = re.compile(r"(?:[A-Za-z0-9_.-]+@)?[A-Za-z0-9][A-Za-z0-9_.-]*")
-PLAYBACK_RATE = .25
+DEFAULT_VIDEO_SPEED = .25
 REPORT = "benchmark-report"
 
 
@@ -267,7 +267,7 @@ def reconstruct(physics, path, samples, events, width, radius, fit_frames, fligh
     return None, "No clean pre-bounce fit with synchronized robot position and velocity"
 
 
-def review_capture(video, meta, events, frames, labels):
+def review_capture(video, meta, events, frames, labels, video_speed):
     from decision_making.physics.air_hockey_physics import AirHockeyPhysics
 
     cv2.setNumThreads(1)
@@ -283,7 +283,7 @@ def review_capture(video, meta, events, frames, labels):
     crossing_interval = max(.025, max_interval) if sampled else .025
     fit_frames = max(3, min(6, math.ceil(.05 * meta["fps"]))) if sampled else 6
     flight_frames = max(fit_frames + 1, min(10, math.ceil(.09 * meta["fps"]) + 1)) if sampled else 10
-    timestamps = {(f.segment, f.number): index / (meta["fps"] * PLAYBACK_RATE)
+    timestamps = {(f.segment, f.number): index / (meta["fps"] * video_speed)
                   for index, f in enumerate(overlay.playback(frames, meta["fps"], sampled=meta["version"] == 2))
                   if f is not None}
     samples = motion_samples(events)
@@ -366,7 +366,9 @@ def write_atomic(path, value):
             temporary.unlink(missing_ok=True)
 
 
-def process(capture, benchmark_dir, open_video=False):
+def process(capture, benchmark_dir, open_video=False, *, video_speed=DEFAULT_VIDEO_SPEED):
+    if not 0 < video_speed <= 1:
+        raise ValueError('Video speed must be above 0 and at most 1')
     video, meta, events, frames = read_capture(capture)
     report = capture / REPORT
     report.mkdir(exist_ok=True)
@@ -379,13 +381,13 @@ def process(capture, benchmark_dir, open_video=False):
     benchmark_dir.mkdir(parents=True, exist_ok=True)
     identity = re.sub(r"[^A-Za-z0-9_-]", "_", capture.name.removeprefix("trajectory-capture."))
     mp4 = benchmark_dir / f"trajectory-benchmark-{identity}-{meta['capture_id'][:8]}.mp4"
-    overlay.render(video, mp4, PLAYBACK_RATE, events, comparisons)
+    overlay.render(video, mp4, video_speed, events, comparisons)
     print(f"QuickTime video: {mp4}", flush=True)
-    review, episodes = review_capture(video, meta, events, frames, labels)
+    review, episodes = review_capture(video, meta, events, frames, labels, video_speed)
     unknown = set(labels) - {entry["id"] for entry in review["candidates"]}
     if unknown:
         raise ValueError(f"Unknown shot IDs in labels.json: {', '.join(sorted(unknown))}")
-    review.update(capture_id=meta["capture_id"], video=str(mp4.resolve()), playback_rate=PLAYBACK_RATE)
+    review.update(capture_id=meta["capture_id"], video=str(mp4.resolve()), playback_rate=video_speed)
     write_atomic(report / "review.json", json.dumps(review, indent=2) + "\n")
     write_atomic(report / "episodes.jsonl", "".join(json.dumps(episode, allow_nan=False) + "\n" for episode in episodes))
     print(f"{len(review['candidates'])} candidates, {len(episodes)} training episodes: {report}")
@@ -406,12 +408,16 @@ def main(argv=None):
     source = parser.add_mutually_exclusive_group()
     source.add_argument("--capture", help="Import a specific completed capture from the Jetson")
     source.add_argument("--local", type=Path, help="Process an existing local capture directory")
+    parser.add_argument("--video-speed", type=float, metavar="RATE", default=DEFAULT_VIDEO_SPEED,
+                        help="Playback rate above 0 and at most 1 (default 0.25; use 1 for real time)")
     parser.add_argument("--open", action="store_true", help="Open the result in QuickTime Player")
     args = parser.parse_args(argv)
+    if not 0 < args.video_speed <= 1:
+        parser.error('--video-speed must be above 0 and at most 1')
     try:
         capture = args.local.resolve() if args.local else download(
             args.host, args.capture, REPO / "build/trajectory-captures", args.remote_root)
-        process(capture, REPO / "benchmarks", args.open)
+        process(capture, REPO / "benchmarks", args.open, video_speed=args.video_speed)
     except (OSError, ValueError, KeyError, ImportError, subprocess.SubprocessError) as error:
         parser.exit(1, f"Benchmark import failed: {error}\n")
 

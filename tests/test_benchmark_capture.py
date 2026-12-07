@@ -20,11 +20,11 @@ from tools import import_benchmark
 CAPTURE_ID = "a" * 32
 
 
-def write_capture(capture, camera_format="MJPG"):
+def write_capture(capture, camera_format="MJPG", sampled_fps=30):
     video = capture / "rink-video"
     video.mkdir(parents=True)
     sampled = camera_format == "YUYV"
-    fps = 30 if sampled else 100
+    fps = sampled_fps if sampled else 100
     metadata = dict(version=1, capture_id=CAPTURE_ID, width=800, height=400, fps=fps)
     if sampled:
         metadata.update(version=2, camera_format=camera_format, source_fps=120)
@@ -46,7 +46,7 @@ def write_capture(capture, camera_format="MJPG"):
         writer = csv.writer(index)
         writer.writerow(("segment", "frame", "monotonic_s", "offset", "nbytes"))
         for index in range(count):
-            frame = 1 + index * (4 if sampled else 1)
+            frame = 1 + index * (120 // fps if sampled else 1)
             stamp = 100 + index / fps
             image = np.zeros((400, 800, 3), np.uint8)
             cv2.circle(image, (round((1000 * state["puck_y"] + 140) / 2),
@@ -120,15 +120,20 @@ def test_download_latest_retries_after_failed_transfer(tmp_path, monkeypatch):
     assert import_benchmark.download("jetson", None, output) == output / capture.name
 
 
-def test_sampled_capture_exports_and_reviews_at_30_fps(tmp_path):
+@pytest.mark.parametrize('fps', [30, 60])
+def test_sampled_export_speed_updates_video_and_review_timestamps(tmp_path, fps):
     capture = tmp_path / "trajectory-capture.sampled"
-    write_capture(capture, camera_format="YUYV")
-    review, _ = import_benchmark.process(capture, tmp_path / "videos")
+    write_capture(capture, camera_format="YUYV", sampled_fps=fps)
+    default_review, _ = import_benchmark.process(capture, tmp_path / "quarter-speed")
+    review, _ = import_benchmark.process(capture, tmp_path / "half-speed", video_speed=.5)
     assert review["candidates"]
+    assert review["playback_rate"] == .5
+    assert default_review["playback_rate"] == .25
+    assert review["candidates"][0]["end_mp4_s"] == pytest.approx(default_review["candidates"][0]["end_mp4_s"] / 2)
     video = cv2.VideoCapture(review["video"])
     try:
-        assert video.get(cv2.CAP_PROP_FPS) == pytest.approx(30 * import_benchmark.PLAYBACK_RATE)
-        assert video.get(cv2.CAP_PROP_FRAME_COUNT) == math.ceil(.47 * 30)
+        assert video.get(cv2.CAP_PROP_FPS) == pytest.approx(fps * .5)
+        assert video.get(cv2.CAP_PROP_FRAME_COUNT) == math.ceil(.47 * fps)
     finally:
         video.release()
 

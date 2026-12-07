@@ -85,7 +85,7 @@ The approach ends at arrival and the hold starts at the stop time.
 ### Export camera overlays
 
 Add a new recording directory to the same Jetson command. The camera still
-feeds tracking at its configured frame rate. The recorder saves up to 30 fps
+feeds tracking at its configured frame rate. The recorder saves up to 60 fps
 as JPEG frames for analysis.
 
 ```sh
