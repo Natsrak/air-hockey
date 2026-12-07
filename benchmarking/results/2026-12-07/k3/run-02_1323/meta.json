@@ -43,7 +43,7 @@
   "spec": "k3",
   "session": "2026-12-07",
   "notes": "",
-  "final": false,
+  "final": true,
   "launched_by": "touchscreen",
   "motor_power": "off",
   "pico_config": {
@@ -84,5 +84,5 @@
   },
   "status": "pass",
   "headline": "worst 1563 us; Rest med 1419 p95 1458 max 1563 us; Long med 1428 p95 1459 max 1541 us; Replace med 1004 p95 1059 max 1177 us; Out of bounds med 384 p95 427 max 441 us; Too fast med 335 p95 373 max 404 us; Too hard med 351 p95 389 max 510 us",
-  "finished_utc": "2026-12-07T18:24:44.801411+00:00"
+  "finished_utc": "2026-12-07T19:08:01.821880+00:00"
 }
