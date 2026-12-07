@@ -44,7 +44,7 @@
   "spec": "k5",
   "session": "2026-12-07",
   "notes": "Rescored with the official K5 rule: observed vs firmware-replay predicted last step, +/-2 ms (Patrick, Dec 7). Literal observed - planned reported beside it.",
-  "final": false,
+  "final": true,
   "launched_by": "touchscreen",
   "motor_power": "on",
   "pico_config": {
@@ -85,5 +85,5 @@
   },
   "status": "pass",
   "headline": "replay |obs-pred| p95 0.008 ms, +0.000/+0.008 ms, 0 over 2 ms; automatic literal p95 2.982 ms, -2.983/+0.000 ms; scheduled literal p95 9.912 ms, -10.122/+0.000 ms, |plan-request| max 0.000 ms; 0 faults; replay rule pass, literal rule fail",
-  "finished_utc": "2026-12-07T17:46:06.714916+00:00"
+  "finished_utc": "2026-12-07T17:58:52.288293+00:00"
 }

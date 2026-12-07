@@ -1,0 +1,194 @@
+{
+  "reason": "Operator subtracted (or, stop 3 X, added) a rim radius of 1.085 mm instead of 36.8 mm when converting edge measurements to the mallet center. Stops 1 and 4 were also mis-entered and were remeasured after the run at the same commanded positions (gantry still switch-homed). Stop 3 was remeasured as a check (within 0.1/1.3 mm) and keeps its original value.",
+  "correction_mm": 35.715,
+  "rim_radius_mm": 36.8,
+  "raw": "raw_capture_before_cleanup.jsonl",
+  "stops": [
+    {
+      "segment": 1,
+      "commanded_mm": [
+        110.0,
+        120.0
+      ],
+      "recorded_mm": [
+        132.215,
+        120.815
+      ],
+      "remeasured_mm": [
+        131.215,
+        147.215
+      ],
+      "r_signs": [
+        -1,
+        -1
+      ],
+      "ground_truth_mm": [
+        95.5,
+        111.5
+      ]
+    },
+    {
+      "segment": 2,
+      "commanded_mm": [
+        330.0,
+        120.0
+      ],
+      "recorded_mm": [
+        351.715,
+        146.515
+      ],
+      "remeasured_mm": null,
+      "r_signs": [
+        -1,
+        -1
+      ],
+      "ground_truth_mm": [
+        316.0,
+        110.8
+      ]
+    },
+    {
+      "segment": 3,
+      "commanded_mm": [
+        550.0,
+        120.0
+      ],
+      "recorded_mm": [
+        501.185,
+        146.415
+      ],
+      "remeasured_mm": null,
+      "r_signs": [
+        1,
+        -1
+      ],
+      "ground_truth_mm": [
+        536.9,
+        110.7
+      ]
+    },
+    {
+      "segment": 4,
+      "commanded_mm": [
+        110.0,
+        345.0
+      ],
+      "recorded_mm": [
+        120.015,
+        499.115
+      ],
+      "remeasured_mm": [
+        131.615,
+        370.615
+      ],
+      "r_signs": [
+        -1,
+        -1
+      ],
+      "ground_truth_mm": [
+        95.9,
+        334.9
+      ]
+    },
+    {
+      "segment": 5,
+      "commanded_mm": [
+        330.0,
+        345.0
+      ],
+      "recorded_mm": [
+        352.015,
+        372.815
+      ],
+      "remeasured_mm": null,
+      "r_signs": [
+        -1,
+        -1
+      ],
+      "ground_truth_mm": [
+        316.3,
+        337.1
+      ]
+    },
+    {
+      "segment": 6,
+      "commanded_mm": [
+        550.0,
+        345.0
+      ],
+      "recorded_mm": [
+        571.115,
+        370.815
+      ],
+      "remeasured_mm": null,
+      "r_signs": [
+        -1,
+        -1
+      ],
+      "ground_truth_mm": [
+        535.4,
+        335.1
+      ]
+    },
+    {
+      "segment": 7,
+      "commanded_mm": [
+        110.0,
+        580.0
+      ],
+      "recorded_mm": [
+        130.615,
+        610.615
+      ],
+      "remeasured_mm": null,
+      "r_signs": [
+        -1,
+        -1
+      ],
+      "ground_truth_mm": [
+        94.9,
+        574.9
+      ]
+    },
+    {
+      "segment": 8,
+      "commanded_mm": [
+        330.0,
+        580.0
+      ],
+      "recorded_mm": [
+        350.715,
+        610.115
+      ],
+      "remeasured_mm": null,
+      "r_signs": [
+        -1,
+        -1
+      ],
+      "ground_truth_mm": [
+        315.0,
+        574.4
+      ]
+    },
+    {
+      "segment": 9,
+      "commanded_mm": [
+        550.0,
+        580.0
+      ],
+      "recorded_mm": [
+        571.415,
+        608.515
+      ],
+      "remeasured_mm": null,
+      "r_signs": [
+        -1,
+        -1
+      ],
+      "ground_truth_mm": [
+        535.7,
+        572.8
+      ]
+    }
+  ]
+}
