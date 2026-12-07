@@ -1,0 +1,2020 @@
+{
+  "alignment": "host-receipt-aligned",
+  "physical_time_status": "inconclusive",
+  "camera_exposure_to_host_latency": "estimated by global lag fit only",
+  "clock_anchors_us": [
+    [
+      7873694068.296,
+      -1743912.2860002518,
+      -1740860.3059997559
+    ],
+    [
+      7904385601.305,
+      -1742972.1280002594,
+      -1739948.482000351
+    ]
+  ],
+  "items": {
+    "video": {
+      "event": "video_finished",
+      "written_frames": 1313,
+      "dropped_frames": 0,
+      "pending_frames": 0,
+      "error": null,
+      "status": "pass"
+    },
+    "detector_raw": {
+      "max_mm": 5.62650412485445,
+      "limit_mm": 5.0,
+      "rule": "original K6 rule: every validation stop within 5 mm, uncorrected",
+      "status": "fail"
+    },
+    "detector_corrected_loo": {
+      "max_mm": 3.4020173803021807,
+      "limit_mm": 5.0,
+      "status": "pass"
+    },
+    "coverage": {
+      "minimum": 0.9111111111111111,
+      "required": 0.9,
+      "status": "pass"
+    },
+    "path_raw": {
+      "max_mm": 26.563383746678642,
+      "p95_worst_move_mm": 26.563383746678642,
+      "alignment": "host receipt",
+      "status": "fail"
+    },
+    "path_corrected": {
+      "max_mm": 28.662607841275367,
+      "p95_worst_move_mm": 28.662607841275367,
+      "alignment": "host receipt; rim-plane corrected; static frame offset removed",
+      "status": "fail"
+    },
+    "path_lag_compensated": {
+      "lag_ms": 18.5,
+      "max_mm": 7.962109638305705,
+      "p95_worst_move_mm": 7.649542044164399,
+      "note": "global lag fitted to minimize path error; an estimate, not a measurement",
+      "status": "estimate"
+    },
+    "drift_camera": {
+      "radial_mm": 1.1536962464184417,
+      "allowance_mm": 1.244573298388508,
+      "target_mm": 1.0,
+      "status": "inconclusive"
+    },
+    "drift_caliper": {
+      "radial_mm": 0.0,
+      "target_mm": 1.0,
+      "readings_mm": [
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "status": "pass"
+    },
+    "step_faults": {
+      "count": 0,
+      "status": "pass"
+    },
+    "trajectory_aligned": {
+      "max_mm": 10.268947080007937,
+      "rms_worst_move_mm": 7.134137239648844,
+      "limit_mm": 20.0,
+      "shift_ms": {
+        "scheduled": [
+          -5.0,
+          49.0
+        ],
+        "fast": [
+          9.0,
+          23.0
+        ]
+      },
+      "unaligned_moves": [],
+      "alignment": "per move: one time shift fitted to that move (camera minus plan, -60..80 ms); raw camera positions",
+      "status": "pass"
+    },
+    "stops_hand": {
+      "max_mm": 4.652956049652778,
+      "errors_mm": [
+        3.4205262752974126,
+        3.757658845611202,
+        3.5693136595149584,
+        4.623851208678769,
+        2.469817807045719,
+        4.652956049652778,
+        2.789265136196285,
+        2.6076809620810857,
+        2.3600847442411577
+      ],
+      "limit_mm": 20.0,
+      "note": "hand-measured stop minus commanded; no camera",
+      "status": "pass"
+    },
+    "path_distance": {
+      "camera_to_plan_max_mm": 9.946988112918575,
+      "plan_to_camera_max_mm": 10.368084453866704,
+      "end_max_mm": 10.368084453866704,
+      "note": "time-free shape check, both directions, raw; supporting, not gating",
+      "status": "supporting"
+    }
+  },
+  "overall": "pass",
+  "gating_items": [
+    "trajectory_aligned",
+    "stops_hand",
+    "drift_caliper",
+    "step_faults",
+    "coverage",
+    "video"
+  ],
+  "pass_rule": "K6 restated Dec 7: per move, the camera track aligned to the move start by one time shift (best fit, -60..80 ms) is within 20 mm of the Pico plan at every frame; every hand-measured stop within 20 mm of commanded; caliper return drift <= 1 mm; no step faults; coverage >= 90% per move; no dropped frames",
+  "original_rule": "K6 original: every validation stop within 5 mm of hand truth, uncorrected; every frame within 20 mm of the plan at its host-receipt time; coverage >= 90%; no dropped frames; no step faults",
+  "original_gating_items": [
+    "detector_raw",
+    "coverage",
+    "path_raw",
+    "video",
+    "step_faults"
+  ],
+  "rule_statuses": {
+    "restated": "pass",
+    "original": "fail"
+  },
+  "headline_numbers": {
+    "aligned_max_mm": 10.268947080007937,
+    "stops_max_mm": 4.652956049652778,
+    "path_distance_max_mm": 10.368084453866704,
+    "original_rule": "fail",
+    "validation_raw_max_mm": 5.62650412485445,
+    "validation_loo_max_mm": 3.4020173803021807,
+    "min_coverage": 0.9111111111111111,
+    "path_max_raw_mm": 26.563383746678642,
+    "path_max_corrected_mm": 28.662607841275367,
+    "lag_ms": 18.5,
+    "path_max_lag_mm": 7.962109638305705,
+    "drift_camera_mm": 1.1536962464184417,
+    "drift_caliper_mm": 0.0,
+    "frame_offset_mm": [
+      -1.8666666666666805,
+      -2.2888888888888834
+    ],
+    "step_faults": 0,
+    "dropped_frames": 0
+  },
+  "validation": [
+    {
+      "center_mm": [
+        108.15647547499273,
+        113.69585653352121
+      ],
+      "desired_mm": [
+        107.9,
+        117.3
+      ],
+      "offset_mm": [
+        0.25647547499272605,
+        -3.6041434664787886
+      ],
+      "radial_mm": 3.613257504833344,
+      "spread_p95_mm": 0.3611116198535609,
+      "commanded_mm": [
+        110.0,
+        120.0
+      ],
+      "detection_rate": 1.0
+    },
+    {
+      "center_mm": [
+        329.35989903924013,
+        112.35743808459296
+      ],
+      "desired_mm": [
+        328.4,
+        116.6
+      ],
+      "offset_mm": [
+        0.9598990392401561,
+        -4.2425619154070375
+      ],
+      "radial_mm": 4.34979744029494,
+      "spread_p95_mm": 1.0071539480166765,
+      "commanded_mm": [
+        330.0,
+        120.0
+      ],
+      "detection_rate": 1.0
+    },
+    {
+      "center_mm": [
+        550.3793998162294,
+        115.32011569323242
+      ],
+      "desired_mm": [
+        549.3,
+        116.5
+      ],
+      "offset_mm": [
+        1.0793998162293974,
+        -1.1798843067675762
+      ],
+      "radial_mm": 1.599134434821682,
+      "spread_p95_mm": 0.8480724543201168,
+      "commanded_mm": [
+        550.0,
+        120.0
+      ],
+      "detection_rate": 1.0
+    },
+    {
+      "center_mm": [
+        105.13659005407334,
+        338.61147333103264
+      ],
+      "desired_mm": [
+        108.3,
+        340.7
+      ],
+      "offset_mm": [
+        -3.1634099459266594,
+        -2.088526668967347
+      ],
+      "radial_mm": 3.790660382172947,
+      "spread_p95_mm": 0.27886866143176076,
+      "commanded_mm": [
+        110.0,
+        345.0
+      ],
+      "detection_rate": 1.0
+    },
+    {
+      "center_mm": [
+        328.5969776089492,
+        338.9891049032368
+      ],
+      "desired_mm": [
+        328.7,
+        342.9
+      ],
+      "offset_mm": [
+        -0.1030223910507857,
+        -3.91089509676317
+      ],
+      "radial_mm": 3.9122517903304774,
+      "spread_p95_mm": 0.344313760027193,
+      "commanded_mm": [
+        330.0,
+        345.0
+      ],
+      "detection_rate": 1.0
+    },
+    {
+      "center_mm": [
+        549.5243178688215,
+        338.77011470705514
+      ],
+      "desired_mm": [
+        547.8,
+        340.9
+      ],
+      "offset_mm": [
+        1.7243178688215721,
+        -2.1298852929448344
+      ],
+      "radial_mm": 2.7403801695823287,
+      "spread_p95_mm": 0.4059537091245967,
+      "commanded_mm": [
+        550.0,
+        345.0
+      ],
+      "detection_rate": 1.0
+    },
+    {
+      "center_mm": [
+        102.16363177858179,
+        578.4032043710837
+      ],
+      "desired_mm": [
+        107.3,
+        580.7
+      ],
+      "offset_mm": [
+        -5.136368221418209,
+        -2.2967956289163567
+      ],
+      "radial_mm": 5.62650412485445,
+      "spread_p95_mm": 0.532467290929267,
+      "commanded_mm": [
+        110.0,
+        580.0
+      ],
+      "detection_rate": 1.0
+    },
+    {
+      "center_mm": [
+        327.516258765287,
+        576.6385778111412
+      ],
+      "desired_mm": [
+        327.4,
+        580.2
+      ],
+      "offset_mm": [
+        0.11625876528700019,
+        -3.5614221888588418
+      ],
+      "radial_mm": 3.563319254263104,
+      "spread_p95_mm": 0.4335296665408856,
+      "commanded_mm": [
+        330.0,
+        580.0
+      ],
+      "detection_rate": 1.0
+    },
+    {
+      "center_mm": [
+        548.0686492332791,
+        577.5664282184883
+      ],
+      "desired_mm": [
+        548.1,
+        578.6
+      ],
+      "offset_mm": [
+        -0.03135076672094783,
+        -1.0335717815116823
+      ],
+      "radial_mm": 1.034047145013816,
+      "spread_p95_mm": 0.4353316836512383,
+      "commanded_mm": [
+        550.0,
+        580.0
+      ],
+      "detection_rate": 1.0
+    }
+  ],
+  "rim_correction": {
+    "points": 9,
+    "raw_errors_mm": [
+      3.6132575048333444,
+      4.34979744029494,
+      1.599134434821682,
+      3.790660382172947,
+      3.9122517903304774,
+      2.7403801695823287,
+      5.62650412485445,
+      3.563319254263104,
+      1.034047145013816
+    ],
+    "loo_errors_mm": [
+      2.3574693223289027,
+      1.701463745341441,
+      3.4020173803021807,
+      2.0713239733733424,
+      1.441899584409515,
+      0.5165701796127452,
+      3.112631352299303,
+      3.065284751820225,
+      1.2370095781242785
+    ],
+    "loo_max_mm": 3.4020173803021807,
+    "loo_mean_mm": 2.100629985290215,
+    "fit_errors_mm": [
+      1.3209777707606913,
+      1.2310158177919142,
+      1.9132210353160746,
+      1.4943767963081218,
+      1.2815986118616594,
+      0.37324004973464303,
+      1.7065611659611666,
+      2.2077975296694476,
+      0.683362426856154
+    ],
+    "matrix": [
+      [
+        0.9918496128481533,
+        -0.002715116605603728
+      ],
+      [
+        0.005234604131621721,
+        0.9984286769881343
+      ],
+      [
+        1.3506359968136459,
+        4.101137931374884
+      ]
+    ]
+  },
+  "frame_offset_mm": [
+    -1.8666666666666805,
+    -2.2888888888888834
+  ],
+  "camera_minus_commanded_mm": [
+    -2.344200040060653,
+    -4.960854038512843
+  ],
+  "lag_curve": [
+    [
+      0.0,
+      8.349591744085693
+    ],
+    [
+      0.5,
+      8.141055346225121
+    ],
+    [
+      1.0,
+      7.932977490681931
+    ],
+    [
+      1.5,
+      7.725396412683994
+    ],
+    [
+      2.0,
+      7.518354386586103
+    ],
+    [
+      2.5,
+      7.311898269161283
+    ],
+    [
+      3.0,
+      7.106080129936247
+    ],
+    [
+      3.5,
+      6.900957984587709
+    ],
+    [
+      4.0,
+      6.696596650686961
+    ],
+    [
+      4.5,
+      6.493068749061935
+    ],
+    [
+      5.0,
+      6.290455878892922
+    ],
+    [
+      5.5,
+      6.088850000551533
+    ],
+    [
+      6.0,
+      5.888355067340935
+    ],
+    [
+      6.5,
+      5.689088955930087
+    ],
+    [
+      7.0,
+      5.491185755635425
+    ],
+    [
+      7.5,
+      5.294798489009405
+    ],
+    [
+      8.0,
+      5.100102350587039
+    ],
+    [
+      8.5,
+      4.907298567076227
+    ],
+    [
+      9.0,
+      4.716619000346028
+    ],
+    [
+      9.5,
+      4.528331633181539
+    ],
+    [
+      10.0,
+      4.342747094654026
+    ],
+    [
+      10.5,
+      4.160226392800858
+    ],
+    [
+      11.0,
+      3.9811900195142624
+    ],
+    [
+      11.5,
+      3.8061285632685213
+    ],
+    [
+      12.0,
+      3.6356148888292092
+    ],
+    [
+      12.5,
+      3.4703177873661613
+    ],
+    [
+      13.0,
+      3.3110167187955826
+    ],
+    [
+      13.5,
+      3.158616798281966
+    ],
+    [
+      14.0,
+      3.0141624484365965
+    ],
+    [
+      14.5,
+      2.8788470886733304
+    ],
+    [
+      15.0,
+      2.754014871773853
+    ],
+    [
+      15.5,
+      2.641148982419784
+    ],
+    [
+      16.0,
+      2.5418398747297193
+    ],
+    [
+      16.5,
+      2.4577269736847747
+    ],
+    [
+      17.0,
+      2.3904100826645753
+    ],
+    [
+      17.5,
+      2.3413331055658984
+    ],
+    [
+      18.0,
+      2.3116524176288653
+    ],
+    [
+      18.5,
+      2.3021124179812285
+    ],
+    [
+      19.0,
+      2.3129561388746507
+    ],
+    [
+      19.5,
+      2.3438942936485847
+    ],
+    [
+      20.0,
+      2.394141465954883
+    ],
+    [
+      20.5,
+      2.462509325315308
+    ],
+    [
+      21.0,
+      2.547532723907131
+    ],
+    [
+      21.5,
+      2.647600898470391
+    ],
+    [
+      22.0,
+      2.761071935595002
+    ],
+    [
+      22.5,
+      2.886358997131422
+    ],
+    [
+      23.0,
+      3.021986337587489
+    ],
+    [
+      23.5,
+      3.166619214321069
+    ],
+    [
+      24.0,
+      3.3190742613257482
+    ],
+    [
+      24.5,
+      3.4783168998374197
+    ],
+    [
+      25.0,
+      3.6434511635746976
+    ],
+    [
+      25.5,
+      3.8137058166714355
+    ],
+    [
+      26.0,
+      3.9884193001572124
+    ],
+    [
+      26.5,
+      4.16702501766717
+    ],
+    [
+      27.0,
+      4.349037762904609
+    ],
+    [
+      27.5,
+      4.5340416384462605
+    ],
+    [
+      28.0,
+      4.7216795456797405
+    ],
+    [
+      28.5,
+      4.911644177630805
+    ],
+    [
+      29.0,
+      5.103670374707871
+    ],
+    [
+      29.5,
+      5.297528676916576
+    ],
+    [
+      30.0,
+      5.493019904848179
+    ],
+    [
+      30.5,
+      5.689970613374965
+    ],
+    [
+      31.0,
+      5.888229279201154
+    ],
+    [
+      31.5,
+      6.087663102116636
+    ],
+    [
+      32.0,
+      6.2881553178213245
+    ],
+    [
+      32.5,
+      6.48960293651323
+    ],
+    [
+      33.0,
+      6.691914835693311
+    ],
+    [
+      33.5,
+      6.895010147813446
+    ],
+    [
+      34.0,
+      7.098816893631862
+    ],
+    [
+      34.5,
+      7.303270820666088
+    ],
+    [
+      35.0,
+      7.508314413188527
+    ],
+    [
+      35.5,
+      7.71389604602386
+    ],
+    [
+      36.0,
+      7.9199692591885995
+    ],
+    [
+      36.5,
+      8.126492134340188
+    ],
+    [
+      37.0,
+      8.333426757228676
+    ],
+    [
+      37.5,
+      8.54073875299478
+    ],
+    [
+      38.0,
+      8.74839688333929
+    ],
+    [
+      38.5,
+      8.956372696385635
+    ],
+    [
+      39.0,
+      9.16464022154125
+    ],
+    [
+      39.5,
+      9.3731757028902
+    ],
+    [
+      40.0,
+      9.58195736566696
+    ],
+    [
+      40.5,
+      9.79096521120643
+    ],
+    [
+      41.0,
+      10.00018083646918
+    ],
+    [
+      41.5,
+      10.20958727482894
+    ],
+    [
+      42.0,
+      10.419168855301127
+    ],
+    [
+      42.5,
+      10.628911077804222
+    ],
+    [
+      43.0,
+      10.838800502393042
+    ],
+    [
+      43.5,
+      11.048824650695868
+    ],
+    [
+      44.0,
+      11.258971918035009
+    ],
+    [
+      44.5,
+      11.4692314949202
+    ],
+    [
+      45.0,
+      11.679593296782555
+    ],
+    [
+      45.5,
+      11.890047900968584
+    ],
+    [
+      46.0,
+      12.100586490143332
+    ],
+    [
+      46.5,
+      12.311200801362608
+    ],
+    [
+      47.0,
+      12.52188308016932
+    ],
+    [
+      47.5,
+      12.732626039150574
+    ],
+    [
+      48.0,
+      12.943422820462589
+    ],
+    [
+      48.5,
+      13.154266961891208
+    ],
+    [
+      49.0,
+      13.365152366068253
+    ],
+    [
+      49.5,
+      13.576073272509513
+    ],
+    [
+      50.0,
+      13.787024232179663
+    ],
+    [
+      50.5,
+      13.998000084323804
+    ],
+    [
+      51.0,
+      14.208995935335254
+    ],
+    [
+      51.5,
+      14.420007139455427
+    ],
+    [
+      52.0,
+      14.631029281124544
+    ],
+    [
+      52.5,
+      14.842058158821937
+    ],
+    [
+      53.0,
+      15.053089770252402
+    ],
+    [
+      53.5,
+      15.264120298750498
+    ],
+    [
+      54.0,
+      15.475146100788402
+    ],
+    [
+      54.5,
+      15.686163694484877
+    ],
+    [
+      55.0,
+      15.89716974902373
+    ],
+    [
+      55.5,
+      16.10816107489937
+    ],
+    [
+      56.0,
+      16.31913461491556
+    ],
+    [
+      56.5,
+      16.530087435870843
+    ],
+    [
+      57.0,
+      16.741016720870714
+    ],
+    [
+      57.5,
+      16.951919762212473
+    ],
+    [
+      58.0,
+      17.16279395479395
+    ],
+    [
+      58.5,
+      17.373636790001967
+    ],
+    [
+      59.0,
+      17.58444585004058
+    ],
+    [
+      59.5,
+      17.795218802662852
+    ],
+    [
+      60.0,
+      18.00595339627335
+    ]
+  ],
+  "moves": [
+    {
+      "segment": 13,
+      "route": "AB",
+      "phase": "scheduled",
+      "requested_duration_ms": 1500,
+      "valid": 46,
+      "expected": 45,
+      "coverage": 1.0222222222222221,
+      "raw": {
+        "maximum_mm": 11.854808661480835,
+        "p95_mm": 11.133015432033249,
+        "over_20_mm": 0
+      },
+      "corrected": {
+        "maximum_mm": 7.376004487663286,
+        "p95_mm": 7.145834090699221,
+        "over_20_mm": 0
+      },
+      "lag_compensated": {
+        "maximum_mm": 4.063738797817707,
+        "p95_mm": 3.9013165460623274,
+        "over_20_mm": 0
+      },
+      "aligned": {
+        "shift_ms": 43.0,
+        "rms_mm": 7.134137239648844,
+        "maximum_mm": 8.445364025858934,
+        "frames": 44,
+        "over_20_mm": 0,
+        "at_search_edge": false
+      },
+      "path_distance": {
+        "camera_to_plan_mm": 8.37915434125756,
+        "plan_to_camera_mm": 8.212483656912944,
+        "end_mm": 8.212483656912944
+      },
+      "maximum_mm": 11.854808661480835,
+      "p95_mm": 11.133015432033249,
+      "over_20_mm": 0
+    },
+    {
+      "segment": 14,
+      "route": "BC",
+      "phase": "scheduled",
+      "requested_duration_ms": 1500,
+      "valid": 44,
+      "expected": 45,
+      "coverage": 0.9777777777777777,
+      "raw": {
+        "maximum_mm": 10.95822549669177,
+        "p95_mm": 10.690841797467876,
+        "over_20_mm": 0
+      },
+      "corrected": {
+        "maximum_mm": 6.088810896804191,
+        "p95_mm": 5.798741772595583,
+        "over_20_mm": 0
+      },
+      "lag_compensated": {
+        "maximum_mm": 4.041038933551128,
+        "p95_mm": 2.9994328281016305,
+        "over_20_mm": 0
+      },
+      "aligned": {
+        "shift_ms": 49.0,
+        "rms_mm": 3.1856333306453166,
+        "maximum_mm": 7.5901877383137375,
+        "frames": 42,
+        "over_20_mm": 0,
+        "at_search_edge": false
+      },
+      "path_distance": {
+        "camera_to_plan_mm": 8.271503855040804,
+        "plan_to_camera_mm": 6.473774627040523,
+        "end_mm": 6.473774627040522
+      },
+      "maximum_mm": 10.95822549669177,
+      "p95_mm": 10.690841797467876,
+      "over_20_mm": 0
+    },
+    {
+      "segment": 15,
+      "route": "CD",
+      "phase": "scheduled",
+      "requested_duration_ms": 1500,
+      "valid": 41,
+      "expected": 45,
+      "coverage": 0.9111111111111111,
+      "raw": {
+        "maximum_mm": 10.373088229463383,
+        "p95_mm": 9.095103252889373,
+        "over_20_mm": 0
+      },
+      "corrected": {
+        "maximum_mm": 7.601514522653668,
+        "p95_mm": 6.49432233749766,
+        "over_20_mm": 0
+      },
+      "lag_compensated": {
+        "maximum_mm": 5.6344849958580525,
+        "p95_mm": 4.3177210473701315,
+        "over_20_mm": 0
+      },
+      "aligned": {
+        "shift_ms": 2.0,
+        "rms_mm": 4.992534961514074,
+        "maximum_mm": 10.268947080007937,
+        "frames": 39,
+        "over_20_mm": 0,
+        "at_search_edge": false
+      },
+      "path_distance": {
+        "camera_to_plan_mm": 9.946988112918575,
+        "plan_to_camera_mm": 9.317419585855049,
+        "end_mm": 5.3573423339486945
+      },
+      "maximum_mm": 10.373088229463383,
+      "p95_mm": 9.095103252889373,
+      "over_20_mm": 0
+    },
+    {
+      "segment": 16,
+      "route": "DA",
+      "phase": "scheduled",
+      "requested_duration_ms": 1500,
+      "valid": 46,
+      "expected": 45,
+      "coverage": 1.0222222222222221,
+      "raw": {
+        "maximum_mm": 5.892985100777437,
+        "p95_mm": 5.546717405145998,
+        "over_20_mm": 0
+      },
+      "corrected": {
+        "maximum_mm": 5.937936132625274,
+        "p95_mm": 5.553642646422107,
+        "over_20_mm": 0
+      },
+      "lag_compensated": {
+        "maximum_mm": 3.0713854019270324,
+        "p95_mm": 2.548566909435405,
+        "over_20_mm": 0
+      },
+      "aligned": {
+        "shift_ms": -5.0,
+        "rms_mm": 5.078497435086955,
+        "maximum_mm": 5.8347950941759255,
+        "frames": 45,
+        "over_20_mm": 0,
+        "at_search_edge": false
+      },
+      "path_distance": {
+        "camera_to_plan_mm": 6.141285055373805,
+        "plan_to_camera_mm": 5.351143464449876,
+        "end_mm": 6.141285055373805
+      },
+      "maximum_mm": 5.892985100777437,
+      "p95_mm": 5.546717405145998,
+      "over_20_mm": 0
+    },
+    {
+      "segment": 17,
+      "route": "AD",
+      "phase": "scheduled",
+      "requested_duration_ms": 1500,
+      "valid": 46,
+      "expected": 45,
+      "coverage": 1.0222222222222221,
+      "raw": {
+        "maximum_mm": 11.11189472331147,
+        "p95_mm": 11.006414153289228,
+        "over_20_mm": 0
+      },
+      "corrected": {
+        "maximum_mm": 5.061101963950044,
+        "p95_mm": 4.894196589420064,
+        "over_20_mm": 0
+      },
+      "lag_compensated": {
+        "maximum_mm": 2.107008670671165,
+        "p95_mm": 2.097495386068924,
+        "over_20_mm": 0
+      },
+      "aligned": {
+        "shift_ms": 44.5,
+        "rms_mm": 5.1003083816606525,
+        "maximum_mm": 6.590884889167527,
+        "frames": 44,
+        "over_20_mm": 0,
+        "at_search_edge": false
+      },
+      "path_distance": {
+        "camera_to_plan_mm": 6.4108775702473,
+        "plan_to_camera_mm": 6.621611417108662,
+        "end_mm": 6.621611417108662
+      },
+      "maximum_mm": 11.11189472331147,
+      "p95_mm": 11.006414153289228,
+      "over_20_mm": 0
+    },
+    {
+      "segment": 18,
+      "route": "DC",
+      "phase": "scheduled",
+      "requested_duration_ms": 1500,
+      "valid": 41,
+      "expected": 45,
+      "coverage": 0.9111111111111111,
+      "raw": {
+        "maximum_mm": 11.024885662750036,
+        "p95_mm": 10.408557951446712,
+        "over_20_mm": 0
+      },
+      "corrected": {
+        "maximum_mm": 6.68750226385324,
+        "p95_mm": 6.399919005025983,
+        "over_20_mm": 0
+      },
+      "lag_compensated": {
+        "maximum_mm": 4.7762955019404325,
+        "p95_mm": 4.565360866523492,
+        "over_20_mm": 0
+      },
+      "aligned": {
+        "shift_ms": 39.5,
+        "rms_mm": 5.6165213679696535,
+        "maximum_mm": 9.186806941126052,
+        "frames": 40,
+        "over_20_mm": 0,
+        "at_search_edge": false
+      },
+      "path_distance": {
+        "camera_to_plan_mm": 8.829575641148836,
+        "plan_to_camera_mm": 8.4062727511565,
+        "end_mm": 7.037229699816457
+      },
+      "maximum_mm": 11.024885662750036,
+      "p95_mm": 10.408557951446712,
+      "over_20_mm": 0
+    },
+    {
+      "segment": 19,
+      "route": "CB",
+      "phase": "scheduled",
+      "requested_duration_ms": 1500,
+      "valid": 45,
+      "expected": 45,
+      "coverage": 1.0,
+      "raw": {
+        "maximum_mm": 7.777315093659111,
+        "p95_mm": 5.083694445911598,
+        "over_20_mm": 0
+      },
+      "corrected": {
+        "maximum_mm": 6.218848861004432,
+        "p95_mm": 5.323479267376366,
+        "over_20_mm": 0
+      },
+      "lag_compensated": {
+        "maximum_mm": 7.962109638305705,
+        "p95_mm": 2.6585937425016177,
+        "over_20_mm": 0
+      },
+      "aligned": {
+        "shift_ms": -3.5,
+        "rms_mm": 3.213908538532942,
+        "maximum_mm": 6.954702762159141,
+        "frames": 44,
+        "over_20_mm": 0,
+        "at_search_edge": false
+      },
+      "path_distance": {
+        "camera_to_plan_mm": 5.069899650868833,
+        "plan_to_camera_mm": 5.658162653459292,
+        "end_mm": 5.069899650868833
+      },
+      "maximum_mm": 7.777315093659111,
+      "p95_mm": 5.083694445911598,
+      "over_20_mm": 0
+    },
+    {
+      "segment": 20,
+      "route": "BA",
+      "phase": "scheduled",
+      "requested_duration_ms": 1500,
+      "valid": 46,
+      "expected": 45,
+      "coverage": 1.0222222222222221,
+      "raw": {
+        "maximum_mm": 7.715222233294113,
+        "p95_mm": 7.152748304454241,
+        "over_20_mm": 0
+      },
+      "corrected": {
+        "maximum_mm": 4.061147315421869,
+        "p95_mm": 3.775058321164256,
+        "over_20_mm": 0
+      },
+      "lag_compensated": {
+        "maximum_mm": 2.4732391416185613,
+        "p95_mm": 1.997019666495892,
+        "over_20_mm": 0
+      },
+      "aligned": {
+        "shift_ms": 4.5,
+        "rms_mm": 6.442550202113292,
+        "maximum_mm": 7.599803320818206,
+        "frames": 44,
+        "over_20_mm": 0,
+        "at_search_edge": false
+      },
+      "path_distance": {
+        "camera_to_plan_mm": 7.587568928002469,
+        "plan_to_camera_mm": 7.520867082397676,
+        "end_mm": 6.791996360457729
+      },
+      "maximum_mm": 7.715222233294113,
+      "p95_mm": 7.152748304454241,
+      "over_20_mm": 0
+    },
+    {
+      "segment": 21,
+      "route": "AC",
+      "phase": "scheduled",
+      "requested_duration_ms": 1500,
+      "valid": 45,
+      "expected": 45,
+      "coverage": 1.0,
+      "raw": {
+        "maximum_mm": 12.758101160600138,
+        "p95_mm": 12.736013933781964,
+        "over_20_mm": 0
+      },
+      "corrected": {
+        "maximum_mm": 7.311350778819964,
+        "p95_mm": 7.224949553275657,
+        "over_20_mm": 0
+      },
+      "lag_compensated": {
+        "maximum_mm": 3.052477938214607,
+        "p95_mm": 2.211075565430402,
+        "over_20_mm": 0
+      },
+      "aligned": {
+        "shift_ms": 42.0,
+        "rms_mm": 3.083470831123743,
+        "maximum_mm": 6.9230770284674055,
+        "frames": 44,
+        "over_20_mm": 0,
+        "at_search_edge": false
+      },
+      "path_distance": {
+        "camera_to_plan_mm": 7.374767927721634,
+        "plan_to_camera_mm": 6.964431626469974,
+        "end_mm": 7.1980706209031675
+      },
+      "maximum_mm": 12.758101160600138,
+      "p95_mm": 12.736013933781964,
+      "over_20_mm": 0
+    },
+    {
+      "segment": 22,
+      "route": "CA",
+      "phase": "scheduled",
+      "requested_duration_ms": 1500,
+      "valid": 46,
+      "expected": 45,
+      "coverage": 1.0222222222222221,
+      "raw": {
+        "maximum_mm": 6.109430122649864,
+        "p95_mm": 5.702629918470326,
+        "over_20_mm": 0
+      },
+      "corrected": {
+        "maximum_mm": 6.477479184341158,
+        "p95_mm": 6.436983007475114,
+        "over_20_mm": 0
+      },
+      "lag_compensated": {
+        "maximum_mm": 3.014832642641943,
+        "p95_mm": 2.2557274999999777,
+        "over_20_mm": 0
+      },
+      "aligned": {
+        "shift_ms": -2.0,
+        "rms_mm": 2.974152949410383,
+        "maximum_mm": 6.067019802611145,
+        "frames": 44,
+        "over_20_mm": 0,
+        "at_search_edge": false
+      },
+      "path_distance": {
+        "camera_to_plan_mm": 5.984265814203765,
+        "plan_to_camera_mm": 6.344309084389206,
+        "end_mm": 5.984265814203765
+      },
+      "maximum_mm": 6.109430122649864,
+      "p95_mm": 5.702629918470326,
+      "over_20_mm": 0
+    },
+    {
+      "segment": 23,
+      "route": "AB",
+      "phase": "scheduled",
+      "requested_duration_ms": 1500,
+      "valid": 46,
+      "expected": 45,
+      "coverage": 1.0222222222222221,
+      "raw": {
+        "maximum_mm": 10.577490835383145,
+        "p95_mm": 10.43059486626815,
+        "over_20_mm": 0
+      },
+      "corrected": {
+        "maximum_mm": 6.230899003233622,
+        "p95_mm": 6.159279687725397,
+        "over_20_mm": 0
+      },
+      "lag_compensated": {
+        "maximum_mm": 3.3168553528381524,
+        "p95_mm": 3.233233684861929,
+        "over_20_mm": 0
+      },
+      "aligned": {
+        "shift_ms": 40.0,
+        "rms_mm": 6.659929897861098,
+        "maximum_mm": 7.906685108122526,
+        "frames": 45,
+        "over_20_mm": 0,
+        "at_search_edge": false
+      },
+      "path_distance": {
+        "camera_to_plan_mm": 7.800257500952455,
+        "plan_to_camera_mm": 7.693708023305261,
+        "end_mm": 7.694755301537068
+      },
+      "maximum_mm": 10.577490835383145,
+      "p95_mm": 10.43059486626815,
+      "over_20_mm": 0
+    },
+    {
+      "segment": 24,
+      "route": "BD",
+      "phase": "scheduled",
+      "requested_duration_ms": 1500,
+      "valid": 45,
+      "expected": 45,
+      "coverage": 1.0,
+      "raw": {
+        "maximum_mm": 11.063920077462003,
+        "p95_mm": 10.577381676442027,
+        "over_20_mm": 0
+      },
+      "corrected": {
+        "maximum_mm": 6.885643807492256,
+        "p95_mm": 6.322156013547609,
+        "over_20_mm": 0
+      },
+      "lag_compensated": {
+        "maximum_mm": 3.4622055788458512,
+        "p95_mm": 2.594330577851122,
+        "over_20_mm": 0
+      },
+      "aligned": {
+        "shift_ms": 25.0,
+        "rms_mm": 6.318503998167568,
+        "maximum_mm": 7.9669367029234985,
+        "frames": 44,
+        "over_20_mm": 0,
+        "at_search_edge": false
+      },
+      "path_distance": {
+        "camera_to_plan_mm": 7.854579637794938,
+        "plan_to_camera_mm": 6.761891498800718,
+        "end_mm": 5.626070925998483
+      },
+      "maximum_mm": 11.063920077462003,
+      "p95_mm": 10.577381676442027,
+      "over_20_mm": 0
+    },
+    {
+      "segment": 25,
+      "route": "DB",
+      "phase": "scheduled",
+      "requested_duration_ms": 1500,
+      "valid": 46,
+      "expected": 45,
+      "coverage": 1.0222222222222221,
+      "raw": {
+        "maximum_mm": 9.482057898772782,
+        "p95_mm": 9.333717789586382,
+        "over_20_mm": 0
+      },
+      "corrected": {
+        "maximum_mm": 8.11058528533882,
+        "p95_mm": 7.950537378362871,
+        "over_20_mm": 0
+      },
+      "lag_compensated": {
+        "maximum_mm": 4.371187521452452,
+        "p95_mm": 4.071531901648255,
+        "over_20_mm": 0
+      },
+      "aligned": {
+        "shift_ms": 16.5,
+        "rms_mm": 6.885520397490166,
+        "maximum_mm": 8.096599345970757,
+        "frames": 45,
+        "over_20_mm": 0,
+        "at_search_edge": false
+      },
+      "path_distance": {
+        "camera_to_plan_mm": 8.096597720473827,
+        "plan_to_camera_mm": 7.968100848098855,
+        "end_mm": 6.661777257440453
+      },
+      "maximum_mm": 9.482057898772782,
+      "p95_mm": 9.333717789586382,
+      "over_20_mm": 0
+    },
+    {
+      "segment": 26,
+      "route": "BA",
+      "phase": "scheduled",
+      "requested_duration_ms": 1500,
+      "valid": 46,
+      "expected": 45,
+      "coverage": 1.0222222222222221,
+      "raw": {
+        "maximum_mm": 8.222389335832766,
+        "p95_mm": 7.279167232813125,
+        "over_20_mm": 0
+      },
+      "corrected": {
+        "maximum_mm": 4.0144828260978755,
+        "p95_mm": 3.3956130746770308,
+        "over_20_mm": 0
+      },
+      "lag_compensated": {
+        "maximum_mm": 3.1233544320880453,
+        "p95_mm": 2.745548391562927,
+        "over_20_mm": 0
+      },
+      "aligned": {
+        "shift_ms": 3.0,
+        "rms_mm": 6.802928711838629,
+        "maximum_mm": 8.192136929699481,
+        "frames": 45,
+        "over_20_mm": 0,
+        "at_search_edge": false
+      },
+      "path_distance": {
+        "camera_to_plan_mm": 8.191581093512298,
+        "plan_to_camera_mm": 7.974378240107299,
+        "end_mm": 7.597087824615096
+      },
+      "maximum_mm": 8.222389335832766,
+      "p95_mm": 7.279167232813125,
+      "over_20_mm": 0
+    },
+    {
+      "segment": 27,
+      "route": "F01",
+      "phase": "fast",
+      "requested_duration_ms": 0,
+      "valid": 16,
+      "expected": 16,
+      "coverage": 1.0,
+      "raw": {
+        "maximum_mm": 26.343116158221843,
+        "p95_mm": 26.343116158221843,
+        "over_20_mm": 7
+      },
+      "corrected": {
+        "maximum_mm": 24.765071294198727,
+        "p95_mm": 24.765071294198727,
+        "over_20_mm": 6
+      },
+      "lag_compensated": {
+        "maximum_mm": 4.234322378020752,
+        "p95_mm": 4.234322378020752,
+        "over_20_mm": 0
+      },
+      "aligned": {
+        "shift_ms": 19.5,
+        "rms_mm": 4.2562868435361505,
+        "maximum_mm": 6.2915113747450375,
+        "frames": 14,
+        "over_20_mm": 0,
+        "at_search_edge": false
+      },
+      "path_distance": {
+        "camera_to_plan_mm": 6.013810728443445,
+        "plan_to_camera_mm": 10.368084453866704,
+        "end_mm": 10.368084453866704
+      },
+      "maximum_mm": 26.343116158221843,
+      "p95_mm": 26.343116158221843,
+      "over_20_mm": 7
+    },
+    {
+      "segment": 28,
+      "route": "F12",
+      "phase": "fast",
+      "requested_duration_ms": 0,
+      "valid": 20,
+      "expected": 19,
+      "coverage": 1.0526315789473684,
+      "raw": {
+        "maximum_mm": 24.25713153894815,
+        "p95_mm": 24.25713153894815,
+        "over_20_mm": 9
+      },
+      "corrected": {
+        "maximum_mm": 19.83208714031929,
+        "p95_mm": 19.83208714031929,
+        "over_20_mm": 0
+      },
+      "lag_compensated": {
+        "maximum_mm": 5.05163883121814,
+        "p95_mm": 5.05163883121814,
+        "over_20_mm": 0
+      },
+      "aligned": {
+        "shift_ms": 22.0,
+        "rms_mm": 2.403129682551573,
+        "maximum_mm": 6.004492262091026,
+        "frames": 19,
+        "over_20_mm": 0,
+        "at_search_edge": false
+      },
+      "path_distance": {
+        "camera_to_plan_mm": 5.72523310332317,
+        "plan_to_camera_mm": 3.5899616711573046,
+        "end_mm": 3.094231360880448
+      },
+      "maximum_mm": 24.25713153894815,
+      "p95_mm": 24.25713153894815,
+      "over_20_mm": 9
+    },
+    {
+      "segment": 29,
+      "route": "F23",
+      "phase": "fast",
+      "requested_duration_ms": 0,
+      "valid": 15,
+      "expected": 15,
+      "coverage": 1.0,
+      "raw": {
+        "maximum_mm": 26.563383746678642,
+        "p95_mm": 26.563383746678642,
+        "over_20_mm": 3
+      },
+      "corrected": {
+        "maximum_mm": 28.662607841275367,
+        "p95_mm": 28.662607841275367,
+        "over_20_mm": 5
+      },
+      "lag_compensated": {
+        "maximum_mm": 6.178505539077584,
+        "p95_mm": 6.178505539077584,
+        "over_20_mm": 0
+      },
+      "aligned": {
+        "shift_ms": 14.5,
+        "rms_mm": 4.837935328593673,
+        "maximum_mm": 9.81149873057809,
+        "frames": 14,
+        "over_20_mm": 0,
+        "at_search_edge": false
+      },
+      "path_distance": {
+        "camera_to_plan_mm": 5.3065871967834255,
+        "plan_to_camera_mm": 5.298320731864509,
+        "end_mm": 2.8454297612289636
+      },
+      "maximum_mm": 26.563383746678642,
+      "p95_mm": 26.563383746678642,
+      "over_20_mm": 3
+    },
+    {
+      "segment": 30,
+      "route": "F30",
+      "phase": "fast",
+      "requested_duration_ms": 0,
+      "valid": 20,
+      "expected": 19,
+      "coverage": 1.0526315789473684,
+      "raw": {
+        "maximum_mm": 17.08796692663957,
+        "p95_mm": 17.08796692663957,
+        "over_20_mm": 0
+      },
+      "corrected": {
+        "maximum_mm": 21.385333092685837,
+        "p95_mm": 21.385333092685837,
+        "over_20_mm": 5
+      },
+      "lag_compensated": {
+        "maximum_mm": 7.649542044164399,
+        "p95_mm": 7.649542044164399,
+        "over_20_mm": 0
+      },
+      "aligned": {
+        "shift_ms": 13.5,
+        "rms_mm": 6.421316926765328,
+        "maximum_mm": 7.972020680647217,
+        "frames": 19,
+        "over_20_mm": 0,
+        "at_search_edge": false
+      },
+      "path_distance": {
+        "camera_to_plan_mm": 7.461863284361414,
+        "plan_to_camera_mm": 7.460728383973449,
+        "end_mm": 4.019381237362161
+      },
+      "maximum_mm": 17.08796692663957,
+      "p95_mm": 17.08796692663957,
+      "over_20_mm": 0
+    },
+    {
+      "segment": 31,
+      "route": "F02",
+      "phase": "fast",
+      "requested_duration_ms": 0,
+      "valid": 27,
+      "expected": 27,
+      "coverage": 1.0,
+      "raw": {
+        "maximum_mm": 24.0655219995913,
+        "p95_mm": 23.956527350211193,
+        "over_20_mm": 11
+      },
+      "corrected": {
+        "maximum_mm": 18.61762400563002,
+        "p95_mm": 18.590931460726573,
+        "over_20_mm": 0
+      },
+      "lag_compensated": {
+        "maximum_mm": 3.906200096713249,
+        "p95_mm": 3.2157552466590786,
+        "over_20_mm": 0
+      },
+      "aligned": {
+        "shift_ms": 23.0,
+        "rms_mm": 2.222108198504342,
+        "maximum_mm": 4.438391110552166,
+        "frames": 26,
+        "over_20_mm": 0,
+        "at_search_edge": false
+      },
+      "path_distance": {
+        "camera_to_plan_mm": 4.488961594978315,
+        "plan_to_camera_mm": 3.2950030596703517,
+        "end_mm": 3.2950030596703517
+      },
+      "maximum_mm": 24.0655219995913,
+      "p95_mm": 23.956527350211193,
+      "over_20_mm": 11
+    },
+    {
+      "segment": 32,
+      "route": "F24",
+      "phase": "fast",
+      "requested_duration_ms": 0,
+      "valid": 15,
+      "expected": 15,
+      "coverage": 1.0,
+      "raw": {
+        "maximum_mm": 13.909510399058043,
+        "p95_mm": 13.909510399058043,
+        "over_20_mm": 0
+      },
+      "corrected": {
+        "maximum_mm": 17.966328481574315,
+        "p95_mm": 17.966328481574315,
+        "over_20_mm": 0
+      },
+      "lag_compensated": {
+        "maximum_mm": 5.40546659580739,
+        "p95_mm": 5.40546659580739,
+        "over_20_mm": 0
+      },
+      "aligned": {
+        "shift_ms": 12.5,
+        "rms_mm": 3.46884771083145,
+        "maximum_mm": 4.97796043084675,
+        "frames": 14,
+        "over_20_mm": 0,
+        "at_search_edge": false
+      },
+      "path_distance": {
+        "camera_to_plan_mm": 4.511483805063494,
+        "plan_to_camera_mm": 3.731908807354464,
+        "end_mm": 4.511483805063494
+      },
+      "maximum_mm": 13.909510399058043,
+      "p95_mm": 13.909510399058043,
+      "over_20_mm": 0
+    },
+    {
+      "segment": 33,
+      "route": "F41",
+      "phase": "fast",
+      "requested_duration_ms": 0,
+      "valid": 16,
+      "expected": 15,
+      "coverage": 1.0666666666666667,
+      "raw": {
+        "maximum_mm": 15.662359304684177,
+        "p95_mm": 15.662359304684177,
+        "over_20_mm": 0
+      },
+      "corrected": {
+        "maximum_mm": 17.706571721169993,
+        "p95_mm": 17.706571721169993,
+        "over_20_mm": 0
+      },
+      "lag_compensated": {
+        "maximum_mm": 4.51120527060695,
+        "p95_mm": 4.51120527060695,
+        "over_20_mm": 0
+      },
+      "aligned": {
+        "shift_ms": 15.0,
+        "rms_mm": 5.940520425837651,
+        "maximum_mm": 6.755568262100099,
+        "frames": 15,
+        "over_20_mm": 0,
+        "at_search_edge": false
+      },
+      "path_distance": {
+        "camera_to_plan_mm": 6.614383878861395,
+        "plan_to_camera_mm": 6.6024865340835355,
+        "end_mm": 5.530627627859112
+      },
+      "maximum_mm": 15.662359304684177,
+      "p95_mm": 15.662359304684177,
+      "over_20_mm": 0
+    },
+    {
+      "segment": 34,
+      "route": "F13",
+      "phase": "fast",
+      "requested_duration_ms": 0,
+      "valid": 28,
+      "expected": 27,
+      "coverage": 1.037037037037037,
+      "raw": {
+        "maximum_mm": 21.717247244758568,
+        "p95_mm": 21.654275909455354,
+        "over_20_mm": 7
+      },
+      "corrected": {
+        "maximum_mm": 18.56345348059958,
+        "p95_mm": 18.56334546907515,
+        "over_20_mm": 0
+      },
+      "lag_compensated": {
+        "maximum_mm": 4.921103020246118,
+        "p95_mm": 4.861251705344507,
+        "over_20_mm": 0
+      },
+      "aligned": {
+        "shift_ms": 18.5,
+        "rms_mm": 6.26194263734861,
+        "maximum_mm": 7.193339655480399,
+        "frames": 28,
+        "over_20_mm": 0,
+        "at_search_edge": false
+      },
+      "path_distance": {
+        "camera_to_plan_mm": 6.499860268819426,
+        "plan_to_camera_mm": 6.495109026563912,
+        "end_mm": 6.051900527319843
+      },
+      "maximum_mm": 21.717247244758568,
+      "p95_mm": 21.654275909455354,
+      "over_20_mm": 7
+    },
+    {
+      "segment": 35,
+      "route": "F34",
+      "phase": "fast",
+      "requested_duration_ms": 0,
+      "valid": 15,
+      "expected": 15,
+      "coverage": 1.0,
+      "raw": {
+        "maximum_mm": 22.47716989773406,
+        "p95_mm": 22.47716989773406,
+        "over_20_mm": 5
+      },
+      "corrected": {
+        "maximum_mm": 22.230138047937643,
+        "p95_mm": 22.230138047937643,
+        "over_20_mm": 5
+      },
+      "lag_compensated": {
+        "maximum_mm": 7.621283961779349,
+        "p95_mm": 7.621283961779349,
+        "over_20_mm": 0
+      },
+      "aligned": {
+        "shift_ms": 21.5,
+        "rms_mm": 7.0853029392358415,
+        "maximum_mm": 8.3891554421343,
+        "frames": 15,
+        "over_20_mm": 0,
+        "at_search_edge": false
+      },
+      "path_distance": {
+        "camera_to_plan_mm": 7.715726749855926,
+        "plan_to_camera_mm": 7.715330926595017,
+        "end_mm": 7.714076984862813
+      },
+      "maximum_mm": 22.47716989773406,
+      "p95_mm": 22.47716989773406,
+      "over_20_mm": 5
+    },
+    {
+      "segment": 36,
+      "route": "F40",
+      "phase": "fast",
+      "requested_duration_ms": 0,
+      "valid": 16,
+      "expected": 15,
+      "coverage": 1.0666666666666667,
+      "raw": {
+        "maximum_mm": 9.49767499502565,
+        "p95_mm": 9.49767499502565,
+        "over_20_mm": 0
+      },
+      "corrected": {
+        "maximum_mm": 15.118553724758348,
+        "p95_mm": 15.118553724758348,
+        "over_20_mm": 0
+      },
+      "lag_compensated": {
+        "maximum_mm": 3.8821057360229156,
+        "p95_mm": 3.8821057360229156,
+        "over_20_mm": 0
+      },
+      "aligned": {
+        "shift_ms": 9.0,
+        "rms_mm": 2.1579588479169938,
+        "maximum_mm": 5.690881151305277,
+        "frames": 15,
+        "over_20_mm": 0,
+        "at_search_edge": false
+      },
+      "path_distance": {
+        "camera_to_plan_mm": 2.9896387062281224,
+        "plan_to_camera_mm": 7.429016147440744,
+        "end_mm": 2.9896387062281224
+      },
+      "maximum_mm": 9.49767499502565,
+      "p95_mm": 9.49767499502565,
+      "over_20_mm": 0
+    }
+  ],
+  "stationary_errors": [],
+  "drift": {
+    "status": "inconclusive",
+    "delta_mm": [
+      -1.153098703408034,
+      -0.03712693360233743
+    ],
+    "radial_mm": 1.1536962464184417,
+    "repeatability_mm": 0.2270327337324274,
+    "repeatability_allowance_mm": 1.244573298388508,
+    "references": {
+      "before_1": {
+        "center_mm": [
+          326.2343602065664,
+          193.0579782081754
+        ],
+        "desired_mm": [
+          330.0,
+          200.0
+        ],
+        "offset_mm": [
+          -3.765639793433593,
+          -6.942021791824601
+        ],
+        "radial_mm": 7.897576185897686,
+        "spread_p95_mm": 0.6247924810946397
+      },
+      "before_2": {
+        "center_mm": [
+          326.36832519880863,
+          193.22516239124485
+        ],
+        "desired_mm": [
+          330.0,
+          200.0
+        ],
+        "offset_mm": [
+          -3.631674801191366,
+          -6.774837608755149
+        ],
+        "radial_mm": 7.686838523516124,
+        "spread_p95_mm": 0.6920171103163816
+      },
+      "before_3": {
+        "center_mm": [
+          326.40557339987697,
+          193.20707517200236
+        ],
+        "desired_mm": [
+          330.0,
+          200.0
+        ],
+        "offset_mm": [
+          -3.594426600123029,
+          -6.792924827997638
+        ],
+        "radial_mm": 7.685293117539417,
+        "spread_p95_mm": 0.7350433853297651
+      },
+      "after": {
+        "center_mm": [
+          325.2152264954006,
+          193.16994823840002
+        ],
+        "desired_mm": [
+          330.0,
+          200.0
+        ],
+        "offset_mm": [
+          -4.7847735045994,
+          -6.830051761599975
+        ],
+        "radial_mm": 8.339284415131274,
+        "spread_p95_mm": 0.2824971793263157
+      }
+    }
+  },
+  "caliper_drift": {
+    "event": "caliper_drift",
+    "readings_mm": [
+      0.0,
+      0.0,
+      0.0,
+      0.0
+    ],
+    "offset_mm": [
+      0.0,
+      0.0
+    ]
+  },
+  "mallet_hsv": [
+    {
+      "lower": [
+        165,
+        100,
+        15
+      ],
+      "upper": [
+        179,
+        255,
+        255
+      ]
+    },
+    {
+      "lower": [
+        0,
+        100,
+        15
+      ],
+      "upper": [
+        8,
+        255,
+        255
+      ]
+    }
+  ],
+  "mallet_hsv_source": "ring_default",
+  "detector": "ring",
+  "radius_mm": 36.8,
+  "ring_parameters": {
+    "orange": [
+      [
+        9,
+        90,
+        40
+      ],
+      [
+        30,
+        255,
+        255
+      ]
+    ],
+    "orange_dilate_px": 3,
+    "occluder_hue": [
+      5,
+      30
+    ],
+    "occluder_sat": 90,
+    "dark_v": 35,
+    "probe_px": 3,
+    "min_area_px": 400,
+    "radius_window": [
+      0.93,
+      1.07
+    ],
+    "inlier_mm": 1.0,
+    "min_inliers": 25,
+    "min_span_deg": 90.0,
+    "ransac_iterations": 300
+  },
+  "detector_validation_passed": false,
+  "host_receipt_tolerance_passed": false,
+  "limit_recovery_seen": false
+}

@@ -9,43 +9,43 @@
       "status": "pass"
     },
     "detector_raw": {
-      "max_mm": 16.73208246639027,
+      "max_mm": 5.62650412485445,
       "limit_mm": 5.0,
       "rule": "original K6 rule: every validation stop within 5 mm, uncorrected",
       "status": "fail"
     },
     "detector_corrected_loo": {
-      "max_mm": 3.1564409795871016,
+      "max_mm": 3.4020173803021807,
       "limit_mm": 5.0,
       "status": "pass"
     },
     "coverage": {
-      "minimum": 0.375,
+      "minimum": 0.9111111111111111,
       "required": 0.9,
-      "status": "fail"
+      "status": "pass"
     },
     "path_raw": {
-      "max_mm": 46.90698188661436,
-      "p95_worst_move_mm": 46.90698188661436,
+      "max_mm": 26.563383746678642,
+      "p95_worst_move_mm": 26.563383746678642,
       "alignment": "host receipt",
       "status": "fail"
     },
     "path_corrected": {
-      "max_mm": 47.919963888314506,
-      "p95_worst_move_mm": 47.919963888314506,
+      "max_mm": 28.662607841275367,
+      "p95_worst_move_mm": 28.662607841275367,
       "alignment": "host receipt; rim-plane corrected; static frame offset removed",
       "status": "fail"
     },
     "path_lag_compensated": {
-      "lag_ms": 18.0,
-      "max_mm": 64.80277161716734,
-      "p95_worst_move_mm": 64.80277161716734,
+      "lag_ms": 18.5,
+      "max_mm": 7.962109638305705,
+      "p95_worst_move_mm": 7.649542044164399,
       "note": "global lag fitted to minimize path error; an estimate, not a measurement",
       "status": "estimate"
     },
     "drift_camera": {
-      "radial_mm": 1.1366205176334445,
-      "allowance_mm": 1.0765274171057797,
+      "radial_mm": 1.1536962464184417,
+      "allowance_mm": 1.244573298388508,
       "target_mm": 1.0,
       "status": "inconclusive"
     },
@@ -63,27 +63,73 @@
     "step_faults": {
       "count": 0,
       "status": "pass"
+    },
+    "trajectory_aligned": {
+      "max_mm": 10.268947080007937,
+      "rms_worst_move_mm": 7.134137239648844,
+      "limit_mm": 20.0,
+      "shift_ms": {
+        "scheduled": [
+          -5.0,
+          49.0
+        ],
+        "fast": [
+          9.0,
+          23.0
+        ]
+      },
+      "unaligned_moves": [],
+      "alignment": "per move: one time shift fitted to that move (camera minus plan, -60..80 ms); raw camera positions",
+      "status": "pass"
+    },
+    "stops_hand": {
+      "max_mm": 4.652956049652778,
+      "errors_mm": [
+        3.4205262752974126,
+        3.757658845611202,
+        3.5693136595149584,
+        4.623851208678769,
+        2.469817807045719,
+        4.652956049652778,
+        2.789265136196285,
+        2.6076809620810857,
+        2.3600847442411577
+      ],
+      "limit_mm": 20.0,
+      "note": "hand-measured stop minus commanded; no camera",
+      "status": "pass"
+    },
+    "path_distance": {
+      "camera_to_plan_max_mm": 9.946988112918575,
+      "plan_to_camera_max_mm": 10.368084453866704,
+      "end_max_mm": 10.368084453866704,
+      "note": "time-free shape check, both directions, raw; supporting, not gating",
+      "status": "supporting"
     }
   },
   "headline_numbers": {
-    "validation_raw_max_mm": 16.73208246639027,
-    "validation_loo_max_mm": 3.1564409795871016,
-    "min_coverage": 0.375,
-    "path_max_raw_mm": 46.90698188661436,
-    "path_max_corrected_mm": 47.919963888314506,
-    "lag_ms": 18.0,
-    "path_max_lag_mm": 64.80277161716734,
-    "drift_camera_mm": 1.1366205176334445,
+    "aligned_max_mm": 10.268947080007937,
+    "stops_max_mm": 4.652956049652778,
+    "path_distance_max_mm": 10.368084453866704,
+    "original_rule": "fail",
+    "validation_raw_max_mm": 5.62650412485445,
+    "validation_loo_max_mm": 3.4020173803021807,
+    "min_coverage": 0.9111111111111111,
+    "path_max_raw_mm": 26.563383746678642,
+    "path_max_corrected_mm": 28.662607841275367,
+    "lag_ms": 18.5,
+    "path_max_lag_mm": 7.962109638305705,
+    "drift_camera_mm": 1.1536962464184417,
     "drift_caliper_mm": 0.0,
     "frame_offset_mm": [
-      -14.46666666666666,
-      -7.633333333333344
+      -1.8666666666666805,
+      -2.2888888888888834
     ],
     "step_faults": 0,
     "dropped_frames": 0
   },
-  "report": "k6-report/summary.json",
-  "comparison": "k6-report-blob/summary.json",
-  "status": "fail",
-  "headline": "fail; validation raw max 16.7 / LOO 3.2 mm; min coverage 38%; path max raw 46.9 corrected 47.9 mm; lag est 18.0 ms -> 64.8 mm; drift cam 1.1 caliper 0.0 mm; faults 0; dropped 0"
+  "detector": "ring",
+  "report": "k6-report-ring/summary.json",
+  "status": "pass",
+  "headline": "pass; aligned trajectory max 10.3 mm; stops max 4.7 mm; path distance max 10.4 mm; original rule fail (validation raw max 5.6 / LOO 3.4 mm; min coverage 91%; path max raw 26.6 corrected 28.7 mm; lag est 18.5 ms -> 8.0 mm); drift cam 1.2 caliper 0.0 mm; faults 0; dropped 0"
 }

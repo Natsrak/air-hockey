@@ -6,8 +6,9 @@ from unittest.mock import patch
 import cv2
 import numpy as np
 
-from analyze_trajectory import (Clock, Plan, apply_affine, detect, drift_stats, estimate_lag, fit_arc, path_errors,
-                                planned_center, reference_stats, rim_correction)
+from analyze_trajectory import (PATH_LIMIT_MM, RING_BANDS, Clock, Plan, aligned_errors, apply_affine, detect, drift_stats,
+                                estimate_lag, fit_arc, path_distance, path_errors, planned_center, polyline_distances,
+                                reference_stats, rim_correction)
 from arrival_benchmark import summary
 from gantry_bench import collect_move
 
@@ -99,6 +100,41 @@ class Benchmarks(unittest.TestCase):
         np.testing.assert_allclose(found, (130, 150), atol=1)
         self.assertEqual(detect(image * 0, np.eye(3), bands, 55, 540, 380, 'blob')[1], 'no_red_blob')
 
+    @staticmethod
+    def occluded_mallet(center=(260, 190), radius=55):
+        """Gray table, dark-red mallet (hue 0), orange arm over its -x side, black chain on top."""
+        image = np.full((380, 540, 3), 200, dtype=np.uint8)
+        cv2.circle(image, center, radius, (0, 0, 140), -1)
+        cv2.rectangle(image, (0, center[1] - 30), (center[0] - 10, center[1] + 30), (0, 128, 255), -1)
+        cv2.rectangle(image, (center[0] - 20, center[1] - radius - 5), (center[0] + 25, center[1] - 25),
+                      (20, 20, 20), -1)
+        return image
+
+    def test_ring_detector_fits_the_rim_and_ignores_arm_and_chain_edges(self):
+        image = self.occluded_mallet()
+        found, reason = detect(image, np.eye(3), RING_BANDS, 55, 540, 380, 'ring')
+        self.assertEqual(reason, '')
+        np.testing.assert_allclose(found, (260, 190), atol=.5)
+        # The blob centroid of the same mask is pulled toward the visible part.
+        blob, _ = detect(image, np.eye(3), RING_BANDS, 55, 540, 380, 'blob')
+        self.assertGreater(np.linalg.norm(np.subtract(blob, (260, 190))), 5)
+
+    def test_ring_detector_takes_red_on_both_sides_of_hue_zero(self):
+        image = self.occluded_mallet()
+        half = np.zeros(image.shape[:2], dtype=np.uint8)
+        cv2.ellipse(half, (260, 190), (56, 56), 0, -90, 90, 255, -1)  # the +x half
+        mallet = np.all(image == (0, 0, 140), axis=2)
+        image[(half > 0) & mallet] = cv2.cvtColor(np.uint8([[[175, 230, 140]]]), cv2.COLOR_HSV2BGR)[0, 0]
+        found, reason = detect(image, np.eye(3), RING_BANDS, 55, 540, 380, 'ring')
+        self.assertEqual(reason, '')
+        np.testing.assert_allclose(found, (260, 190), atol=.5)
+
+    def test_ring_detector_rejects_the_wrong_radius_and_a_bare_table(self):
+        image = self.occluded_mallet(radius=75)
+        self.assertEqual(detect(image, np.eye(3), RING_BANDS, 55, 540, 380, 'ring')[1], 'no_rim_ring')
+        self.assertEqual(detect(np.full((380, 540, 3), 200, np.uint8), np.eye(3), RING_BANDS, 55, 540, 380,
+                                'ring')[1], 'no_rim_ring')
+
     def test_reference_drift_retains_absolute_position_errors(self):
         desired = (330., 200.)
         stats = {f'before_{i}': reference_stats([(332., 198.)] * 30, desired) for i in range(1, 4)}
@@ -136,6 +172,46 @@ class Benchmarks(unittest.TestCase):
         self.assertEqual(lag_ms, 12.)
         self.assertLess(max(path_errors(samples, {1: plan}, np.zeros(2), None, 12000)[1]), 1e-6)
         self.assertGreater(max(path_errors(samples, {1: plan}, np.zeros(2), None)[1]), 1)
+
+
+    @staticmethod
+    def straight_move():
+        # 1 s move along x from 100 to 300 mm (peak 300 mm/s), then hold.
+        return Plan(0, 0, [(0., 1., 100., 200., 0., 0., 600., 0., -400., 0.),
+                           (1., 1e30, 300., 200., 0., 0., 0., 0., 0., 0.)])
+
+    def test_aligned_check_cancels_a_constant_camera_delay(self):
+        plan = self.straight_move()
+        rows = [(8333 * frame, np.array(planned_center(plan, 8333 * frame - 20000)))
+                for frame in range(3, 122)]
+        result = aligned_errors(rows, plan)
+        self.assertEqual(result['shift_ms'], 20.)
+        self.assertLess(result['maximum_mm'], 1e-6)
+        self.assertEqual(result['over_20_mm'], 0)
+        self.assertGreater(max(path_errors({1: rows}, {1: plan}, np.zeros(2), None)[1]), 1)
+
+    def test_aligned_check_catches_a_mid_move_pause_the_path_check_misses(self):
+        plan = self.straight_move()
+
+        def paused(seconds):  # the mallet stops for 200 ms halfway, then finishes late
+            return seconds if seconds < .5 else .5 if seconds < .7 else seconds - .2
+
+        rows = [(8333 * frame, np.array(plan.evaluate(min(paused(8333 * frame / 1e6), plan.stop_s))[0]))
+                for frame in range(0, 157)]
+        result = aligned_errors(rows, plan)
+        self.assertGreater(result['maximum_mm'], PATH_LIMIT_MM)
+        self.assertGreater(result['over_20_mm'], 0)
+        shape = path_distance(rows, plan)
+        self.assertLess(max(shape['camera_to_plan_mm'], shape['plan_to_camera_mm']), 1.)
+
+    def test_aligned_check_needs_five_frames_inside_the_move(self):
+        plan = self.straight_move()
+        rows = [(100000 * frame, np.array(planned_center(plan, 100000 * frame))) for frame in range(4)]
+        self.assertIsNone(aligned_errors(rows, plan))
+
+    def test_polyline_distance_uses_segments_not_vertices(self):
+        line = [(0., 0.), (10., 0.)]
+        self.assertEqual(polyline_distances([(5., 3.), (15., 0.)], line), [3., 5.])
 
 
 if __name__ == '__main__':

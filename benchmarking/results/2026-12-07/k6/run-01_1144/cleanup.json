@@ -1,5 +1,5 @@
 {
-  "reason": "Operator subtracted (or, stop 3 X, added) a rim radius of 1.085 mm instead of 36.8 mm when converting edge measurements to the mallet center. Stops 1 and 4 were also mis-entered and were remeasured after the run at the same commanded positions (gantry still switch-homed). Stop 3 was remeasured as a check (within 0.1/1.3 mm) and keeps its original value.",
+  "reason": "Operator subtracted (or, stop 3 X, added) a rim radius of 1.085 mm instead of 36.8 mm when converting edge measurements to the mallet center. Stops 1 and 4 were also mis-entered and were remeasured after the run at the same commanded positions (gantry still switch-homed). Stop 3 was remeasured as a check (within 0.1/1.3 mm) and keeps its original value. Wall offsets were also left out of every edge measurement: all hand X values were under by 12.4 mm and all Y values by 5.8 mm (Patrick, Dec 7); added to every stop. Stop 7 was remeasured as a check (within 0.3 / 1.3 mm) and keeps its original value.",
   "correction_mm": 35.715,
   "rim_radius_mm": 36.8,
   "raw": "raw_capture_before_cleanup.jsonl",
@@ -23,6 +23,10 @@
         -1
       ],
       "ground_truth_mm": [
+        107.9,
+        117.3
+      ],
+      "ground_truth_before_wall_offset_mm": [
         95.5,
         111.5
       ]
@@ -43,6 +47,10 @@
         -1
       ],
       "ground_truth_mm": [
+        328.4,
+        116.6
+      ],
+      "ground_truth_before_wall_offset_mm": [
         316.0,
         110.8
       ]
@@ -63,6 +71,10 @@
         -1
       ],
       "ground_truth_mm": [
+        549.3,
+        116.5
+      ],
+      "ground_truth_before_wall_offset_mm": [
         536.9,
         110.7
       ]
@@ -86,6 +98,10 @@
         -1
       ],
       "ground_truth_mm": [
+        108.3,
+        340.7
+      ],
+      "ground_truth_before_wall_offset_mm": [
         95.9,
         334.9
       ]
@@ -106,6 +122,10 @@
         -1
       ],
       "ground_truth_mm": [
+        328.7,
+        342.9
+      ],
+      "ground_truth_before_wall_offset_mm": [
         316.3,
         337.1
       ]
@@ -126,6 +146,10 @@
         -1
       ],
       "ground_truth_mm": [
+        547.8,
+        340.9
+      ],
+      "ground_truth_before_wall_offset_mm": [
         535.4,
         335.1
       ]
@@ -146,9 +170,18 @@
         -1
       ],
       "ground_truth_mm": [
+        107.3,
+        580.7
+      ],
+      "ground_truth_before_wall_offset_mm": [
         94.9,
         574.9
-      ]
+      ],
+      "check_center_mm": [
+        107.6,
+        579.4
+      ],
+      "check_note": "Remeasured as a check on Dec 7 after the run (gantry re-homed), reported as the mallet center with radius and wall offsets applied: within 0.3 / 1.3 mm of the original, which it keeps."
     },
     {
       "segment": 8,
@@ -166,6 +199,10 @@
         -1
       ],
       "ground_truth_mm": [
+        327.4,
+        580.2
+      ],
+      "ground_truth_before_wall_offset_mm": [
         315.0,
         574.4
       ]
@@ -186,9 +223,17 @@
         -1
       ],
       "ground_truth_mm": [
+        548.1,
+        578.6
+      ],
+      "ground_truth_before_wall_offset_mm": [
         535.7,
         572.8
       ]
     }
+  ],
+  "wall_offset_mm": [
+    12.4,
+    5.8
   ]
 }
