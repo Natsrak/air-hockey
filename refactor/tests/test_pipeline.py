@@ -23,7 +23,7 @@ import intercept
 from transport import SerialGantry
 from score_feed import ScoreJournal
 from worker import Controller
-from stall import PuckStall, recovery_target
+from stall import PuckStall, recovery_waypoints
 from tools.compare_trajectories import compare
 
 
@@ -721,8 +721,9 @@ class PipelineTests(unittest.TestCase):
                 for _, recovery in recoveries:
                     self.assertEqual(recovery['reason'], 'puck_lost')
                     x, y = recovery['target_m']
-                    self.assertAlmostEqual(x, min(execution['x_max'], WORKSPACE['xmax']/1000) - .005)
-                    self.assertEqual(y, .35)
+                    self.assertTrue(execution['x_min'] <= x <= execution['x_max'])
+                    self.assertTrue(execution['y_min'] <= y <= execution['y_max'])
+                    self.assertEqual(recovery['waypoints_m'], ((x, y),))
                 if play:
                     self.assertGreater(play.decide.call_count, 2)
                     self.assertTrue(all(call.args[5] == 1.5 for call in play.decide.call_args_list))
@@ -753,8 +754,7 @@ class PipelineTests(unittest.TestCase):
         self.assertTrue(all(not info['queued'] for event, info in events if event == 'decision'))
         [recovery] = [info for event, info in events if event == 'stall_recovery_queued']
         self.assertEqual(recovery['reason'], 'repeated_destination')
-        self.assertGreater(recovery['target_m'][0], policy.mid)
-        self.assertEqual(recovery['target_m'][1], .35)
+        self.assertEqual(recovery['waypoints_m'], (recovery['target_m'],))
         [arrival] = [info for event, info in events if event == 'stall_recovery_complete']
         self.assertEqual(arrival['hold_s'], .25)
         arrival_stamp = controller.settled_at.call_args.args[1]
@@ -780,22 +780,98 @@ class PipelineTests(unittest.TestCase):
             stall.observe(puck, stamp+.1)
             self.assertIsNone(stall.reason(stamp+.1))
 
+    def test_puck_loss_timeout_uses_the_last_reliable_puck_y(self):
+        stall = PuckStall()
+        self.assertIsNone(stall.reason(2.))
+        stall.observe((.10, .149), 0.)
+        stall.observe(None, .599)
+        self.assertIsNone(stall.reason(.599))
+        self.assertEqual(stall.reason(.600), 'puck_lost')
+        stall.handled('puck_lost')
+        self.assertIsNone(stall.reason(.70))
+
+        stall.observe((.10, .150), 2.)
+        self.assertIsNone(stall.reason(2.600))
+        self.assertEqual(stall.reason(3.), 'puck_lost')
+
+    def test_repeated_destination_still_waits_one_second_below_150_mm(self):
+        stall = PuckStall()
+        puck = (.10, .12)
+        target = (.30, .30)
+        for stamp in (0., .6, .999):
+            stall.observe(puck, stamp)
+            stall.request(target, stamp)
+            self.assertIsNone(stall.reason(stamp))
+        stall.observe(puck, 1.)
+        stall.request(target, 1.)
+        self.assertEqual(stall.reason(1.), 'repeated_destination')
+
     def test_one_dimensional_recovery_moves_along_the_defensive_line(self):
         limits = dict(x_min=.02, x_max=.64, defense_y=.207645)
         position = (.33, limits['defense_y'])
-        high_x = recovery_target((.12, .4), position, limits, WORKSPACE, is_2d=False)
-        low_x = recovery_target((.58, .4), position, limits, WORKSPACE, is_2d=False)
+        with patch('stall.random.uniform', return_value=.24):
+            self.assertEqual(recovery_waypoints((.12, .4), position, limits, WORKSPACE, False), (.24,))
+        high_x, = recovery_waypoints((.12, .13), position, limits, WORKSPACE, False)
         self.assertAlmostEqual(high_x, WORKSPACE['xmax']/1000 - .005)
-        self.assertAlmostEqual(low_x, WORKSPACE['xmin']/1000 + .005)
 
-    def test_lateral_recovery_keeps_y_and_skips_moves_back_toward_the_puck(self):
-        limits = dict(x_min=.07, x_max=.64, y_min=.2, y_max=.60)
-        puck = (.62, .22)
-        x, y = recovery_target(puck, (.33, .43), limits, WORKSPACE, is_2d=True)
-        self.assertAlmostEqual(x, .075)
-        self.assertEqual(y, .43)
-        self.assertIsNone(recovery_target(puck, (.072, .43), limits, WORKSPACE, is_2d=True))
-        self.assertIsNone(recovery_target(puck, (.33, .19), limits, WORKSPACE, is_2d=True))
+    def test_low_stall_waypoints_use_the_opposite_rail_and_lowest_allowed_y(self):
+        limits = dict(x_min=.07, x_max=.64, y_min=.065, y_max=.60)
+        far_x = WORKSPACE['xmax']/1000 - .005
+        self.assertEqual(recovery_waypoints((.07, .4), (.08, .08), limits, WORKSPACE, True),
+                         ((.08, .10), (far_x, .10), (far_x, .065)))
+        near_x = limits['x_min'] + .005
+        self.assertEqual(recovery_waypoints((.59, .13), (.59, .16), limits, WORKSPACE, True),
+                         ((near_x, .16), (near_x, .065)))
+        raised = dict(limits, y_min=.12)
+        self.assertEqual(recovery_waypoints((.07, .13), (.08, .12), raised, WORKSPACE, True),
+                         ((.08, .125), (far_x, .125), (far_x, .12)))
+        with patch('stall.random.uniform', side_effect=[.45, .35]):
+            self.assertEqual(recovery_waypoints((.07, .15), (.08, .15), limits, WORKSPACE, True),
+                             ((.45, .35),))
+
+    def test_low_stall_resumes_policy_only_after_all_waypoints_settle(self):
+        with patch.object(sys, 'argv', ['intercept.py', '--trigger-mode', 'continuous']):
+            args = intercept.parse_args()
+        policy, settings, _, _ = intercept.configure(args)
+        execution = dict(policy.meta, y_min=.065)
+        position = (.1, .08)
+        puck = (.1, .12)
+        waypoints = recovery_waypoints(puck, position, execution, WORKSPACE, True)
+        self.assertEqual(len(waypoints), 3)
+        camera = SimpleNamespace(received=0., max_age_s=.12)
+
+        def read(divisor):
+            camera.received += .05
+
+        camera.read = read
+        controller = unittest.mock.Mock(workspace=WORKSPACE)
+        controller.drain_events.return_value = []
+        controller.snapshot.return_value = ((*position, 0., 0.), None)
+        controller.idle_position.return_value = position
+        sent = []
+
+        def target(goal, **options):
+            if goal in waypoints:
+                sent.append((goal, camera.received))
+                return True
+            return False
+
+        controller.target.side_effect = target
+        controller.settled_at.side_effect = lambda goal, now: now >= sent[-1][1] + .1
+        events = []
+        with patch.object(intercept.time, 'monotonic', side_effect=lambda: camera.received), \
+                patch.object(policy, 'target', return_value=[.12, .22]), \
+                patch.object(intercept.vision, 'observe', return_value=dict(puck_xy_m=puck)):
+            intercept.run_trials(args, policy, execution, camera, {'matrix': np.eye(3)}, settings,
+                                 controller, lambda event, **kw: events.append((event, camera.received, kw)),
+                                 3., 10.)
+        self.assertEqual(tuple(goal for goal, _ in sent), waypoints)
+        self.assertTrue(all(second[1] >= first[1] + .1 for first, second in zip(sent, sent[1:])))
+        [completed] = [(stamp, info) for event, stamp, info in events if event == 'stall_recovery_complete']
+        self.assertEqual(completed[1]['target_m'], waypoints[-1])
+        self.assertGreaterEqual(completed[0], sent[-1][1] + .1)
+        next_decision = next(stamp for event, stamp, _ in events if event == 'decision' and stamp > sent[0][1])
+        self.assertGreaterEqual(next_decision, completed[0] + .25)
 
     def test_tracking_loss_discards_only_the_unsent_target(self):
         peer = SerialPeer()

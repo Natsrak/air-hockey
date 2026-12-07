@@ -23,7 +23,7 @@ import movement
 from goal_mouth import GOAL_MOUTH_M, GoalSweep
 from policy import Policy, PuckTracker, PuckCoast
 from score_feed import ScoreJournal, winning_side
-from stall import PuckStall, recovery_target
+from stall import PuckStall, recovery_waypoints
 from trajectory_video import VideoRecorder
 import vision
 from worker import Controller, MotionFault
@@ -165,7 +165,8 @@ def run_trials(args, policy, execution, camera, profile, settings, controller, e
     armed = False
     stall = PuckStall() if args.continuous_play and controller else None
     goal_sweep = GoalSweep() if stall and policy.is_2d and controller.workspace else None
-    recovery_move = recovery_started = None
+    recovery_moves = ()
+    recovery_started = None
     recovery_hold_until = start
     next_decision = start
     planning_budget = min(.075, .60 * watchdog_s)
@@ -202,11 +203,12 @@ def run_trials(args, policy, execution, camera, profile, settings, controller, e
             for event in controller.drain_events():
                 if goal_sweep and event['event'] == 'move_rejected':
                     goal_sweep.rejected(event, emit)
-                if event['event'] == 'move_rejected' and recovery_move is not None:
+                if event['event'] == 'move_rejected' and recovery_moves:
+                    recovery_move = recovery_moves[0]
                     recovery_xy = recovery_move if policy.is_2d else (recovery_move, execution['defense_y'])
                     if recovery_xy == (event['target_x_m'], event['target_y_m']):
                         emit('stall_recovery_rejected', target_m=recovery_move, reason=event['reason'])
-                        recovery_move = None
+                        recovery_moves = ()
                 if play:
                     if event['event'] in ('move_rejected', 'camera_timing_skipped'):
                         play.rejected()
@@ -278,46 +280,52 @@ def run_trials(args, policy, execution, camera, profile, settings, controller, e
         if args.continuous_play:
             if goal_sweep:
                 ready = goal_sweep.observe(reading.get('goal_puck_xy_m'), reading['puck_xy_m'], received)
-                if recovery_move is None and goal_sweep.step(ready, controller, now, park_timeout, emit):
+                if not recovery_moves and goal_sweep.step(ready, controller, now, park_timeout, emit):
                     stall = PuckStall()
                     if play:
                         play.reset()
                     continue
             if puck is None and coast.last is not None:
-                if controller and recovery_move is None:
+                if controller and not recovery_moves:
                     controller.discard_unsent_target()
                 coast = PuckCoast(args.tracking_grace_ms/1000.)
                 next_decision = now
                 emit(event='puck_tracking_lost', tracking_age_ms=tracking_age*1000, **video_source())
             if stall:
                 stall.observe(measured_puck, received)
-                if recovery_move is not None:
-                    if not controller.settled_at(recovery_move, now):
+                if recovery_moves:
+                    recovery_move = recovery_moves[0]
+                    settled = controller.settled_at(recovery_move, now)
+                    remaining = recovery_moves[1:]
+                    if not settled or (remaining and not controller.target(remaining[0])):
                         if now - recovery_started >= park_timeout:
                             raise MotionFault('Stall recovery move timed out')
                         continue
+                    recovery_moves = remaining
+                    if remaining:
+                        recovery_started = now
+                        continue
                     recovery_hold_until = now + STALL_RECOVERY_HOLD_S
                     emit('stall_recovery_complete', target_m=recovery_move, hold_s=STALL_RECOVERY_HOLD_S)
-                    recovery_move = None
                 if now < recovery_hold_until:
                     continue
                 reason = stall.reason(received)
                 if shot_start is not None and reason:
                     position = controller.idle_position(now)
                     if position is not None:
-                        target = recovery_target(stall.last_puck, position, execution, controller.workspace,
-                                                 policy.is_2d)
-                        if target is None:
+                        waypoints = recovery_waypoints(stall.last_puck, position, execution, controller.workspace,
+                                                       policy.is_2d)
+                        if not waypoints:
                             stall.handled(reason)
                             emit('stall_recovery_unavailable', reason=reason)
-                        elif controller.target(target):
-                            recovery_move, recovery_started = target, now
+                        elif controller.target(waypoints[0]):
+                            recovery_moves, recovery_started = waypoints, now
                             stall.handled(reason)
                             next_decision = now
                             center_goal_only = False
                             if play:
                                 play.reset()
-                            emit('stall_recovery_queued', reason=reason, target_m=target,
+                            emit('stall_recovery_queued', reason=reason, target_m=waypoints[0], waypoints_m=waypoints,
                                  last_puck_m=stall.last_puck, **video_source())
                     continue
             if puck is None:
