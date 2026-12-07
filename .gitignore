@@ -49,3 +49,5 @@ slurm-*.err
 
 benchmarks/trajectory-benchmark-30s-touchscreen.mp4
 benchmarks/trajectory-benchmark-30s-velocity_model.mp4
+benchmarks/trajectory-benchmark-30s-defense_first.mp4
+benchmarks/trajectory-benchmark-30s-limit-switch.mp4

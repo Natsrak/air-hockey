@@ -125,6 +125,10 @@ review, for example:
 ```
 
 Rerun the importer for that capture to update the report and `episodes.jsonl`.
+When a capture records a limit switch trip, `benchmark-report/limit_trips.csv`
+lists the switch, reported move ID, last measured mallet position and its age,
+commanded target, and planned peak Y when available. The QuickTime export
+labels the recovery and keeps its footage when the camera stays connected.
 A confirmed goal still needs enough footage and telemetry to pass the physics
 comparison. Hardware and tracking faults are listed as diagnostics.
 

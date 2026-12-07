@@ -12,6 +12,11 @@ import tempfile
 import cv2
 import numpy as np
 
+if __package__:
+    from .compare_trajectories import limit_switch_names, trip_switch
+else:
+    from compare_trajectories import limit_switch_names, trip_switch
+
 
 MODEL = (0, 171, 255)
 WIRE = (97, 245, 91)
@@ -112,6 +117,27 @@ def playback(frames, fps):
         previous, last_tick = frame, tick
 
 
+def recovery_timeline(events):
+    names = limit_switch_names(events)
+    by_segment = defaultdict(list)
+    for event in sorted((event for event in events if event.get('video_segment') is not None
+                         and event['event'] in ('trajectory_limit_trip', 'trajectory_video_recovery')),
+                        key=lambda event: event['monotonic_s']):
+        timeline = by_segment[event['video_segment']]
+        if event['event'] == 'trajectory_limit_trip':
+            title = f"Limit recovery | {trip_switch(event, names)}"
+            if event.get('move_id') is not None:
+                title += f" | MOVE {event['move_id']}"
+        elif event['phase'] == 'motion':
+            if timeline and timeline[-1][1]:
+                continue  # Keep the specific limit trip already shown.
+            title = 'Motion recovery'
+        else:
+            title = 'Camera recovery' if event['phase'] == 'camera' else None
+        timeline.append((event['monotonic_s'], title))
+    return by_segment
+
+
 def project(matrix, points):
     homogeneous = np.column_stack((points, np.ones(len(points)))) @ matrix.T
     if np.any(np.abs(homogeneous[:, 2]) < 1e-9):
@@ -183,6 +209,11 @@ def draw(image, layout, frame_label, decision_label=None, overlay=None):
         label(text, x, y, font_scale=name_scale)
     if decision_label is None:
         return output
+    if overlay is None:
+        width = cv2.getTextSize(decision_label, FONT, scale, 1)[0][0]
+        title_scale = scale * min(1., max(1, image.shape[1] - 22) / width)
+        label(decision_label, 10, 47, MODEL, title_scale)
+        return output
     label(decision_label, 10, 47)
     paths, markers = overlay
     canvas = output[:frame_height]
@@ -209,6 +240,8 @@ def render(directory, output, speed, events, comparisons):
     frames = read_index(directory)
     calibrations, changes, missing = align(directory, events, comparisons, frames, metadata['capture_id'])
     indices = {segment: [key for key, _ in entries] for segment, entries in changes.items()}
+    recovery = recovery_timeline(events)
+    recovery_times = {segment: [stamp for stamp, _ in entries] for segment, entries in recovery.items()}
     decisions = {item.decision['decision_id']: item for item in comparisons}
     model = next((event['model'] for event in events if event.get('event') == 'ready'
                   and isinstance(event.get('model'), str) and event['model']), '')
@@ -239,9 +272,15 @@ def render(directory, output, speed, events, comparisons):
             return gap, False
         frame_label = (f'Segment {frame.segment}  |  frame {frame.number}  |  '
                        f'{frame.received_s - frames[0].received_s:.3f} s')
+        recovery_index = bisect_right(recovery_times.get(frame.segment, ()), frame.received_s) - 1
+        resumed_at = None
+        if recovery_index >= 0:
+            resumed_at, status = recovery[frame.segment][recovery_index]
+            if status is not None:
+                return draw(image, layout, frame_label, status), True
         index = bisect_right(indices.get(frame.segment, ()), frame.number) - 1
         item = changes[frame.segment][index][1] if index >= 0 else None
-        if item is None:
+        if item is None or (resumed_at is not None and item.decision['monotonic_s'] < resumed_at):
             return draw(image, layout, frame_label), True
         title, overlay = drawing_for(frame.segment, item.decision['decision_id'])
         return draw(image, layout, frame_label, title, overlay), True

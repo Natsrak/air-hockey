@@ -1,5 +1,5 @@
 // Shared, hardware-independent policy. A normal switch edge cancels the move;
-// recovery attempts HOME once and never automatically parks or retries a fault.
+// recovery tries one bounded backoff and pauses if the inputs conflict.
 #pragma once
 #include <stdint.h>
 #include "movement_config_generated.h"
@@ -73,6 +73,9 @@ struct InputSettle {
 };
 inline bool shouldRecover(bool alreadyRecovering, bool recoveryFailed, uint32_t faults) {
   return !alreadyRecovering && !recoveryFailed && faults == 0;
+}
+inline bool matchesBackoffEndpoint(uint32_t trip, uint32_t inputs, uint32_t endpoint) {
+  return trip && !((trip | inputs) & ~endpoint);
 }
 inline bool blocksPulse(uint32_t trip, uint32_t homeEdges, bool homing) {
   return trip != 0 || (homing && homeEdges != 0);

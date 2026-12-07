@@ -16,7 +16,7 @@ def send(port, packet):
 
 
 class LimitSwitchRecovery(RuntimeError):
-    """Firmware stopped the move and owns the bounded home-only recovery."""
+    """Firmware stopped the move and owns the bounded limit recovery."""
 
 
 class CommandRejected(RuntimeError):

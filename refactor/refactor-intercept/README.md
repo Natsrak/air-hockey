@@ -27,6 +27,8 @@ Set `PADDLE_ONLY="true"` in the launcher for paddle reports, a short READY line,
 
 In visible mode, `visible_return_y_mm: null` uses the measured rink midpoint (674.37 mm with the bundled measurements). To move only the return line, enter a Y coordinate in millimeters. If the puck disappears during an active visible-mode trial with a 2D model, the runner can request one bounded forward search in +Y after the tracking grace period. The default is up to 25 mm over one second, from fresh idle telemetry and inside the configured motion workspace. Policy control resumes when the puck is reliably measured again and the next policy move can replace the search. If the search ends without a detection, the runner returns to center. Set `occlusion_search_mm` to 0 to disable it.
 
+For live 2D policies, the runner automatically caps commanded Y at the Pico’s upper Y limit when it is below the model’s trained ceiling. The model keeps its trained observation and action scaling.
+
 Set `min_motion_y_mm` to add a lower Y boundary during 2D policy operation. For example, 66 keeps targets and planned paths at or beyond the 66 mm parking line, including approach and braking. The runner raises its parking target if the configured floor is higher than the model’s parking Y. Physical HOME and the initial park from HOME use the measured firmware workspace. The Pico must report `move_y_floor: true` in CONFIG when the option is enabled. Use `null` to disable the extra floor.
 
 For a timing experiment, set `CAMERA_INTERCEPT_TIMING="true"` in the launcher or `camera_intercept_timing: true` in interception JSON. It requires `crossing` mode and a 2D model without its own timing output. The host assumes straight, constant-speed puck motion and predicts first contact at the model’s target using its trained contact radius. It sends the remaining time at serial dispatch, subtracting `camera_timing_lead_ms` (5 ms default) as an adjustable USB allowance. It skips targets with no measured puck, no predicted contact, or less than 20 ms remaining. Infeasible timed moves follow the existing planner rejection path. Parking and centering remain untimed. Set `PADDLE_ONLY="false"` and `PRINT_DECISIONS="true"` to see predicted contact times, skips, and accepted MOVE durations.
@@ -97,9 +99,13 @@ python3 tools/compare_trajectories.py trajectory-run.jsonl --output-dir trajecto
 Open `trajectory-report/overlays.mp4` in a video player. Omit `--video-speed`
 for real-time playback. The replay puts the eventual planner response on the
 camera frame that produced the decision, so you can compare it with the
-visible paddle. Preempted paths show the full committed plan. Return
-to center and camera recovery clear the previous overlays. The exporter
-reports missing source frames and shows gaps in the recording.
+visible paddle. Preempted paths show the full committed plan. A motion fault
+clears the path while the camera continues recording recovery. Limit trips
+show the switch and any move ID reported by the Pico. The optional
+`limit_trips.csv` lists trip times, the last measured position and its age,
+and the commanded target and peak Y when the move has a recorded plan.
+Return to center also clears the paths. Camera outages appear as gaps, with
+a fresh calibration when capture resumes.
 
 ## Deterministic controller
 

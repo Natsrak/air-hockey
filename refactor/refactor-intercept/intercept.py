@@ -57,8 +57,8 @@ def read_frame(camera, divisor):
 
 def verify_workspace(meta, workspace):
     if meta.get('interface') == 'interception_2d_v3' or meta.get('action_size') in (2, 4, 5):
-        if workspace['ymin'] > meta['y_min']*1000+.1 or workspace['ymax'] < meta['y_max']*1000-.1:
-            raise ValueError('Firmware workspace does not contain trained XY bounds')
+        if workspace['ymin'] > meta['y_min']*1000+.1:
+            raise ValueError('Firmware minimum Y is above the trained workspace')
     if (workspace['xmin'] > meta['x_min']*1000+.1
             or workspace['xmax'] < meta['x_max']*1000-.1
             or not workspace['xmin'] <= (meta['x_min']+meta['x_max'])*500 <= workspace['xmax']
@@ -68,10 +68,14 @@ def verify_workspace(meta, workspace):
 
 def runtime_limits(meta, workspace, clamp=False):
     """Keep model metadata intact; constrain only execution to the intersection."""
+    is_2d = meta.get('interface') == 'interception_2d_v3' or meta.get('action_size') in (2, 4, 5)
     if not clamp:
         verify_workspace(meta, workspace)
-        return dict(meta)
-    if meta.get('interface') != 'interception_2d_v3' and meta.get('action_size') not in (2, 4, 5):
+        limits = dict(meta)
+        if is_2d:
+            limits['y_max'] = min(limits['y_max'], workspace['ymax']/1000)
+        return limits
+    if not is_2d:
         raise ValueError('Workspace clamping requires a 2D policy')
     result = dict(meta)
     for axis in ('x', 'y'):
@@ -180,6 +184,8 @@ def run_trials(args, policy, execution, camera, profile, settings, controller, e
             check_rehome_request(args)
             controller.heartbeat()
         frame = read_frame(camera, args.downsample)
+        if video_segment is not None and camera.received >= deadline:
+            break
         check_rehome_request(args)
         if score:
             score.tick(time.monotonic())
@@ -459,7 +465,8 @@ def run_trials(args, policy, execution, camera, profile, settings, controller, e
                                      model_velocity_m_s=target[2:4] if policy.velocity_mode else None,
                                      model_duration_s=target[4] if policy.timed_mode else None,
                                      **video_source())
-                    if args.clamp_to_workspace or 'min_motion_y_mm' in execution:
+                    if (args.clamp_to_workspace or 'min_motion_y_mm' in execution
+                            or (policy.is_2d and execution['y_max'] < m['y_max'])):
                         target = constrain_target(target, execution)
                     if time.monotonic()-received > camera.max_age_s:
                         if trace:
@@ -1002,9 +1009,29 @@ def run(args, policy, vision_cfg, motors, home_cfg, limits, emit, score_journal=
     model_sha = hashlib.sha256(args.model.read_bytes()).hexdigest() if args.model else None
     score = None
     recorder = None
+    deadline = math.inf
     decision_ids = count(1) if args.trace_trajectories else None
     generations = count(1)
     video_segments = count(1)
+    segment = None
+
+    def start_video_segment():
+        number = next(video_segments)
+        emit('trajectory_video_segment', video_segment=number,
+             pixel_to_table_mm=np.asarray(profile['matrix']).tolist())
+
+        def record_frame(frame, received, packet):
+            if received < deadline:
+                recorder.offer(number, frame, received, packet)
+
+        camera.set_packet_sink(record_frame)
+        return number
+
+    def emit_controller_event(event, **fields):
+        if event == 'trajectory_limit_trip' and segment is not None:
+            fields['video_segment'] = segment
+        emit(event, **fields)
+
     try:
         if decision_ids is not None:
             emit('trajectory_trace_started', version=1)
@@ -1040,7 +1067,6 @@ def run(args, policy, vision_cfg, motors, home_cfg, limits, emit, score_journal=
                 client, workspace, home_cfg, lambda reply: emit('home_status', reply=reply)
             ))
         profile = calibration(camera, vision_cfg, args, emit)
-        deadline = math.inf
         if client:
             if args.scoreboard_game:
                 update = sync_scoreboard(client, firmware, emit, score_journal)
@@ -1066,26 +1092,23 @@ def run(args, policy, vision_cfg, motors, home_cfg, limits, emit, score_journal=
             emit('manual_rehome_available')
         if args.seconds:
             deadline = time.monotonic() + args.seconds
+        if recorder is not None:
+            segment = start_video_segment()
         while time.monotonic() < deadline:
             try:
                 check_rehome_request(args)
-                segment = None
-                if recorder is not None:
-                    segment = next(video_segments)
-                    emit('trajectory_video_segment', video_segment=segment,
-                         pixel_to_table_mm=np.asarray(profile['matrix']).tolist())
-                    camera.set_packet_sink(lambda frame, received, packet:
-                                           recorder.offer(segment, frame, received, packet))
-                try:
-                    run_trials(args, policy, execution, camera, profile, vision_cfg, controller, emit,
-                               deadline, motors['park_timeout_s'], score=score,
-                               watchdog_s=motors['watchdog_ms']/1000, decision_ids=decision_ids,
-                               video_segment=segment)
-                finally:
-                    if recorder is not None:
-                        camera.set_packet_sink(None)
+                run_trials(args, policy, execution, camera, profile, vision_cfg, controller, emit_controller_event,
+                           deadline, motors['park_timeout_s'], score=score,
+                           watchdog_s=motors['watchdog_ms']/1000, decision_ids=decision_ids,
+                           video_segment=segment)
                 break
             except (CameraFault, MotionFault) as error:
+                camera_fault = isinstance(error, CameraFault)
+                if segment is not None:
+                    emit('trajectory_video_recovery', phase='camera' if camera_fault else 'motion',
+                         monotonic_s=time.monotonic(), video_segment=segment)
+                    if camera_fault:
+                        camera.set_packet_sink(None)
                 if score:
                     score.finish(valid=False)
                 emit('trial_aborted', reason=str(error))
@@ -1098,7 +1121,7 @@ def run(args, policy, vision_cfg, motors, home_cfg, limits, emit, score_journal=
                         previous_uptime_ms = controller.state.get('t_ms')
                         previous_received_at = controller.state_at
                         for event in controller.drain_events():
-                            emit(**event)
+                            emit_controller_event(**event)
                         if controller.game_over:
                             break  # The worker's STOP result is handled during cleanup.
                         controller = None
@@ -1139,15 +1162,25 @@ def run(args, policy, vision_cfg, motors, home_cfg, limits, emit, score_journal=
                             prepare_recovery(client, workspace, motors)
                             movement.set_motion_limits(client, limits, workspace, motors)
                             emit('pico_usb_restored')
-                    if isinstance(error, CameraFault):
+                    if not camera_fault:
+                        try:
+                            check_camera(camera, args)
+                        except CameraFault:
+                            camera_fault = True
+                            if segment is not None:
+                                camera.set_packet_sink(None)
+                    if camera_fault:
                         camera.close()
                         if camera.cap is not None:
                             raise RuntimeError('Camera native read is still blocked')
                         camera = new_camera(vision_cfg)
                         camera.open()
                         profile = calibration(camera, vision_cfg, args, emit)
-                    else:
-                        check_camera(camera, args)
+                        if recorder is not None:
+                            camera_ready_at = time.monotonic()
+                            segment = start_video_segment()
+                            emit('trajectory_video_recovery', phase='camera',
+                                 monotonic_s=camera_ready_at, video_segment=segment)
                     if time.monotonic() >= deadline:
                         break
                     if client:
@@ -1181,6 +1214,9 @@ def run(args, policy, vision_cfg, motors, home_cfg, limits, emit, score_journal=
                         controller.start()
                     if requested_home:
                         emit('manual_rehome_complete')
+                    if segment is not None:
+                        emit('trajectory_video_recovery', phase='resumed',
+                             monotonic_s=time.monotonic(), video_segment=segment)
                     emit('ready_for_next_trial', recovered_from=str(error))
                 except Exception as recovery_error:
                     paused(emit, recovery_error,
@@ -1190,10 +1226,12 @@ def run(args, policy, vision_cfg, motors, home_cfg, limits, emit, score_journal=
         raise
     finally:
         try:
+            if segment is not None:
+                camera.set_packet_sink(None)
             if controller:
                 controller.close(force=aborted)
                 for event in controller.drain_events():
-                    emit(**event)
+                    emit_controller_event(**event)
                 if controller.game_over:
                     if controller.error:
                         raise MotionFault(controller.error)

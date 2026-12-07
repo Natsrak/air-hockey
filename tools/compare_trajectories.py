@@ -19,6 +19,24 @@ queue_delay_ms pico_handoff_ms pico_receipt_to_arrival_ms braking_ms
 model_target_error_mm wire_target_error_mm model_velocity_error_mm_s model_duration_error_ms
 """.split()
 
+LIMIT_TRIP_FIELDS = """
+monotonic_s video_segment connection_generation switch switch_mask move_id decision_id
+mallet_x_mm mallet_y_mm mallet_age_ms target_x_mm target_y_mm planned_peak_y_mm
+""".split()
+
+
+def trip_switch(event, names):
+    mask = event.get('switch_mask')
+    if type(mask) is int and mask > 0:
+        return ', '.join(names.get(pin, f'GPIO {pin}') for pin in range(mask.bit_length()) if mask & (1 << pin))
+    return event.get('switch') or 'unknown switch'
+
+
+def limit_switch_names(events):
+    return {switch['gpio']: switch['name']
+            for event in events if event.get('event') == 'firmware_config'
+            for switch in (event.get('switches') or {}).get('switches', ())}
+
 
 @dataclass
 class Plan:
@@ -73,6 +91,24 @@ class Plan:
         position = (ax + t*(bx + t*(cx + t*dx)), ay + t*(by + t*(cy + t*dy)))
         velocity = (bx + t*(2*cx + 3*t*dx), by + t*(2*cy + 3*t*dy))
         return position, velocity
+
+    def peak_y_mm(self):
+        peak = self.pieces[-1][3]
+        for start, end, _, y, _, vy, _, cy, _, dy in self.pieces[:-1]:
+            duration = end - start
+            times = [0., duration]
+            if dy:
+                discriminant = cy**2 - 3*dy*vy
+                if discriminant >= 0:
+                    root = math.sqrt(discriminant)
+                    numerator = -cy - math.copysign(root, cy)
+                    times.append(numerator / (3*dy))
+                    if numerator:
+                        times.append(vy / numerator)
+            elif cy:
+                times.append(-vy / (2*cy))
+            peak = max(peak, *(y + t*(vy + t*(cy + t*dy)) for t in times if 0 <= t <= duration))
+        return peak
 
 
 @dataclass
@@ -222,6 +258,28 @@ def compare(path, events=None):
     return list(decisions.values())
 
 
+def write_limit_trips(output_dir, events, comparisons):
+    trips = [event for event in events if event.get('event') == 'trajectory_limit_trip']
+    if not trips:
+        return
+    names = limit_switch_names(events)
+    moves = {(item.dispatch['connection_generation'], item.dispatch['move_id']): item
+             for item in comparisons if item.dispatch}
+    with (output_dir / 'limit_trips.csv').open('w', encoding='utf-8', newline='') as stream:
+        writer = csv.DictWriter(stream, fieldnames=LIMIT_TRIP_FIELDS)
+        writer.writeheader()
+        for trip in trips:
+            row = {key: trip.get(key) for key in LIMIT_TRIP_FIELDS}
+            row['switch'] = trip_switch(trip, names)
+            item = moves.get((trip.get('connection_generation'), trip.get('move_id')))
+            if item is not None:
+                packet = item.dispatch['packet']
+                row.update(decision_id=item.decision['decision_id'],
+                           target_x_mm=packet.get('x_mm'), target_y_mm=packet.get('y_mm'),
+                           planned_peak_y_mm=item.plan.peak_y_mm() if item.plan else None)
+            writer.writerow(row)
+
+
 def plot(comparison, path):
     from matplotlib.backends.backend_agg import FigureCanvasAgg
     from matplotlib.figure import Figure
@@ -284,7 +342,7 @@ def main(argv=None):
     if args.video_speed is not None and (not args.video_capture or not 0 < args.video_speed <= 1):
         parser.error('--video-speed requires --video-capture and a playback rate above 0 and at most 1')
     try:
-        events = list(read_events(args.capture)) if args.video_capture else None
+        events = list(read_events(args.capture))
         comparisons = compare(args.capture, events)
         by_id = {item.decision['decision_id']: item for item in comparisons}
         if args.plot_decision:
@@ -302,6 +360,7 @@ def main(argv=None):
             writer = csv.DictWriter(stream, fieldnames=CSV_FIELDS)
             writer.writeheader()
             writer.writerows(item.row() for item in comparisons)
+        write_limit_trips(args.output_dir, events, comparisons)
         for item in selected:
             plot(item, args.output_dir / f"decision-{item.decision['decision_id']}.png")
         if args.video_capture:

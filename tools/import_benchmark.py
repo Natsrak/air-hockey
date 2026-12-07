@@ -1,5 +1,6 @@
 """Download a Jetson benchmark and export a QuickTime video and PPO episodes."""
 import argparse
+from bisect import bisect_right
 from collections import defaultdict
 import json
 from pathlib import Path
@@ -104,9 +105,14 @@ def track_puck(video, meta, events, frames):
     length = ready["vision_settings"]["table"]["length_mm"] / 1000
     calibrations = {e["video_segment"]: vision.tracking_matrix(e["pixel_to_table_mm"], 2)
                     for e in events if e["event"] == "trajectory_video_segment"}
+    recovery = overlay.recovery_timeline(events)
+    recovery_times = {segment: [stamp for stamp, _ in phases] for segment, phases in recovery.items()}
     tracks = defaultdict(list)
     with (video / "frames.mjpg").open("rb") as source:
         for frame in frames:
+            phase = bisect_right(recovery_times.get(frame.segment, ()), frame.received_s) - 1
+            if phase >= 0 and recovery[frame.segment][phase][1] is not None:
+                continue
             source.seek(frame.offset)
             image = cv2.imdecode(np.frombuffer(source.read(frame.nbytes), np.uint8), cv2.IMREAD_REDUCED_COLOR_2)
             if image is None or image.shape[:2] != (meta["height"] // 2, meta["width"] // 2):
@@ -117,7 +123,7 @@ def track_puck(video, meta, events, frames):
             points = vision.project(calibrations[frame.segment], [circle[0] for circle in circles]) / 1000
             plausible = [point for point in points if 0 <= point[0] <= width and -.10 <= point[1] <= length]
             if len(plausible) == 1:
-                tracks[frame.segment].append((frame, plausible[0]))
+                tracks[frame.segment, phase].append((frame, plausible[0]))
     return ready, tracks
 
 
@@ -277,7 +283,7 @@ def review_capture(video, meta, events, frames, labels):
     goals = [e for e in events if e["event"] == "scoreboard" and e.get("kind") == "goal"
              and e.get("side") == "opponent" and e.get("monotonic_s") is not None]
     candidates = []
-    for segment, track in tracks.items():
+    for (segment, _), track in tracks.items():
         for i in range(1, len(track)):
             frame, xy = track[i]
             previous_frame, previous = track[i - 1]
@@ -362,6 +368,7 @@ def process(capture, benchmark_dir, open_video=False):
     if not isinstance(labels, dict) or any(value not in ("goal", "reject") for value in labels.values()):
         raise ValueError('labels.json must map review IDs to "goal" or "reject"')
     comparisons = comparison.compare(capture / "trajectory.jsonl", events)
+    comparison.write_limit_trips(report, events, comparisons)
     benchmark_dir.mkdir(parents=True, exist_ok=True)
     identity = re.sub(r"[^A-Za-z0-9_-]", "_", capture.name.removeprefix("trajectory-capture."))
     mp4 = benchmark_dir / f"trajectory-benchmark-{identity}-{meta['capture_id'][:8]}.mp4"

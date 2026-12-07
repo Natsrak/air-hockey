@@ -121,11 +121,10 @@ Vec2 stepsToXY(int32_t a, int32_t b) {
 }
 
 static int backoffAxis(uint32_t trip, uint32_t inputs) {
-  if (!(trip & inputs)) return -1;
   for (int i=0;i<2;++i) {
     const auto &axis=home_settings::AXES[i];
     const uint32_t mask=(trip & axis.referenceMask)?axis.referenceMask:axis.oppositeMask;
-    if (!((trip | inputs) & ~mask)) return i;
+    if (limit_safety::matchesBackoffEndpoint(trip,inputs,mask)) return i;
   }
   return -1;
 }
@@ -337,7 +336,7 @@ static bool processHoming(uint64_t now,Vec2 *velocity,uint32_t *blockMask) {
       int axis=backoffAxis(limitTrip,homeInitialContacts);
       if (axis<0) { finishHome("limit_backoff_reference_changed"); return true; }
       homeAxisIndex=axis;
-      backoffContact=homeInitialContacts;
+      backoffContact=limitTrip;
     }
     homeActive=true; limitTrip=0;
     homeIrqEdges=0;
@@ -369,7 +368,7 @@ static bool processHoming(uint64_t now,Vec2 *velocity,uint32_t *blockMask) {
   uint32_t contact=clearingHomeInputs && backingOffOpposite?h.oppositeMask:h.referenceMask;
   uint32_t allowed=clearingHomeInputs?homeInitialContacts:contact;
   if (limitBackoffOnly) {
-    allowed=homeInitialContacts;
+    allowed=homeInitialContacts|backoffContact;
   } else if (clearingHomeInputs && homeAxis.phase()!=homing::Phase::Idle) {
     allowed &= ~(h.referenceMask|h.oppositeMask);
     allowed |= contact;
@@ -399,9 +398,10 @@ static bool processHoming(uint64_t now,Vec2 *velocity,uint32_t *blockMask) {
     return true;
   }
   if (clearingHomeInputs && homeAxis.phase()==homing::Phase::Idle) {
-    if (limitBackoffOnly && inputs!=backoffContact) finishHome("limit_backoff_reference_changed");
-    else if (!(inputs&(h.referenceMask|h.oppositeMask))) advanceBackoff(now);
-    else if (!beginBackoff(now,inputs)) finishHome("invalid_home_config");
+    if (limitBackoffOnly && backoffAxis(backoffContact,inputs)!=homeAxisIndex)
+      finishHome("limit_backoff_reference_changed");
+    else if (!limitBackoffOnly && !(inputs&(h.referenceMask|h.oppositeMask))) advanceBackoff(now);
+    else if (!beginBackoff(now,limitBackoffOnly?backoffContact:inputs)) finishHome("invalid_home_config");
     else publishHome(HomeStatus::Running);
     return true;
   }

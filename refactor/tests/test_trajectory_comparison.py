@@ -168,13 +168,14 @@ def test_video_playback_keeps_source_frames_despite_capture_jitter():
     assert list(playback(frames, 40)) == [*frames[:3], None, frames[3]]
 
 
-@pytest.mark.parametrize(('model_name', 'extra_height'), [
-    (None, 0),
-    ('puck.npz', 0),
-    ('xy_selfplay_seed402_task047_step000196608.npz', 24),
+@pytest.mark.parametrize(('model_name', 'extra_height', 'limit_trip'), [
+    (None, 0, False),
+    ('puck.npz', 0, False),
+    ('xy_selfplay_seed402_task047_step000196608.npz', 24, False),
+    (None, 0, True),
 ])
 def test_export_camera_video_with_clear_gap_and_segment_restart(
-    tmp_path, pico_plan, capsys, monkeypatch, model_name, extra_height,
+    tmp_path, pico_plan, capsys, monkeypatch, model_name, extra_height, limit_trip,
 ):
     cv2 = pytest.importorskip('cv2')
     pytest.importorskip('matplotlib')
@@ -183,11 +184,14 @@ def test_export_camera_video_with_clear_gap_and_segment_restart(
     from tools.trajectory_video_overlay import PANEL_HEIGHT, align, read_index
 
     labels = []
+    recovery_labels = []
     put_text = cv2.putText
 
     def record_text(image, text, position, *args):
         if text.startswith('Policy: '):
             labels.append((text, position))
+        if text.startswith('Limit recovery'):
+            recovery_labels.append(text)
         return put_text(image, text, position, *args)
 
     monkeypatch.setattr(cv2, 'putText', record_text)
@@ -200,10 +204,13 @@ def test_export_camera_video_with_clear_gap_and_segment_restart(
     success, jpeg = cv2.imencode('.jpg', image)
     assert success
     payload = jpeg.tobytes()
+    stamps = [(1, 1, 10.), (1, 2, 10.125), (2, 1, 10.5), (2, 2, 10.625)]
+    if limit_trip:
+        stamps.insert(2, (1, 3, 10.25))  # Real footage after play resumes, before a new decision.
     with (camera / 'frames.mjpg').open('wb') as raw, (camera / 'frames.csv').open('w', newline='') as index:
         writer = csv.writer(index)
         writer.writerow(('segment', 'frame', 'monotonic_s', 'offset', 'nbytes'))
-        for segment, frame, stamp in ((1, 1, 10.), (1, 2, 10.125), (2, 1, 10.5), (2, 2, 10.625)):
+        for segment, frame, stamp in stamps:
             writer.writerow((segment, frame, stamp, raw.tell(), len(payload)))
             raw.write(payload)
 
@@ -220,11 +227,21 @@ def test_export_camera_video_with_clear_gap_and_segment_restart(
         lifecycle('trajectory_dispatch', 1, monotonic_s=10.005, packet=packet),
         lifecycle('trajectory_reply', 1, reply=dict(id=7, status='ACCEPTED', t_ms=504., trajectory=trace)),
         lifecycle('trajectory_reply', 1, reply=dict(id=7, status='PREEMPTED')),
-        dict(event='trial_complete', video_segment=1, video_frame=2),
-        decision(2, video_segment=1, video_frame=3, timing_skipped='contact_too_soon'),
+        decision(2, video_segment=1, video_frame=4, timing_skipped='contact_too_soon'),
         segment(2, -80),
         decision(3, video_segment=2, video_frame=1, timing_skipped='contact_too_soon'),
     ]
+    if limit_trip:
+        events.extend([
+            dict(event='firmware_config', switches={'switches': [{'gpio': 13, 'name': 'top_right'}]}),
+            dict(event='trajectory_limit_trip', video_segment=1, monotonic_s=10.05,
+                 connection_generation=1, switch_mask=1 << 13, move_id=7,
+                 mallet_x_mm=101, mallet_y_mm=249, mallet_age_ms=12),
+            dict(event='trajectory_video_recovery', video_segment=1, monotonic_s=10.06, phase='motion'),
+            dict(event='trajectory_video_recovery', video_segment=1, monotonic_s=10.17, phase='resumed'),
+        ])
+    else:
+        events.append(dict(event='trial_complete', video_segment=1, video_frame=2))
     capture = make_capture(tmp_path, events)
     output = tmp_path / 'report'
     assert main([str(capture), '--output-dir', str(output), '--video-capture', str(camera),
@@ -255,6 +272,16 @@ def test_export_camera_video_with_clear_gap_and_segment_restart(
     assert decoded[3][:240].max() < 10
     assert decoded[4][149:171, 140:160, 2].max() > 160
     assert decoded[4][149:171, 100:120, 2].max() < 55
+    if limit_trip:
+        assert recovery_labels == ['Limit recovery | top_right | MOVE 7']
+        assert decoded[1][100, 100].mean() > 25  # The recovery frame still shows the rink.
+        assert 25 < decoded[2][:240].max() < 55  # Resumed footage has no stale path.
+        with (output / 'limit_trips.csv').open() as stream:
+            trip, = csv.DictReader(stream)
+        assert (trip['switch'], trip['move_id'], trip['decision_id']) == ('top_right', '7', '1')
+        assert float(trip['target_y_mm']) == 320.
+        assert float(trip['planned_peak_y_mm']) == pytest.approx(Plan.decode(trace).evaluate(99)[0][1])
+        return
     with pytest.raises(ValueError, match='does not belong'):
         align(camera, events, compare(capture), read_index(camera), 'another-run')
 
@@ -270,3 +297,9 @@ def test_export_camera_video_with_clear_gap_and_segment_restart(
     assert main([str(capture), '--output-dir', str(interrupted), '--video-capture', str(camera)]) == 0
     assert '2 missing decision source frames' in capsys.readouterr().out
     assert (interrupted / 'overlays.mp4').is_file()
+
+
+def test_peak_y_includes_an_interior_extremum():
+    plan = Plan(0, 0, [(0., 2., 0., 1., 0., 3., 0., 0., 0., -1.),
+                       (2., 1e30, 0., -1., 0., 0., 0., 0., 0., 0.)])
+    assert plan.peak_y_mm() == pytest.approx(3.)

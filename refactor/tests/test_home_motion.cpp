@@ -2,6 +2,7 @@
 #include <cassert>
 #include <cmath>
 #include <cstdint>
+#include <string_view>
 
 uint32_t fakeLevels=0;
 unsigned fakePulses=100, fakePulsesAtTrip=0, fakeTripPin=0;
@@ -71,7 +72,8 @@ static void homeFrom(Vec2 p, bool noise) {
   }
   assert(false && "HOME did not finish");
 }
-static void backOffFrom(Vec2 point, uint32_t mask, bool xAxis, int away) {
+static void backOffFrom(Vec2 point, uint32_t mask, bool xAxis, int away,
+                        bool expectOutsideWorkspace=false) {
   setPosition(point);
   for (unsigned i=0;i<30;++i) {
     sampleSwitches();
@@ -82,8 +84,15 @@ static void backOffFrom(Vec2 point, uint32_t mask, bool xAxis, int away) {
   for (unsigned i=0;i<2000;++i) {
     sampleSwitches();
     motionCore1Loop();
-    if (motionHomeSnapshot().status==HomeStatus::Done) break;
-    assert(motionHomeSnapshot().status!=HomeStatus::Error);
+    auto status=motionHomeSnapshot().status;
+    if (status==HomeStatus::Done || status==HomeStatus::Error) break;
+  }
+  if (expectOutsideWorkspace) {
+    auto h=motionHomeSnapshot();
+    assert(h.status==HomeStatus::Error);
+    assert(std::string_view(h.error)=="limit_backoff_outside_workspace");
+    assert(!motionSwitchInputs() && countedPosition().y<point.y);
+    return;
   }
   assert(motionHomeSnapshot().status==HomeStatus::Done);
   assert(!motionSwitchInputs() && !motionLimitTrip());
@@ -94,6 +103,31 @@ static void backOffFrom(Vec2 point, uint32_t mask, bool xAxis, int away) {
                : end.x==point.x && away*(end.y-point.y)>0);
 }
 
+static void backoffAfterRelease(uint32_t trip, float y, int direction) {
+  setPosition({300,y});
+  const auto start=countedPosition();
+  assert(!motionSwitchInputs());
+  limitTrip=trip;
+  assert(motionCanBackOffLimit(trip,0));
+  assert(!motionCanBackOffLimit(trip,XP));
+  assert(motionHomeStart(true));
+  for (unsigned i=0;i<5000;++i) {
+    auto h=motionHomeSnapshot();
+    const auto p=countedPosition();
+    assert(std::abs(p.x-start.x)<.1f);
+    assert((p.y-start.y)*direction>=-.05f);
+    assert(h.status!=HomeStatus::Error);
+    if (h.status==HomeStatus::Done) {
+      assert(std::abs((p.y-start.y)*direction-5)<.15f);
+      assert(!motionSwitchInputs());
+      return;
+    }
+    sampleSwitches();
+    motionCore1Loop();
+  }
+  assert(false && "Limit backoff did not finish");
+}
+
 int main() {
   motionCore1Setup();
   homeFrom({home_settings::XMIN-1,200},true);
@@ -101,6 +135,11 @@ int main() {
   homeFrom({300,home_settings::YMIN-1},false);
   homeFrom({300,frontSwitchMm+1},false);
   homeFrom({home_settings::XMAX+1,home_settings::YMIN-1},false);
+
+  backoffAfterRelease(YM,home_settings::YMIN+1,1);
+  backoffAfterRelease(YP,home_settings::YMAX-1,-1);
+  assert(!motionCanBackOffLimit(YM|YP,0));
+  assert(!motionCanBackOffLimit(0,0));
 
   setPosition({300,200});
   assert(motionHomeStart());
@@ -129,7 +168,8 @@ int main() {
   homeFrom({300,200},false);
   backOffFrom({home_settings::XMIN-1,200},XM,true,1);
   backOffFrom({home_settings::XMAX+1,200},XP,true,-1);
-  backOffFrom({300,frontSwitchMm+1},YP,false,-1);
+  // Five millimetres of backoff from the physical +Y switch cannot reach the new ceiling.
+  backOffFrom({300,frontSwitchMm+1},YP,false,-1,true);
   backOffFrom({300,home_settings::YMIN-1},YM,false,1);
   rearSwitches=YM2;
   backOffFrom({300,home_settings::YMIN-1},YM2,false,1);

@@ -154,7 +154,7 @@
     "xmin": 54.864,
     "xmax": 608.076,
     "ymin": 55.245,
-    "ymax": 634.445
+    "ymax": 629.445
   },
   "mechanical_clearance_notes": "Fill in whether X or Y must home first, obstacles, and whether both endpoints should be measured. GPIO entries are Pico GP numbers, not physical header pin numbers.",
   "notes": [

@@ -466,6 +466,58 @@ class PipelineTests(unittest.TestCase):
         self.assertEqual(peer.sent[-1]['min_y_mm'], 66)
         self.assertAlmostEqual(peer.sent[-1]['y_mm'], 66)
 
+    def test_lower_firmware_y_ceiling_clamps_default_launch(self):
+        args = ['intercept.py', '--execute', '--trigger-mode', 'continuous', '--seconds', '.4']
+        with patch.object(sys, 'argv', args):
+            args = intercept.parse_args()
+        policy, vision, motors, homing = intercept.configure(args)
+        peer = SerialPeer()
+        peer.config['y_max'] = 629.445
+        model_y_max = policy.meta['y_max']
+        self.assertGreater(model_y_max, .629445)
+        with patch.object(policy, 'predict', return_value=[.2, 1.]), \
+                patch.object(intercept.movement, 'connect', return_value=client_with(peer)), \
+                patch.object(intercept, 'new_camera', return_value=SyntheticCamera()):
+            intercept.run(args, policy, vision, motors, homing,
+                          intercept.movement.motion_limits(policy.meta), lambda *a, **kw: None)
+        moves = [packet for packet in peer.sent if packet['cmd'] == 'MOVE']
+        self.assertFalse(args.clamp_to_workspace)
+        self.assertAlmostEqual(max(packet['y_mm'] for packet in moves), 629.445)
+        self.assertEqual(policy.meta['y_max'], model_y_max)
+
+    def test_pico_handles_workspace_rejection_after_boundary_telemetry(self):
+        class BoundaryPeer(SerialPeer):
+            def write(self, data):
+                packet = json.loads(data)
+                if packet['cmd'] == 'MOVE':
+                    self.sent.append(packet)
+                    self.reply(dict(id=packet['id'], status='ERROR', reason='out_of_bounds'))
+                    return len(data)
+                return super().write(data)
+
+        with patch.object(sys, 'argv', ['intercept.py']):
+            args = intercept.parse_args()
+        policy, _, _, _ = intercept.configure(args)
+        workspace = dict(WORKSPACE, ymax=629.445)
+        limits = intercept.runtime_limits(policy.meta, workspace)
+        peer = BoundaryPeer()
+        peer.state.update(y_mm=629.65)
+        client = client_with(peer)
+        worker = Controller(client, limits, STATE, workspace=workspace)
+        worker._receive(peer.state, worker.clock())
+        position, _ = worker.snapshot(worker.clock())
+        self.assertAlmostEqual(position[1], .62965)
+        self.assertEqual(intercept.movement.idle_state(client, workspace)['y_mm'], 629.65)
+        self.assertTrue(worker.target([.3, .6294]))
+        worker._service(worker.clock())
+        worker._receive(json.loads(peer.readline()), worker.clock())
+        event, = worker.drain_events()
+        self.assertEqual((event['event'], event['reason']), ('move_rejected', 'out_of_bounds'))
+        with self.assertRaisesRegex(RuntimeError, 'out_of_bounds'):
+            intercept.movement.move(client, [.3, .6294], workspace, 1.)
+        with self.assertRaisesRegex(RuntimeError, 'Unsafe controller state'):
+            worker._receive(dict(peer.state, homed=False), worker.clock())
+
     def test_match_v4_maps_two_actions_to_xy_motion(self):
         legacy_model = ROOT.parent / 'decision_making/hardware/models/good/good_npz/CAMPAIGN_1/xy_i05_seed202.npz'
         meta = dict(intercept.Policy(legacy_model).meta, interface='match_2d_v4',
@@ -1026,6 +1078,53 @@ class PipelineTests(unittest.TestCase):
                                   intercept.movement.motion_limits(policy.meta), lambda *args, **kwargs: None)
         self.assertFalse(any(packet['cmd'] in ('HOME', 'MOVE') for packet in peer.sent))
 
+    def test_limit_recovery_keeps_recording_on_the_same_camera(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            video = root / 'video'
+            with patch.object(sys, 'argv', ['intercept.py', '--execute', '--trace-trajectories',
+                                           '--record-video', str(video), '--log', str(root / 'log')]):
+                args = intercept.parse_args()
+            policy, vision, motors, homing = intercept.configure(args)
+            peer = SerialPeer(trace=True)
+            camera = SyntheticCamera()
+            events = []
+            prepare = intercept.prepare_recovery
+
+            def recover(*recovery_args):
+                camera.read()
+                camera.read()
+                prepare(*recovery_args)
+
+            def trials(args, policy, execution, camera, profile, settings, controller, emit, *a, **kw):
+                camera.read()
+                if controller.connection_generation == 1:
+                    peer.reply(dict(id=42, status='ERROR', reason='limit_switch', switch='top_right'))
+                    deadline = time.monotonic() + .08
+                    while time.monotonic() < deadline:
+                        controller.check()
+                        time.sleep(.005)
+                    self.fail('The worker did not stop on the simulated limit trip')
+
+            with patch.object(intercept.movement, 'connect', return_value=client_with(peer)), \
+                    patch.object(intercept, 'new_camera', return_value=camera) as open_camera, \
+                    patch.object(intercept, 'run_trials', side_effect=trials), \
+                    patch.object(intercept, 'prepare_recovery', side_effect=recover):
+                intercept.run(args, policy, vision, motors, homing, intercept.movement.motion_limits(policy.meta),
+                              lambda event, **fields: events.append(dict(event=event, **fields)))
+            open_camera.assert_called_once()
+            trip, = [event for event in events if event['event'] == 'trajectory_limit_trip']
+            self.assertEqual((trip['switch'], trip['move_id'], trip['video_segment']), ('top_right', 42, 1))
+            self.assertGreaterEqual(trip['mallet_age_ms'], 0)
+            self.assertGreater(trip['mallet_x_mm'], 0)
+            resumed = next(event['monotonic_s'] for event in events if event.get('phase') == 'resumed')
+            with (video / 'frames.csv').open() as stream:
+                frames = list(csv.DictReader(stream))
+            self.assertEqual({frame['segment'] for frame in frames}, {'1'})
+            timestamps = [float(frame['monotonic_s']) for frame in frames]
+            self.assertGreaterEqual(sum(trip['monotonic_s'] <= stamp < resumed for stamp in timestamps), 2)
+            self.assertGreater(timestamps[-1], resumed)
+
     def test_video_recorder_drops_frames_when_writer_cannot_keep_up(self):
         writing, release = Event(), Event()
 
@@ -1242,12 +1341,16 @@ class PipelineTests(unittest.TestCase):
         controller.target.assert_not_called()
 
     def test_camera_stall_recalibrates_and_rearms_full_pipeline(self):
-        args = ['intercept.py', '--execute', '--trigger-mode', 'continuous', '--seconds', '.65']
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        root = Path(directory.name)
+        args = ['intercept.py', '--execute', '--trigger-mode', 'continuous', '--seconds', '.65',
+                '--trace-trajectories', '--record-video', str(root / 'video'), '--log', str(root / 'log')]
         with patch.object(sys, 'argv', args):
             args = intercept.parse_args()
         policy, vision, motors, homing = intercept.configure(args)
         limits = intercept.movement.motion_limits(policy.meta)
-        peer = SerialPeer()
+        peer = SerialPeer(trace=True)
         client = client_with(peer)
         camera = SyntheticCamera()
         read = camera.read
@@ -1273,6 +1376,11 @@ class PipelineTests(unittest.TestCase):
         self.assertEqual(names.count('shot_started'), 2)
         self.assertEqual(names.count('parked'), 2)
         self.assertEqual(sum(packet['cmd'] == 'HOME' for packet in peer.sent), 1)
+        with (root / 'video' / 'frames.csv').open() as stream:
+            frames = list(csv.DictReader(stream))
+        self.assertEqual({frame['segment'] for frame in frames}, {'1', '2'})
+        self.assertEqual([fields['video_segment'] for event, fields in events
+                          if event == 'trajectory_video_segment'], [1, 2])
 
     def test_bad_config_exits_before_homing_or_stop(self):
         with patch.object(sys, 'argv', ['intercept.py', '--execute']):

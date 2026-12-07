@@ -229,6 +229,8 @@ def disable_stream(client):
 
 
 def idle_state(client, workspace):
+    # The Pico checks travel bounds. Its step position can be slightly outside
+    # the nominal workspace because its planner uses a boundary tolerance.
     state = query(client, 'STATE', 'state')
     if (client.safety_recovery_active or state.get('moving') is not False
             or state.get('homed') is not True or state.get('position_source') != 'switch_homing'
@@ -238,8 +240,7 @@ def idle_state(client, workspace):
         raise RuntimeError(f'Expected idle, switch-homed gantry: {state}')
     for axis in 'xy':
         value = state.get(axis + '_mm')
-        if (type(value) not in (int, float) or not math.isfinite(value)
-                or not workspace[axis + 'min'] - .1 <= value <= workspace[axis + 'max'] + .1):
+        if type(value) not in (int, float) or not math.isfinite(value):
             raise RuntimeError(f'Invalid current {axis.upper()} position: {state}')
         velocity = state.get('v' + axis + '_mm_ms')
         if type(velocity) not in (int, float) or not math.isfinite(velocity) or abs(velocity) > 1e-5:

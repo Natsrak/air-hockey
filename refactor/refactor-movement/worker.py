@@ -56,9 +56,7 @@ def validate_state(state, meta, workspace=None):
         raise RuntimeError('Invalid controller position/velocity')
     x, y = values[0]/1000, values[1]/1000
     if workspace is not None:
-        if not (workspace['xmin']-.1 <= values[0] <= workspace['xmax']+.1
-                and workspace['ymin']-.1 <= values[1] <= workspace['ymax']+.1):
-            raise RuntimeError('Gantry outside firmware workspace')
+        # Use the Pico's fault state for travel limits. Its planner has its own boundary tolerance.
         return (x, y, values[2], values[3])
     if not meta['x_min']-.0001 <= x <= meta['x_max']+.0001 or (not meta['y_min']-.0001 <= y <= meta['y_max']+.0001 if (meta.get('interface') == 'interception_2d_v3' or meta.get('action_size') in (2, 4, 5)) else abs(y-meta['defense_y']) > .002):
         raise RuntimeError('Gantry outside trained defensive segment')
@@ -280,6 +278,18 @@ class Controller:
         if not isinstance(message, dict):
             raise RuntimeError('Expected a serial JSON object')
         self._trace_reply(message)
+        limit_state = message.get('type') == 'state' and message.get('limits')
+        if (message.get('reason') == 'limit_switch' or limit_state
+                or message.get('event') in ('limit_recovery_settling', 'limit_recovery_started')):
+            move_id = message.get('move_id' if limit_state else 'id')
+            self.events.append(dict(
+                event='trajectory_limit_trip', monotonic_s=now,
+                connection_generation=self.connection_generation,
+                switch=message.get('switch'), switch_mask=message.get('limits' if limit_state else 'switch_mask'),
+                move_id=move_id if type(move_id) is int and move_id >= 0 else None,
+                mallet_x_mm=self.state['x_mm'], mallet_y_mm=self.state['y_mm'],
+                mallet_age_ms=max(0., now-self.state_at)*1000,
+            ))
         if (self.client.safety_recovery_active
                 or message.get('event') in ('limit_recovery_complete', 'limit_recovery_failed')):
             self.client.limit_recovery_seen = True

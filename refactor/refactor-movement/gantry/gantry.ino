@@ -296,6 +296,7 @@ static void cmdConfig(long id) {
   d["homing_enabled"] = home_settings::ENABLED;
   d["limit_interrupt"] = home_settings::ENABLED;
   d["limit_recovery"] = "backoff_or_pause";
+  d["limit_backoff_reference"] = "latched_switch";
   d["limit_safety_revision"] = 2;
   d["limit_debounce_us"] = limit_safety::NORMAL_DEBOUNCE_US;
   d["move_y_floor"] = true;
@@ -358,8 +359,9 @@ static void processLimitRecovery() {
   if (settled==limit_safety::Settled::Waiting) return;
   limitRecoveryPending=false;
   lastLimitMask=motionLimitTrip();
+  const uint32_t settledInputs=motionSwitchInputs();
   const bool canBackOff=limitBackoffEligible &&
-      motionCanBackOffLimit(lastLimitMask,motionSwitchInputs());
+      motionCanBackOffLimit(lastLimitMask,settledInputs);
   if (settled==limit_safety::Settled::Ready && canBackOff && !motionFaults() && motionHomeStart(true)) {
     automaticLimitBackoff=true; homeCommandPending=true; homeCommandId=-1;
     recoveryPhase="homing";
@@ -371,7 +373,10 @@ static void processLimitRecovery() {
     lastHomeError=settled==limit_safety::Settled::Timeout?"unstable_switch_inputs":
                   !canBackOff?"ambiguous_limit_reference":"cannot_start_recovery";
     JsonDocument event; event["type"]="safety"; event["event"]="limit_recovery_failed";
-    event["reason"]=lastHomeError; send(event);
+    event["reason"]=lastHomeError;
+    event["switch_mask"]=lastLimitMask;
+    event["settled_switch_mask"]=settledInputs;
+    send(event);
   }
 }
 
