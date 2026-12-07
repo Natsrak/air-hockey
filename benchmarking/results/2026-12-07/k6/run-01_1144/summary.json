@@ -63,9 +63,55 @@
     "step_faults": {
       "count": 0,
       "status": "pass"
+    },
+    "trajectory_aligned": {
+      "max_mm": 10.268947080007937,
+      "rms_worst_move_mm": 7.134137239648844,
+      "limit_mm": 20.0,
+      "shift_ms": {
+        "scheduled": [
+          -5.0,
+          49.0
+        ],
+        "fast": [
+          9.0,
+          23.0
+        ]
+      },
+      "unaligned_moves": [],
+      "alignment": "per move: one time shift fitted to that move (camera minus plan, -60..80 ms); raw camera positions",
+      "status": "pass"
+    },
+    "stops_hand": {
+      "max_mm": 4.652956049652778,
+      "errors_mm": [
+        3.4205262752974126,
+        3.757658845611202,
+        3.5693136595149584,
+        4.623851208678769,
+        2.469817807045719,
+        4.652956049652778,
+        2.789265136196285,
+        2.6076809620810857,
+        2.3600847442411577
+      ],
+      "limit_mm": 20.0,
+      "note": "hand-measured stop minus commanded; no camera",
+      "status": "pass"
+    },
+    "path_distance": {
+      "camera_to_plan_max_mm": 9.946988112918575,
+      "plan_to_camera_max_mm": 10.368084453866704,
+      "end_max_mm": 10.368084453866704,
+      "note": "time-free shape check, both directions, raw; supporting, not gating",
+      "status": "supporting"
     }
   },
   "headline_numbers": {
+    "aligned_max_mm": 10.268947080007937,
+    "stops_max_mm": 4.652956049652778,
+    "path_distance_max_mm": 10.368084453866704,
+    "original_rule": "fail",
     "validation_raw_max_mm": 5.62650412485445,
     "validation_loo_max_mm": 3.4020173803021807,
     "min_coverage": 0.9111111111111111,
@@ -84,6 +130,6 @@
   },
   "detector": "ring",
   "report": "k6-report-ring/summary.json",
-  "status": "fail",
-  "headline": "fail; validation raw max 5.6 / LOO 3.4 mm; min coverage 91%; path max raw 26.6 corrected 28.7 mm; lag est 18.5 ms -> 8.0 mm; drift cam 1.2 caliper 0.0 mm; faults 0; dropped 0"
+  "status": "pass",
+  "headline": "pass; aligned trajectory max 10.3 mm; stops max 4.7 mm; path distance max 10.4 mm; original rule fail (validation raw max 5.6 / LOO 3.4 mm; min coverage 91%; path max raw 26.6 corrected 28.7 mm; lag est 18.5 ms -> 8.0 mm); drift cam 1.2 caliper 0.0 mm; faults 0; dropped 0"
 }

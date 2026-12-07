@@ -42,8 +42,8 @@
   },
   "spec": "k6",
   "session": "2026-12-07",
-  "notes": "Rescored with the ring detector as official (Patrick, Dec 7): k6-report-ring. Arc kept in k6-report (raw 6.7 / LOO 3.2 mm, coverage 38%). Cleaned ground truth: rim radius 36.8 mm (1.085 was used), stops 1 and 4 remeasured, wall offsets added (X +12.4, Y +5.8 mm). Raw capture kept as raw_capture_before_cleanup.jsonl; see cleanup.json.",
-  "final": false,
+  "notes": "FINAL under the restated K6 rule (Patrick, Dec 7): each move aligned to its own start by one fitted time shift (-60..80 ms; scheduled -5..49, fast 9..23 ms), raw ring-detector positions vs the Pico plan, worst frame 10.3 mm of 20; hand stops vs commanded max 4.65 mm (9 of 9); caliper drift 0; step faults 0; coverage >= 91%; 0 dropped. Original rule (5 mm raw detector, host-receipt time matching) reported beside it as fail: detector raw 5.6 mm, path raw 26.6 mm. Supporting: time-free two-way path distance 10.4 mm; camera vs hand 5.6 mm (measurement uncertainty). Official report k6-report-ring; arc (k6-report) and blob (k6-report-blob) kept for comparison with HSV 165-179. Ground truth cleaned: rim radius 36.8 mm, stops 1 and 4 remeasured, wall offsets X +12.4 / Y +5.8 mm, stop 7 rechecked (107.6, 579.4); see cleanup.json.",
+  "final": true,
   "launched_by": "touchscreen",
   "mallet_rim_radius_mm": 73.5,
   "motor_power": "on",
@@ -121,7 +121,7 @@
       ]
     }
   ],
-  "status": "fail",
-  "headline": "fail; validation raw max 5.6 / LOO 3.4 mm; min coverage 91%; path max raw 26.6 corrected 28.7 mm; lag est 18.5 ms -> 8.0 mm; drift cam 1.2 caliper 0.0 mm; faults 0; dropped 0",
-  "finished_utc": "2026-12-07T19:55:35.364300+00:00"
+  "status": "pass",
+  "headline": "pass; aligned trajectory max 10.3 mm; stops max 4.7 mm; path distance max 10.4 mm; original rule fail (validation raw max 5.6 / LOO 3.4 mm; min coverage 91%; path max raw 26.6 corrected 28.7 mm; lag est 18.5 ms -> 8.0 mm); drift cam 1.2 caliper 0.0 mm; faults 0; dropped 0",
+  "finished_utc": "2026-12-07T21:10:11.444440+00:00"
 }

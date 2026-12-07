@@ -6,8 +6,9 @@ from unittest.mock import patch
 import cv2
 import numpy as np
 
-from analyze_trajectory import (RING_BANDS, Clock, Plan, apply_affine, detect, drift_stats, estimate_lag, fit_arc, path_errors,
-                                planned_center, reference_stats, rim_correction)
+from analyze_trajectory import (PATH_LIMIT_MM, RING_BANDS, Clock, Plan, aligned_errors, apply_affine, detect, drift_stats,
+                                estimate_lag, fit_arc, path_distance, path_errors, planned_center, polyline_distances,
+                                reference_stats, rim_correction)
 from arrival_benchmark import summary
 from gantry_bench import collect_move
 
@@ -171,6 +172,46 @@ class Benchmarks(unittest.TestCase):
         self.assertEqual(lag_ms, 12.)
         self.assertLess(max(path_errors(samples, {1: plan}, np.zeros(2), None, 12000)[1]), 1e-6)
         self.assertGreater(max(path_errors(samples, {1: plan}, np.zeros(2), None)[1]), 1)
+
+
+    @staticmethod
+    def straight_move():
+        # 1 s move along x from 100 to 300 mm (peak 300 mm/s), then hold.
+        return Plan(0, 0, [(0., 1., 100., 200., 0., 0., 600., 0., -400., 0.),
+                           (1., 1e30, 300., 200., 0., 0., 0., 0., 0., 0.)])
+
+    def test_aligned_check_cancels_a_constant_camera_delay(self):
+        plan = self.straight_move()
+        rows = [(8333 * frame, np.array(planned_center(plan, 8333 * frame - 20000)))
+                for frame in range(3, 122)]
+        result = aligned_errors(rows, plan)
+        self.assertEqual(result['shift_ms'], 20.)
+        self.assertLess(result['maximum_mm'], 1e-6)
+        self.assertEqual(result['over_20_mm'], 0)
+        self.assertGreater(max(path_errors({1: rows}, {1: plan}, np.zeros(2), None)[1]), 1)
+
+    def test_aligned_check_catches_a_mid_move_pause_the_path_check_misses(self):
+        plan = self.straight_move()
+
+        def paused(seconds):  # the mallet stops for 200 ms halfway, then finishes late
+            return seconds if seconds < .5 else .5 if seconds < .7 else seconds - .2
+
+        rows = [(8333 * frame, np.array(plan.evaluate(min(paused(8333 * frame / 1e6), plan.stop_s))[0]))
+                for frame in range(0, 157)]
+        result = aligned_errors(rows, plan)
+        self.assertGreater(result['maximum_mm'], PATH_LIMIT_MM)
+        self.assertGreater(result['over_20_mm'], 0)
+        shape = path_distance(rows, plan)
+        self.assertLess(max(shape['camera_to_plan_mm'], shape['plan_to_camera_mm']), 1.)
+
+    def test_aligned_check_needs_five_frames_inside_the_move(self):
+        plan = self.straight_move()
+        rows = [(100000 * frame, np.array(planned_center(plan, 100000 * frame))) for frame in range(4)]
+        self.assertIsNone(aligned_errors(rows, plan))
+
+    def test_polyline_distance_uses_segments_not_vertices(self):
+        line = [(0., 0.), (10., 0.)]
+        self.assertEqual(polyline_distances([(5., 3.), (15., 0.)], line), [3., 5.])
 
 
 if __name__ == '__main__':

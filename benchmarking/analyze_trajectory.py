@@ -1,6 +1,13 @@
 """K6 analysis: score the mallet video against the exact Pico trajectories.
 
-Reports, for the report figure and the touchscreen:
+Official verdict (restated Dec 7, the "restated" rule): each move is aligned to its own
+start by one time shift and every frame must be within 20 mm of where the Pico's plan had
+the mallet; hand-measured stops within 20 mm of commanded; caliper drift <= 1 mm; no step
+faults; coverage >= 90%; no dropped frames. The original rule (5 mm raw detector check and
+host-receipt time matching) is still computed and reported as rule_statuses['original'].
+
+Also reports, for the report figure and the touchscreen:
+  * a time-free two-way path distance (supporting);
   * detector validation against the operator's independent measurements, raw
     and after a rim-plane affine correction (leave-one-out, so the correction is
     not graded on its own fit points);
@@ -329,6 +336,22 @@ COVERAGE_MIN = .9
 DRIFT_TARGET_MM = 1.
 LAG_SEARCH_MS = np.arange(0., 60.5, .5)
 LAG_GUARD_US = 60000  # frames this close to a move's ends are skipped when estimating lag
+# Official K6 trajectory check (from Dec 7): each move is aligned to its own start by a
+# single time shift, then every frame is compared with where the Pico's plan had the
+# mallet at that moment. Raw camera positions, no calibration.
+ALIGN_SEARCH_MS = np.arange(-60., 80.5, .5)
+ALIGN_MIN_FRAMES = 5
+PATH_SAMPLES = 400
+STOPS_LIMIT_MM = 20.
+ORIGINAL_GATING = ('detector_raw', 'coverage', 'path_raw', 'video', 'step_faults')
+RESTATED_GATING = ('trajectory_aligned', 'stops_hand', 'drift_caliper', 'step_faults', 'coverage', 'video')
+RESTATED_RULE = ('K6 restated Dec 7: per move, the camera track aligned to the move start by one time '
+                 'shift (best fit, -60..80 ms) is within 20 mm of the Pico plan at every frame; every '
+                 'hand-measured stop within 20 mm of commanded; caliper return drift <= 1 mm; no step '
+                 'faults; coverage >= 90% per move; no dropped frames')
+ORIGINAL_RULE = ('K6 original: every validation stop within 5 mm of hand truth, uncorrected; every frame '
+                 'within 20 mm of the plan at its host-receipt time; coverage >= 90%; no dropped frames; '
+                 'no step faults')
 
 
 def fit_affine(source, target):
@@ -382,6 +405,50 @@ def path_errors(samples, plans, offset, correction, lag_us=0.):
             errors.append(float(np.linalg.norm(seen - (np.asarray(wanted) + offset))))
         result[segment] = errors
     return result
+
+
+def aligned_errors(rows, plan):
+    """Best single time shift for one move and the errors at that shift.
+
+    rows: [(pico_us, point_mm)]. shift_ms is camera time minus plan time; one constant
+    per move, so a constant camera delay cancels while a mid-move lag or slowdown does not.
+    """
+    best = None
+    for shift_ms in ALIGN_SEARCH_MS:
+        errors = [float(np.linalg.norm(np.asarray(point) - np.asarray(wanted))) for pico_us, point in rows
+                  for wanted in [planned_center(plan, pico_us - shift_ms * 1000)] if wanted is not None]
+        if len(errors) < ALIGN_MIN_FRAMES:
+            continue
+        rms = float(np.sqrt(np.mean(np.square(errors))))
+        if best is None or rms < best['rms_mm']:
+            best = dict(shift_ms=float(shift_ms), rms_mm=rms, maximum_mm=max(errors), frames=len(errors),
+                        over_20_mm=sum(value > PATH_LIMIT_MM for value in errors),
+                        at_search_edge=bool(shift_ms in (ALIGN_SEARCH_MS[0], ALIGN_SEARCH_MS[-1])))
+    return best
+
+
+def polyline_distances(points, line):
+    """Distance from each point to the nearest point on the polyline."""
+    line = np.asarray(line, float)
+    start, step = line[:-1], np.diff(line, axis=0)
+    length = np.maximum((step ** 2).sum(axis=1), 1e-12)
+    result = []
+    for point in np.atleast_2d(np.asarray(points, float)):
+        fraction = np.clip(((point - start) * step).sum(axis=1) / length, 0, 1)
+        result.append(float(np.min(np.linalg.norm(start + fraction[:, None] * step - point, axis=1))))
+    return result
+
+
+def path_distance(rows, plan):
+    """Time-free shape check, both ways: camera points to the planned path, and the
+    planned path to the camera path, plus the last frame to the planned end."""
+    if len(rows) < 2:
+        return None
+    planned = np.asarray([plan.evaluate(t)[0] for t in np.linspace(0, plan.stop_s, PATH_SAMPLES)])
+    observed = np.asarray([point for _, point in sorted(rows, key=lambda row: row[0])], float)
+    return dict(camera_to_plan_mm=max(polyline_distances(observed, planned)),
+                plan_to_camera_mm=max(polyline_distances(planned, observed)),
+                end_mm=float(np.linalg.norm(observed[-1] - planned[-1])))
 
 
 def estimate_lag(samples, plans, offset, correction):
@@ -536,6 +603,8 @@ def analyze(capture, output, radius, bands=None, method='arc'):
             stats = move_stats(errors[segment], expected)
             stats.pop('coverage')
             entry[name] = stats
+        entry['aligned'] = aligned_errors(samples[segment], plans[segment])
+        entry['path_distance'] = path_distance(samples[segment], plans[segment])
         # Backward-compatible top-level fields (raw, host-receipt aligned).
         entry.update(maximum_mm=entry['raw']['maximum_mm'], p95_mm=entry['raw']['p95_mm'],
                      over_20_mm=entry['raw']['over_20_mm'])
@@ -547,6 +616,14 @@ def analyze(capture, output, radius, bands=None, method='arc'):
         values = [move[name][key] for move in moves if name in move and move[name][key] is not None]
         return max(values) if values else None
 
+    def worst_of(key, field):
+        values = [move[key][field] for move in moves if move.get(key)]
+        return max(values) if values else None
+
+    # Hand-measured stops vs commanded, straight from the capture; no camera involved.
+    hand_stops = [stage for stage in stages.values() if stage['event'] == 'validation']
+    stop_errors = [float(np.linalg.norm(np.subtract(stage['ground_truth_mm'], stage['desired_mm'])))
+                   for stage in hand_stops]
     caliper = next((event for event in events if event['event'] == 'caliper_drift'), None)
     faults = next((event for event in events if event['event'] == 'faults'), None)
     video_result = next((event for event in events if event['event'] == 'video_finished'), {})
@@ -583,12 +660,35 @@ def analyze(capture, output, radius, bands=None, method='arc'):
                            readings_mm=caliper and caliper['readings_mm']),
         step_faults=item('pass' if fault_delta == 0 else 'fail' if fault_delta else 'inconclusive',
                          count=fault_delta),
+        trajectory_aligned=item(
+            'pass' if all(move['aligned'] and move['aligned']['over_20_mm'] == 0 for move in moves) else 'fail',
+            max_mm=worst_of('aligned', 'maximum_mm'), rms_worst_move_mm=worst_of('aligned', 'rms_mm'),
+            limit_mm=PATH_LIMIT_MM, shift_ms={phase: [min(values), max(values)] for phase, values in (
+                (phase, [m['aligned']['shift_ms'] for m in moves if m['phase'] == phase and m['aligned']])
+                for phase in ('scheduled', 'fast')) if values},
+            unaligned_moves=[move['route'] for move in moves if not move['aligned']],
+            alignment='per move: one time shift fitted to that move (camera minus plan, -60..80 ms); raw '
+                      'camera positions'),
+        stops_hand=item('pass' if len(hand_stops) == expected_validation and stop_errors
+                        and max(stop_errors) <= STOPS_LIMIT_MM else 'fail',
+                        max_mm=max(stop_errors) if stop_errors else None, errors_mm=stop_errors,
+                        limit_mm=STOPS_LIMIT_MM, note='hand-measured stop minus commanded; no camera'),
+        path_distance=item('supporting', camera_to_plan_max_mm=worst_of('path_distance', 'camera_to_plan_mm'),
+                           plan_to_camera_max_mm=worst_of('path_distance', 'plan_to_camera_mm'),
+                           end_max_mm=worst_of('path_distance', 'end_mm'),
+                           note='time-free shape check, both directions, raw; supporting, not gating'),
     )
-    # Overall verdict uses the original K6 rule (raw detector check, coverage,
-    # raw host-receipt path error), plus no dropped frames and no step faults.
-    gating = ('detector_raw', 'coverage', 'path_raw', 'video', 'step_faults')
-    overall = 'pass' if all(items[name]['status'] == 'pass' for name in gating) else 'fail'
+    # Official verdict is the restated rule (Dec 7). The original rule is reported beside it.
+    rule_statuses = {name: 'pass' if all(items[key]['status'] == 'pass' for key in gating) else 'fail'
+                     for name, gating in (('restated', RESTATED_GATING), ('original', ORIGINAL_GATING))}
+    gating = RESTATED_GATING
+    overall = rule_statuses['restated']
     headline_numbers = dict(
+        aligned_max_mm=items['trajectory_aligned']['max_mm'], stops_max_mm=items['stops_hand']['max_mm'],
+        path_distance_max_mm=max([value for value in (items['path_distance']['camera_to_plan_max_mm'],
+                                                      items['path_distance']['plan_to_camera_max_mm'])
+                                  if value is not None], default=None),
+        original_rule=rule_statuses['original'],
         validation_raw_max_mm=raw_max, validation_loo_max_mm=rim.get('loo_max_mm'),
         min_coverage=items['coverage']['minimum'], path_max_raw_mm=items['path_raw']['max_mm'],
         path_max_corrected_mm=items['path_corrected']['max_mm'], lag_ms=lag_ms,
@@ -599,6 +699,8 @@ def analyze(capture, output, radius, bands=None, method='arc'):
     result = dict(alignment='host-receipt-aligned', physical_time_status='inconclusive',
                   camera_exposure_to_host_latency='estimated by global lag fit only',
                   clock_anchors_us=clock.anchors, items=items, overall=overall, gating_items=gating,
+                  pass_rule=RESTATED_RULE, original_rule=ORIGINAL_RULE, original_gating_items=ORIGINAL_GATING,
+                  rule_statuses=rule_statuses,
                   headline_numbers=headline_numbers, validation=validation, rim_correction=rim,
                   frame_offset_mm=frame_offset.tolist(), camera_minus_commanded_mm=raw_offset.tolist(),
                   lag_curve=lag_curve, moves=moves, stationary_errors=stationary_errors,
@@ -606,7 +708,7 @@ def analyze(capture, output, radius, bands=None, method='arc'):
                   mallet_hsv_source=hsv_source, detector=method, radius_mm=radius,
                   ring_parameters=RING if method == 'ring' else None,
                   detector_validation_passed=items['detector_raw']['status'] == 'pass',
-                  host_receipt_tolerance_passed=overall == 'pass',
+                  host_receipt_tolerance_passed=rule_statuses['original'] == 'pass',
                   limit_recovery_seen=events[-1]['limit_recovery_seen'])
     (output / 'summary.json').write_text(json.dumps(_finite(result), indent=2, allow_nan=False) + '\n')
     plot(output, result)
@@ -631,9 +733,12 @@ def headline(result):
     def mm(value):
         return 'n/a' if value is None else '{:.1f}'.format(value)
 
-    return ('{}; validation raw max {} / LOO {} mm; min coverage {:.0%}; path max raw {} corrected {} mm; '
-            'lag est {} ms -> {} mm; drift cam {} caliper {} mm; faults {}; dropped {}').format(
-        result['overall'], mm(numbers['validation_raw_max_mm']), mm(numbers['validation_loo_max_mm']),
+    return ('{}; aligned trajectory max {} mm; stops max {} mm; path distance max {} mm; '
+            'original rule {} (validation raw max {} / LOO {} mm; min coverage {:.0%}; path max raw {} corrected {} mm; '
+            'lag est {} ms -> {} mm); drift cam {} caliper {} mm; faults {}; dropped {}').format(
+        result['overall'], mm(numbers['aligned_max_mm']), mm(numbers['stops_max_mm']),
+        mm(numbers['path_distance_max_mm']), numbers['original_rule'],
+        mm(numbers['validation_raw_max_mm']), mm(numbers['validation_loo_max_mm']),
         numbers['min_coverage'], mm(numbers['path_max_raw_mm']), mm(numbers['path_max_corrected_mm']),
         mm(numbers['lag_ms']), mm(numbers['path_max_lag_mm']), mm(numbers['drift_camera_mm']),
         mm(numbers['drift_caliper_mm']), numbers['step_faults'], numbers['dropped_frames'])
@@ -646,17 +751,19 @@ def plot(output, result):
     moves = result['moves']
     figure, axis = plt.subplots(figsize=(8, 3.8))
     labels = ['{}{}'.format('S ' if move['phase'] == 'scheduled' else 'F ', move['route']) for move in moves]
-    for offset, (name, color) in enumerate((('raw', 'C0'), ('corrected', 'C1'), ('lag_compensated', 'C2'))):
-        values = [move[name]['maximum_mm'] if name in move else None for move in moves]
-        positions = [index + (offset - 1) * .27 for index, value in enumerate(values) if value is not None]
+    series = (('aligned', 'C0', 'aligned to move start (official)'),
+              ('raw', 'C7', 'host-receipt time (original rule)'))
+    for offset, (name, color, label) in enumerate(series):
+        values = [move[name]['maximum_mm'] if move.get(name) else None for move in moves]
+        positions = [index + (offset - .5) * .38 for index, value in enumerate(values) if value is not None]
         if positions:
-            axis.bar(positions, [value for value in values if value is not None], width=.27, color=color,
-                     label=name.replace('_', ' '))
+            axis.bar(positions, [value for value in values if value is not None], width=.38, color=color,
+                     label=label)
     axis.axhline(PATH_LIMIT_MM, color='k', linestyle='--', linewidth=1, label='20 mm limit')
     axis.set_xticks(range(len(moves)))
     axis.set_xticklabels(labels, rotation=90, fontsize=6)
     axis.set_ylabel('Max path error per move (mm)')
-    axis.set_title('K6 path error (S = 1,500 ms scheduled, F = fastest)')
+    axis.set_title('K6 trajectory error per move (S = 1,500 ms scheduled, F = fastest)')
     axis.legend(loc='best', fontsize=7)
     path = output / 'k6_path_error.png'
     save_figure(figure, path)

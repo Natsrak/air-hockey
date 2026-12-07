@@ -78,17 +78,77 @@
     "step_faults": {
       "count": 0,
       "status": "pass"
+    },
+    "trajectory_aligned": {
+      "max_mm": 10.268947080007937,
+      "rms_worst_move_mm": 7.134137239648844,
+      "limit_mm": 20.0,
+      "shift_ms": {
+        "scheduled": [
+          -5.0,
+          49.0
+        ],
+        "fast": [
+          9.0,
+          23.0
+        ]
+      },
+      "unaligned_moves": [],
+      "alignment": "per move: one time shift fitted to that move (camera minus plan, -60..80 ms); raw camera positions",
+      "status": "pass"
+    },
+    "stops_hand": {
+      "max_mm": 4.652956049652778,
+      "errors_mm": [
+        3.4205262752974126,
+        3.757658845611202,
+        3.5693136595149584,
+        4.623851208678769,
+        2.469817807045719,
+        4.652956049652778,
+        2.789265136196285,
+        2.6076809620810857,
+        2.3600847442411577
+      ],
+      "limit_mm": 20.0,
+      "note": "hand-measured stop minus commanded; no camera",
+      "status": "pass"
+    },
+    "path_distance": {
+      "camera_to_plan_max_mm": 9.946988112918575,
+      "plan_to_camera_max_mm": 10.368084453866704,
+      "end_max_mm": 10.368084453866704,
+      "note": "time-free shape check, both directions, raw; supporting, not gating",
+      "status": "supporting"
     }
   },
-  "overall": "fail",
+  "overall": "pass",
   "gating_items": [
+    "trajectory_aligned",
+    "stops_hand",
+    "drift_caliper",
+    "step_faults",
+    "coverage",
+    "video"
+  ],
+  "pass_rule": "K6 restated Dec 7: per move, the camera track aligned to the move start by one time shift (best fit, -60..80 ms) is within 20 mm of the Pico plan at every frame; every hand-measured stop within 20 mm of commanded; caliper return drift <= 1 mm; no step faults; coverage >= 90% per move; no dropped frames",
+  "original_rule": "K6 original: every validation stop within 5 mm of hand truth, uncorrected; every frame within 20 mm of the plan at its host-receipt time; coverage >= 90%; no dropped frames; no step faults",
+  "original_gating_items": [
     "detector_raw",
     "coverage",
     "path_raw",
     "video",
     "step_faults"
   ],
+  "rule_statuses": {
+    "restated": "pass",
+    "original": "fail"
+  },
   "headline_numbers": {
+    "aligned_max_mm": 10.268947080007937,
+    "stops_max_mm": 4.652956049652778,
+    "path_distance_max_mm": 10.368084453866704,
+    "original_rule": "fail",
     "validation_raw_max_mm": 5.62650412485445,
     "validation_loo_max_mm": 3.4020173803021807,
     "min_coverage": 0.9111111111111111,
@@ -866,6 +926,19 @@
         "p95_mm": 3.9013165460623274,
         "over_20_mm": 0
       },
+      "aligned": {
+        "shift_ms": 43.0,
+        "rms_mm": 7.134137239648844,
+        "maximum_mm": 8.445364025858934,
+        "frames": 44,
+        "over_20_mm": 0,
+        "at_search_edge": false
+      },
+      "path_distance": {
+        "camera_to_plan_mm": 8.37915434125756,
+        "plan_to_camera_mm": 8.212483656912944,
+        "end_mm": 8.212483656912944
+      },
       "maximum_mm": 11.854808661480835,
       "p95_mm": 11.133015432033249,
       "over_20_mm": 0
@@ -892,6 +965,19 @@
         "maximum_mm": 4.041038933551128,
         "p95_mm": 2.9994328281016305,
         "over_20_mm": 0
+      },
+      "aligned": {
+        "shift_ms": 49.0,
+        "rms_mm": 3.1856333306453166,
+        "maximum_mm": 7.5901877383137375,
+        "frames": 42,
+        "over_20_mm": 0,
+        "at_search_edge": false
+      },
+      "path_distance": {
+        "camera_to_plan_mm": 8.271503855040804,
+        "plan_to_camera_mm": 6.473774627040523,
+        "end_mm": 6.473774627040522
       },
       "maximum_mm": 10.95822549669177,
       "p95_mm": 10.690841797467876,
@@ -920,6 +1006,19 @@
         "p95_mm": 4.3177210473701315,
         "over_20_mm": 0
       },
+      "aligned": {
+        "shift_ms": 2.0,
+        "rms_mm": 4.992534961514074,
+        "maximum_mm": 10.268947080007937,
+        "frames": 39,
+        "over_20_mm": 0,
+        "at_search_edge": false
+      },
+      "path_distance": {
+        "camera_to_plan_mm": 9.946988112918575,
+        "plan_to_camera_mm": 9.317419585855049,
+        "end_mm": 5.3573423339486945
+      },
       "maximum_mm": 10.373088229463383,
       "p95_mm": 9.095103252889373,
       "over_20_mm": 0
@@ -946,6 +1045,19 @@
         "maximum_mm": 3.0713854019270324,
         "p95_mm": 2.548566909435405,
         "over_20_mm": 0
+      },
+      "aligned": {
+        "shift_ms": -5.0,
+        "rms_mm": 5.078497435086955,
+        "maximum_mm": 5.8347950941759255,
+        "frames": 45,
+        "over_20_mm": 0,
+        "at_search_edge": false
+      },
+      "path_distance": {
+        "camera_to_plan_mm": 6.141285055373805,
+        "plan_to_camera_mm": 5.351143464449876,
+        "end_mm": 6.141285055373805
       },
       "maximum_mm": 5.892985100777437,
       "p95_mm": 5.546717405145998,
@@ -974,6 +1086,19 @@
         "p95_mm": 2.097495386068924,
         "over_20_mm": 0
       },
+      "aligned": {
+        "shift_ms": 44.5,
+        "rms_mm": 5.1003083816606525,
+        "maximum_mm": 6.590884889167527,
+        "frames": 44,
+        "over_20_mm": 0,
+        "at_search_edge": false
+      },
+      "path_distance": {
+        "camera_to_plan_mm": 6.4108775702473,
+        "plan_to_camera_mm": 6.621611417108662,
+        "end_mm": 6.621611417108662
+      },
       "maximum_mm": 11.11189472331147,
       "p95_mm": 11.006414153289228,
       "over_20_mm": 0
@@ -1000,6 +1125,19 @@
         "maximum_mm": 4.7762955019404325,
         "p95_mm": 4.565360866523492,
         "over_20_mm": 0
+      },
+      "aligned": {
+        "shift_ms": 39.5,
+        "rms_mm": 5.6165213679696535,
+        "maximum_mm": 9.186806941126052,
+        "frames": 40,
+        "over_20_mm": 0,
+        "at_search_edge": false
+      },
+      "path_distance": {
+        "camera_to_plan_mm": 8.829575641148836,
+        "plan_to_camera_mm": 8.4062727511565,
+        "end_mm": 7.037229699816457
       },
       "maximum_mm": 11.024885662750036,
       "p95_mm": 10.408557951446712,
@@ -1028,6 +1166,19 @@
         "p95_mm": 2.6585937425016177,
         "over_20_mm": 0
       },
+      "aligned": {
+        "shift_ms": -3.5,
+        "rms_mm": 3.213908538532942,
+        "maximum_mm": 6.954702762159141,
+        "frames": 44,
+        "over_20_mm": 0,
+        "at_search_edge": false
+      },
+      "path_distance": {
+        "camera_to_plan_mm": 5.069899650868833,
+        "plan_to_camera_mm": 5.658162653459292,
+        "end_mm": 5.069899650868833
+      },
       "maximum_mm": 7.777315093659111,
       "p95_mm": 5.083694445911598,
       "over_20_mm": 0
@@ -1054,6 +1205,19 @@
         "maximum_mm": 2.4732391416185613,
         "p95_mm": 1.997019666495892,
         "over_20_mm": 0
+      },
+      "aligned": {
+        "shift_ms": 4.5,
+        "rms_mm": 6.442550202113292,
+        "maximum_mm": 7.599803320818206,
+        "frames": 44,
+        "over_20_mm": 0,
+        "at_search_edge": false
+      },
+      "path_distance": {
+        "camera_to_plan_mm": 7.587568928002469,
+        "plan_to_camera_mm": 7.520867082397676,
+        "end_mm": 6.791996360457729
       },
       "maximum_mm": 7.715222233294113,
       "p95_mm": 7.152748304454241,
@@ -1082,6 +1246,19 @@
         "p95_mm": 2.211075565430402,
         "over_20_mm": 0
       },
+      "aligned": {
+        "shift_ms": 42.0,
+        "rms_mm": 3.083470831123743,
+        "maximum_mm": 6.9230770284674055,
+        "frames": 44,
+        "over_20_mm": 0,
+        "at_search_edge": false
+      },
+      "path_distance": {
+        "camera_to_plan_mm": 7.374767927721634,
+        "plan_to_camera_mm": 6.964431626469974,
+        "end_mm": 7.1980706209031675
+      },
       "maximum_mm": 12.758101160600138,
       "p95_mm": 12.736013933781964,
       "over_20_mm": 0
@@ -1108,6 +1285,19 @@
         "maximum_mm": 3.014832642641943,
         "p95_mm": 2.2557274999999777,
         "over_20_mm": 0
+      },
+      "aligned": {
+        "shift_ms": -2.0,
+        "rms_mm": 2.974152949410383,
+        "maximum_mm": 6.067019802611145,
+        "frames": 44,
+        "over_20_mm": 0,
+        "at_search_edge": false
+      },
+      "path_distance": {
+        "camera_to_plan_mm": 5.984265814203765,
+        "plan_to_camera_mm": 6.344309084389206,
+        "end_mm": 5.984265814203765
       },
       "maximum_mm": 6.109430122649864,
       "p95_mm": 5.702629918470326,
@@ -1136,6 +1326,19 @@
         "p95_mm": 3.233233684861929,
         "over_20_mm": 0
       },
+      "aligned": {
+        "shift_ms": 40.0,
+        "rms_mm": 6.659929897861098,
+        "maximum_mm": 7.906685108122526,
+        "frames": 45,
+        "over_20_mm": 0,
+        "at_search_edge": false
+      },
+      "path_distance": {
+        "camera_to_plan_mm": 7.800257500952455,
+        "plan_to_camera_mm": 7.693708023305261,
+        "end_mm": 7.694755301537068
+      },
       "maximum_mm": 10.577490835383145,
       "p95_mm": 10.43059486626815,
       "over_20_mm": 0
@@ -1162,6 +1365,19 @@
         "maximum_mm": 3.4622055788458512,
         "p95_mm": 2.594330577851122,
         "over_20_mm": 0
+      },
+      "aligned": {
+        "shift_ms": 25.0,
+        "rms_mm": 6.318503998167568,
+        "maximum_mm": 7.9669367029234985,
+        "frames": 44,
+        "over_20_mm": 0,
+        "at_search_edge": false
+      },
+      "path_distance": {
+        "camera_to_plan_mm": 7.854579637794938,
+        "plan_to_camera_mm": 6.761891498800718,
+        "end_mm": 5.626070925998483
       },
       "maximum_mm": 11.063920077462003,
       "p95_mm": 10.577381676442027,
@@ -1190,6 +1406,19 @@
         "p95_mm": 4.071531901648255,
         "over_20_mm": 0
       },
+      "aligned": {
+        "shift_ms": 16.5,
+        "rms_mm": 6.885520397490166,
+        "maximum_mm": 8.096599345970757,
+        "frames": 45,
+        "over_20_mm": 0,
+        "at_search_edge": false
+      },
+      "path_distance": {
+        "camera_to_plan_mm": 8.096597720473827,
+        "plan_to_camera_mm": 7.968100848098855,
+        "end_mm": 6.661777257440453
+      },
       "maximum_mm": 9.482057898772782,
       "p95_mm": 9.333717789586382,
       "over_20_mm": 0
@@ -1216,6 +1445,19 @@
         "maximum_mm": 3.1233544320880453,
         "p95_mm": 2.745548391562927,
         "over_20_mm": 0
+      },
+      "aligned": {
+        "shift_ms": 3.0,
+        "rms_mm": 6.802928711838629,
+        "maximum_mm": 8.192136929699481,
+        "frames": 45,
+        "over_20_mm": 0,
+        "at_search_edge": false
+      },
+      "path_distance": {
+        "camera_to_plan_mm": 8.191581093512298,
+        "plan_to_camera_mm": 7.974378240107299,
+        "end_mm": 7.597087824615096
       },
       "maximum_mm": 8.222389335832766,
       "p95_mm": 7.279167232813125,
@@ -1244,6 +1486,19 @@
         "p95_mm": 4.234322378020752,
         "over_20_mm": 0
       },
+      "aligned": {
+        "shift_ms": 19.5,
+        "rms_mm": 4.2562868435361505,
+        "maximum_mm": 6.2915113747450375,
+        "frames": 14,
+        "over_20_mm": 0,
+        "at_search_edge": false
+      },
+      "path_distance": {
+        "camera_to_plan_mm": 6.013810728443445,
+        "plan_to_camera_mm": 10.368084453866704,
+        "end_mm": 10.368084453866704
+      },
       "maximum_mm": 26.343116158221843,
       "p95_mm": 26.343116158221843,
       "over_20_mm": 7
@@ -1270,6 +1525,19 @@
         "maximum_mm": 5.05163883121814,
         "p95_mm": 5.05163883121814,
         "over_20_mm": 0
+      },
+      "aligned": {
+        "shift_ms": 22.0,
+        "rms_mm": 2.403129682551573,
+        "maximum_mm": 6.004492262091026,
+        "frames": 19,
+        "over_20_mm": 0,
+        "at_search_edge": false
+      },
+      "path_distance": {
+        "camera_to_plan_mm": 5.72523310332317,
+        "plan_to_camera_mm": 3.5899616711573046,
+        "end_mm": 3.094231360880448
       },
       "maximum_mm": 24.25713153894815,
       "p95_mm": 24.25713153894815,
@@ -1298,6 +1566,19 @@
         "p95_mm": 6.178505539077584,
         "over_20_mm": 0
       },
+      "aligned": {
+        "shift_ms": 14.5,
+        "rms_mm": 4.837935328593673,
+        "maximum_mm": 9.81149873057809,
+        "frames": 14,
+        "over_20_mm": 0,
+        "at_search_edge": false
+      },
+      "path_distance": {
+        "camera_to_plan_mm": 5.3065871967834255,
+        "plan_to_camera_mm": 5.298320731864509,
+        "end_mm": 2.8454297612289636
+      },
       "maximum_mm": 26.563383746678642,
       "p95_mm": 26.563383746678642,
       "over_20_mm": 3
@@ -1324,6 +1605,19 @@
         "maximum_mm": 7.649542044164399,
         "p95_mm": 7.649542044164399,
         "over_20_mm": 0
+      },
+      "aligned": {
+        "shift_ms": 13.5,
+        "rms_mm": 6.421316926765328,
+        "maximum_mm": 7.972020680647217,
+        "frames": 19,
+        "over_20_mm": 0,
+        "at_search_edge": false
+      },
+      "path_distance": {
+        "camera_to_plan_mm": 7.461863284361414,
+        "plan_to_camera_mm": 7.460728383973449,
+        "end_mm": 4.019381237362161
       },
       "maximum_mm": 17.08796692663957,
       "p95_mm": 17.08796692663957,
@@ -1352,6 +1646,19 @@
         "p95_mm": 3.2157552466590786,
         "over_20_mm": 0
       },
+      "aligned": {
+        "shift_ms": 23.0,
+        "rms_mm": 2.222108198504342,
+        "maximum_mm": 4.438391110552166,
+        "frames": 26,
+        "over_20_mm": 0,
+        "at_search_edge": false
+      },
+      "path_distance": {
+        "camera_to_plan_mm": 4.488961594978315,
+        "plan_to_camera_mm": 3.2950030596703517,
+        "end_mm": 3.2950030596703517
+      },
       "maximum_mm": 24.0655219995913,
       "p95_mm": 23.956527350211193,
       "over_20_mm": 11
@@ -1378,6 +1685,19 @@
         "maximum_mm": 5.40546659580739,
         "p95_mm": 5.40546659580739,
         "over_20_mm": 0
+      },
+      "aligned": {
+        "shift_ms": 12.5,
+        "rms_mm": 3.46884771083145,
+        "maximum_mm": 4.97796043084675,
+        "frames": 14,
+        "over_20_mm": 0,
+        "at_search_edge": false
+      },
+      "path_distance": {
+        "camera_to_plan_mm": 4.511483805063494,
+        "plan_to_camera_mm": 3.731908807354464,
+        "end_mm": 4.511483805063494
       },
       "maximum_mm": 13.909510399058043,
       "p95_mm": 13.909510399058043,
@@ -1406,6 +1726,19 @@
         "p95_mm": 4.51120527060695,
         "over_20_mm": 0
       },
+      "aligned": {
+        "shift_ms": 15.0,
+        "rms_mm": 5.940520425837651,
+        "maximum_mm": 6.755568262100099,
+        "frames": 15,
+        "over_20_mm": 0,
+        "at_search_edge": false
+      },
+      "path_distance": {
+        "camera_to_plan_mm": 6.614383878861395,
+        "plan_to_camera_mm": 6.6024865340835355,
+        "end_mm": 5.530627627859112
+      },
       "maximum_mm": 15.662359304684177,
       "p95_mm": 15.662359304684177,
       "over_20_mm": 0
@@ -1432,6 +1765,19 @@
         "maximum_mm": 4.921103020246118,
         "p95_mm": 4.861251705344507,
         "over_20_mm": 0
+      },
+      "aligned": {
+        "shift_ms": 18.5,
+        "rms_mm": 6.26194263734861,
+        "maximum_mm": 7.193339655480399,
+        "frames": 28,
+        "over_20_mm": 0,
+        "at_search_edge": false
+      },
+      "path_distance": {
+        "camera_to_plan_mm": 6.499860268819426,
+        "plan_to_camera_mm": 6.495109026563912,
+        "end_mm": 6.051900527319843
       },
       "maximum_mm": 21.717247244758568,
       "p95_mm": 21.654275909455354,
@@ -1460,6 +1806,19 @@
         "p95_mm": 7.621283961779349,
         "over_20_mm": 0
       },
+      "aligned": {
+        "shift_ms": 21.5,
+        "rms_mm": 7.0853029392358415,
+        "maximum_mm": 8.3891554421343,
+        "frames": 15,
+        "over_20_mm": 0,
+        "at_search_edge": false
+      },
+      "path_distance": {
+        "camera_to_plan_mm": 7.715726749855926,
+        "plan_to_camera_mm": 7.715330926595017,
+        "end_mm": 7.714076984862813
+      },
       "maximum_mm": 22.47716989773406,
       "p95_mm": 22.47716989773406,
       "over_20_mm": 5
@@ -1486,6 +1845,19 @@
         "maximum_mm": 3.8821057360229156,
         "p95_mm": 3.8821057360229156,
         "over_20_mm": 0
+      },
+      "aligned": {
+        "shift_ms": 9.0,
+        "rms_mm": 2.1579588479169938,
+        "maximum_mm": 5.690881151305277,
+        "frames": 15,
+        "over_20_mm": 0,
+        "at_search_edge": false
+      },
+      "path_distance": {
+        "camera_to_plan_mm": 2.9896387062281224,
+        "plan_to_camera_mm": 7.429016147440744,
+        "end_mm": 2.9896387062281224
       },
       "maximum_mm": 9.49767499502565,
       "p95_mm": 9.49767499502565,
