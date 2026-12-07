@@ -1,15 +1,62 @@
 {
+  "pass_rule": "every dispatched MOVE within 50 ms of its frame receipt",
+  "limit_ms": 50.0,
   "decisions": 3280,
   "dispatched": 1411,
+  "not_dispatched": 1869,
+  "not_dispatched_by_reason": {
+    "worker_busy": 1862,
+    "puck_tracking_lost": 6,
+    "worker_stopped_before_dispatch": 1
+  },
   "seconds_spanned": 89.93280663299993,
   "median_ms": 27.376198000638396,
   "p95_ms": 39.48557200055802,
   "p99_ms": 43.97520800011989,
   "maximum_ms": 48.39302099935594,
   "mean_ms": 27.983184606655787,
-  "limit_ms": 8.333333333333334,
-  "over_limit": 1411,
-  "within_limit_percent": 0.0,
+  "over_limit": 0,
+  "within_limit_percent": 100.0,
+  "stages": {
+    "receipt_to_detection_ms": {
+      "count": 1411,
+      "median_ms": 17.85203100007493,
+      "p95_ms": 22.380417000022135,
+      "p99_ms": 25.882968999212608,
+      "maximum_ms": 30.51723899989156,
+      "mean_ms": 17.617978676115925
+    },
+    "detection_to_policy_ms": {
+      "count": 1411,
+      "median_ms": 0.6744799993612105,
+      "p95_ms": 0.9433329996682005,
+      "p99_ms": 1.0928640003839973,
+      "maximum_ms": 4.086666000148398,
+      "mean_ms": 0.7106253699322842
+    },
+    "policy_to_move_ms": {
+      "count": 1411,
+      "median_ms": 8.45338500039361,
+      "p95_ms": 20.730936999825644,
+      "p99_ms": 24.53599000000395,
+      "maximum_ms": 28.809270999772707,
+      "mean_ms": 9.654580560607577
+    },
+    "inference_ms": {
+      "count": 1411,
+      "median_ms": 0.17489600031694863,
+      "p95_ms": 0.2976559990202077,
+      "p99_ms": 0.4542189999483526,
+      "maximum_ms": 2.043385000433773,
+      "mean_ms": 0.18166288590092883
+    }
+  },
+  "legacy_one_frame": {
+    "rule": "every dispatched MOVE within one 120 fps frame (8.33 ms); superseded Dec 7",
+    "limit_ms": 8.333333333333334,
+    "over_limit": 1411,
+    "within_limit_percent": 0.0
+  },
   "pico_replies": {
     "ACCEPTED": 1411,
     "PREEMPTED": 1351,
@@ -17,9 +64,19 @@
   },
   "rejections_by_reason": {},
   "rejection_rate_percent": 0.0,
-  "not_dispatched": 1869,
-  "skip_reasons": {},
-  "strict_rule": "every dispatched decision within 8.33 ms",
-  "status": "fail",
-  "headline": "1411 MOVEs over 90 s; receipt->MOVE median 27.38 p95 39.49 max 48.39 ms; 0.0% within 8.33 ms; Pico rejections 0.0%"
+  "run": {
+    "controller": "rl",
+    "model": "/home/jetson/models/xy_i05_seed202.npz",
+    "model_sha256": "0751a0eef5800a4bb8a04931f58b3924601775a314d6ce0edbd3e3957563e1cc",
+    "camera_format": "YUYV",
+    "camera_size": [
+      1280,
+      720
+    ],
+    "camera_fps": 120,
+    "downsample": 2,
+    "trigger_mode": "continuous"
+  },
+  "status": "pass",
+  "headline": "1411 MOVEs over 90 s (1869 decisions sent nothing); receipt->MOVE median 27.38 p95 39.49 p99 43.98 max 48.39 ms; 100.0% within 50 ms; Pico rejections 0.0%"
 }

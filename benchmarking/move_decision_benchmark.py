@@ -34,6 +34,8 @@ from transport import CommandRejected, send
 
 
 LIMIT_US = 3000
+REHOME = ('K3 left a temporary SET_POS reference on the Pico. '
+          'Home the gantry (switch homing) before powered play.')
 COMMANDS_PER_BATCH = 100
 COLUMNS = ('batch', 'kind', 'command_id', 'status', 'reason', 'decision_elapsed_us', 'details')
 BATCHES = ('rest', 'long', 'replacement', 'rejection', 'too_fast', 'too_hard')
@@ -252,6 +254,7 @@ def main():
                         movement.query(client, 'STREAM', 'ACCEPTED', hz=0)
                     except Exception as error:
                         print(f'Pico cleanup failed: {error}', file=sys.stderr)
+                    print(REHOME, flush=True)
                 writer.writerow(('', 'result', '', 'pass' if passed else 'fail', '', '', ''))
         finish_run(directory, dict(batches=benchmark.summaries, limit_us=LIMIT_US), 'pass' if passed else 'fail',
                    headline(benchmark.summaries))

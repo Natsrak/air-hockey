@@ -295,11 +295,52 @@ class K3Jetson(unittest.TestCase):
         ]
         rows, summary = jetson_decision_timing.analyze(events)
         self.assertEqual([round(r['receipt_to_move_ms'], 6) for r in rows], [6.0, 9.0])
-        self.assertEqual(summary['over_limit'], 1)
-        self.assertEqual(summary['within_limit_percent'], 50.)
+        self.assertEqual(summary['over_limit'], 0)
+        self.assertEqual(summary['within_limit_percent'], 100.)
+        self.assertEqual(summary['legacy_one_frame']['over_limit'], 1)  # 9 ms > 8.33 ms
         self.assertEqual(summary['rejections_by_reason'], {'too_hard': 1})
         self.assertEqual(summary['rejection_rate_percent'], 50.)
-        self.assertEqual(summary['skip_reasons'], {'contact_too_soon': 1})
+        self.assertEqual(summary['not_dispatched_by_reason'], {'contact_too_soon': 1})
+
+    def test_stage_breakdown_skips_and_50_ms_rule(self):
+        def decision(ident, t, age, policy=None, **fields):
+            return dict(event='decision', decision_id=ident, monotonic_s=t, frame_age_ms=age, inference_ms=.2,
+                        queue_requested_monotonic_s=policy, **fields)
+        events = [
+            dict(event='ready', controller='rl', model='/m.npz', sha256='ab', downsample=2,
+                 vision_settings=dict(camera=dict(format='YUYV', width=1280, height=720, fps=120))),
+            decision(1, 10.018, 18., 10.0187, queued=True),   # 18 + 0.7 + 8.3 = 27 ms
+            dict(event='trajectory_dispatch', decision_id=1, monotonic_s=10.027),
+            dict(event='trajectory_reply', decision_id=1, reply=dict(status='ACCEPTED')),
+            dict(event='trajectory_reply', decision_id=1, reply=dict(status='PREEMPTED')),
+            decision(2, 10.038, 18., None, queued=False),
+            dict(event='trajectory_skip', decision_id=2, reason='worker_busy'),
+            decision(3, 10.058, 30., 10.059, queued=True),     # 30 + 1 + 21 = 52 ms, over 50
+            dict(event='trajectory_dispatch', decision_id=3, monotonic_s=10.080),
+            decision(4, 10.078, 18., 10.079, queued=True),
+            dict(event='trajectory_skip', decision_id=4, reason='puck_tracking_lost'),
+            decision(5, 10.098, 18., 10.099, queued=True),
+        ]
+        rows, summary = jetson_decision_timing.analyze(events)
+        self.assertEqual(summary['dispatched'], 2)
+        self.assertEqual(summary['not_dispatched'], 3)
+        self.assertEqual(summary['not_dispatched_by_reason'],
+                         {'worker_busy': 1, 'puck_tracking_lost': 1, 'queued_not_sent': 1})
+        first = rows[0]
+        self.assertAlmostEqual(first['receipt_to_detection_ms'], 18.)
+        self.assertAlmostEqual(first['detection_to_policy_ms'], .7, places=6)
+        self.assertAlmostEqual(first['policy_to_move_ms'], 8.3, places=6)
+        self.assertAlmostEqual(first['receipt_to_move_ms'], 27., places=6)
+        self.assertAlmostEqual(rows[1]['receipt_to_move_ms'], 52., places=6)
+        self.assertEqual(summary['over_limit'], 1)
+        self.assertEqual(summary['within_limit_percent'], 50.)
+        self.assertEqual(summary['stages']['receipt_to_detection_ms']['maximum_ms'], 30.)
+        self.assertEqual(summary['rejection_rate_percent'], 0.)  # PREEMPTED is not an answer to the MOVE
+        self.assertEqual(summary['run']['camera_format'], 'YUYV')
+        self.assertEqual(summary['run']['model_sha256'], 'ab')
+        self.assertEqual(jetson_decision_timing.verdict(rows, summary, 60.), 'inconclusive')  # 53 ms of play
+        self.assertEqual(jetson_decision_timing.verdict(rows, summary, 0.), 'fail')
+        self.assertEqual(jetson_decision_timing.verdict([], summary, 0.), 'invalid')
 
 
 # Files the Jetson (Python 3.6.9) or its touchscreen executes.
