@@ -24,7 +24,10 @@ Every run writes to a persistent folder on the Jetson's disk:
 * `summary.json`: the numbers and `status` (pass / fail / invalid / inconclusive).
 * The scripts refuse RAM-backed folders (`/dev/shm`, `/tmp`, `/run`). The old
   `~/benchmark-captures` symlink pointed at `/dev/shm`, so it is no longer used for K1–K6.
-* **Date guard.** The Jetson's clock resets to 2023-03-02 on boot. The scripts refuse
+* **Date guard.** The Jetson has no network time. After a reboot its clock comes back
+  either as 2023-03-02 or as the time of the last shutdown (seen on Dec 7: it read
+  Dec 6 21:19 the next morning). The scripts refuse a year before 2026, but a stale
+  2026 time passes, so **always check `date` and set it before a session**. They refuse
   to run until the clock is set (`sudo date -s '2026-12-07 09:00'`) or a session is given
   (`--session 2026-12-07` or `export BENCH_SESSION=2026-12-07`).
 * Mark the run to report, at the end or later:
@@ -57,6 +60,17 @@ Restart `model-picker.service` while idle to load the new touchscreen code.
 
 ## Firmware
 
+**Checked on Dec 7:** the Pico already runs the sweep image
+(`~/refactor/gantry-k56-jetson.ino.uf2`). CONFIG reported `move_decision_timing`,
+`move_arrival_result` and `benchmark_clock` true, `homing_config` 142f63a450fb0b11
+(matches the deployed `homing_settings.json`), `limit_debounce_us` 5000,
+`limit_recovery` `backoff_or_pause`, `motor_pulldowns` true, `scoreboard_version` 2.
+No flash is needed for the sweep. `arduino-cli` is **not installed on the Jetson**, so
+the build below has to run on a laptop with the Jetson's `homing_settings.json` and
+`settings.json` copied in (or `python3 movement.py generate` run first), then the UF2
+copied over.
+
+
 * **Sweep image:** the gameplay sketch with both benchmark flags, built on the Jetson
   so the headers come from its deployed `refactor-movement/settings.json` (debounce,
   scoreboard ADC thresholds) and `gantry/homing_settings.json`:
@@ -81,6 +95,18 @@ Restart `model-picker.service` while idle to load the new touchscreen code.
   image (same commands without `--build-property`), with motor power off.
 
 ## Dec 7 sweep
+
+**Before starting (found on Dec 7):**
+
+* Set the clock: `sudo date -s 'YYYY-MM-DD HH:MM'` and check `date`.
+* Free disk. K6's recorder refuses to start without about 510 MB free (it budgets
+  262 KB per frame for ~56 s at 30 fps, plus a 64 MB reserve). The root filesystem had 498 MB free.
+* The robot mallet is red and sits in view at the robot's goal. With no puck on the
+  table the detector found a "puck" in 83 of 901 frames. Cover the mallet with
+  something white for K1 and K2, and check K1's per-position std.
+* If STATE shows `limits` set while the carriage rests at the robot's goal end, that's
+  the y-min (top_left, GP17) switch being pressed. With 36 V off, slide the carriage a
+  few cm away **slowly** before homing.
 
 Run order, assuming the sweep image is flashed, the clock is set (or
 `export BENCH_SESSION=2026-12-07`), and gameplay is stopped. Runtimes are estimates.
