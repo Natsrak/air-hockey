@@ -118,6 +118,11 @@ class TemporaryResults(unittest.TestCase):
         self.env = patch.dict('os.environ', {'BENCH_SESSION': '2026-12-07'})
         self.env.start()
         self.addCleanup(self.env.stop)
+        # mkdtemp is under /tmp on Linux, which the RAM-folder guard refuses; that guard
+        # has its own test, so these tests turn it off.
+        volatile = patch.object(benchmark_io, 'VOLATILE_ROOTS', ())
+        volatile.start()
+        self.addCleanup(volatile.stop)
 
 
 class ResultFolders(TemporaryResults):
@@ -153,7 +158,7 @@ class ResultFolders(TemporaryResults):
         self.assertEqual(json.loads((first / 'summary.json').read_text())['status'], 'pass')
 
     def test_ram_backed_folders_are_refused(self):
-        with patch.object(Path, 'resolve', lambda self, strict=False: Path('/dev/shm/benchmark-captures')):
+        with patch.object(Path, 'resolve', lambda self, strict=False: Path('/dev/shm/benchmark-captures')),                 patch.object(benchmark_io, 'VOLATILE_ROOTS', ('/dev/shm', '/tmp', '/run')):
             with self.assertRaisesRegex(RuntimeError, 'RAM-backed'):
                 benchmark_io.check_persistent(Path('~/benchmark-captures'))
 
@@ -313,7 +318,10 @@ class Python36(unittest.TestCase):
         for name in JETSON_FILES:
             source = (REPO / name).read_text(encoding='utf-8')
             try:
-                ast.parse(source, name, feature_version=(3, 7))
+                if sys.version_info >= (3, 8):
+                    ast.parse(source, name, feature_version=(3, 7))
+                else:  # running on the Jetson's real 3.6/3.7 parser
+                    ast.parse(source, name)
             except SyntaxError as error:
                 self.fail('{} uses syntax newer than 3.7: {}'.format(name, error))
             self.assertNotRegex(source, r'\{[^{}\n]*=\}', '{}: f-string = needs 3.8'.format(name))

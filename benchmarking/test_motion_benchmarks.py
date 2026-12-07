@@ -35,7 +35,7 @@ class Benchmarks(unittest.TestCase):
         for replies in ([accepted, result, done], [accepted, done, result]):
             with patch('gantry_bench.send') as send:
                 self.assertEqual(collect_move(Peer(replies), (120, 220), 1, arrival=True), (accepted, result))
-            self.assertIs(send.call_args.args[1]['measure_arrival'], True)
+            self.assertIs(send.call_args[0][1]['measure_arrival'], True)
         self.assertEqual(summary([-2100, 100, 2400])['over_2000_us'], 2)
 
     def test_interrupted_moves_do_not_wait_for_timing(self):

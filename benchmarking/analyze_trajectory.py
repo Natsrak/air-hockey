@@ -63,7 +63,7 @@ def fit_arc(points, radius):
         if np.count_nonzero(inliers) < 24:
             return None
         unit = delta[inliers] / distance[inliers, None]
-        correction, _, _, singular = np.linalg.lstsq(unit, radius - distance[inliers], rcond=None)
+        correction, _, _, singular = np.linalg.lstsq(unit, radius - distance[inliers], rcond=-1)
         if singular[-1] < .25 * singular[0]:
             return None
         center += correction
@@ -174,7 +174,7 @@ def fit_affine(source, target):
     """Least-squares affine map (3x2) taking source points to target points."""
     source, target = np.asarray(source, float), np.asarray(target, float)
     design = np.column_stack((source, np.ones(len(source))))
-    solution = np.linalg.lstsq(design, target, rcond=None)[0]
+    solution = np.linalg.lstsq(design, target, rcond=-1)[0]
     return solution
 
 
