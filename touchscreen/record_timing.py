@@ -142,15 +142,21 @@ def move_result(summary):
 
 def arrival_result(result):
     lines = []
+    replay = result.get('replay')
+    if replay is not None and replay['count']:
+        lines.append('Replay P95 {:.3f} ms, {} over 2 ms'.format(replay['p95_absolute_us'] / 1000,
+                                                               replay['over_2000_us']))
+        lines.append('  {:+.3f} / {:+.3f} ms'.format(replay['worst_early_us'] / 1000,
+                                                      replay['worst_late_us'] / 1000))
     for name in ('automatic', 'scheduled'):
         phase = result.get('phases', {}).get(name)
         if phase and phase['count']:
-            lines.append('{} P95 {:.3f} ms'.format(name.capitalize(), phase['p95_absolute_us'] / 1000))
+            lines.append('{} literal P95 {:.3f} ms'.format(name.capitalize(), phase['p95_absolute_us'] / 1000))
             lines.append('  {:+.3f} / {:+.3f} ms'.format(phase['worst_early_us'] / 1000,
                                                           phase['worst_late_us'] / 1000))
             if 'max_abs_plan_minus_request_us' in phase:
                 lines.append('  Plan-request {:.3f} ms'.format(phase['max_abs_plan_minus_request_us'] / 1000))
-    lines.append('Outside +/-2 ms: {}'.format(result['over_2000_us']))
+    lines.append('Literal outside +/-2 ms: {}'.format(result['over_2000_us']))
     lines.append('Step faults {}'.format(result['step_timing_faults']))
     return lines
 

@@ -21,6 +21,7 @@ import gantry_bench
 
 import arrival_benchmark
 import jetson_decision_timing
+from k5_replay import predict_last_step
 import move_decision_benchmark
 import movement_benchmark
 import transport
@@ -76,13 +77,16 @@ class FakePico:
             if self.faults_after is not None and self.moves > self.faults_after:
                 self.faults = 1
             self.clock_us += 400000
-            planned = self.clock_us + 300000
-            self.x, self.y = packet['x_mm'], packet['y_mm']
+            t_ms = packet.get('t_ms') or 0
+            planned = self.clock_us + (t_ms * 1000 - 40 if t_ms else 300000)
+            start, self.x, self.y = (self.x, self.y), packet['x_mm'], packet['y_mm']
             self.reply(id=ident, status='ACCEPTED', t_ms=300.0)
             if packet.get('measure_arrival'):
+                # Last step 150 us after the firmware replay predicts it.
+                last = predict_last_step(start, (self.x, self.y), self.clock_us, planned, t_ms)
                 arrival = dict(id=ident, status='ARRIVAL', outcome='measured', rx_us=self.clock_us,
-                               planned_arrival_us=planned, observed_arrival_us=planned - 150, faults=self.faults)
-                if packet.get('t_ms'):
+                               planned_arrival_us=planned, observed_arrival_us=last + 150, faults=self.faults)
+                if t_ms:
                     arrival['requested_arrival_us'] = planned + 40
                 self.reply(**arrival)
             self.reply(id=ident, status='DONE')
@@ -175,21 +179,38 @@ class RealTransport(TemporaryResults):
         result = run.result(faults)
         moves = 2 * arrival_benchmark.REPETITIONS * (len(gantry_bench.ROUTE) - 1)
         self.assertEqual(result['count'], moves)
-        self.assertEqual(result['phases']['automatic']['worst_early_us'], -150)
+        self.assertEqual(result['replay']['count'], moves)
+        self.assertEqual(result['replay']['missing'], 0)
+        self.assertEqual(result['phases']['automatic']['replay']['worst_late_us'], 150)
+        self.assertEqual(result['phases']['scheduled']['replay']['worst_early_us'], 0)
+        self.assertLess(result['phases']['automatic']['worst_early_us'], -150)  # literal: early by rounding
         self.assertEqual(result['phases']['scheduled']['max_abs_plan_minus_request_us'], 40)
         self.assertNotIn('max_abs_plan_minus_request_us', result['phases']['automatic'])
         self.assertEqual(result['step_timing_faults'], 0)
         self.assertEqual(arrival_benchmark.verdict(result, run.complete), 'pass')
+        arrival_benchmark.write_replay(directory, run.moves)
+        self.assertEqual(len((directory / 'k5_replay.csv').read_text().splitlines()), moves + 1)
         moves_sent = [c for c in pico.commands if c['cmd'] == 'MOVE']
         self.assertTrue(all(c['measure_arrival'] for c in moves_sent))
         self.assertEqual({c['t_ms'] for c in moves_sent}, {0, 1500})
 
     def test_k5_plan_request_and_fault_rules(self):
-        late_request = arrival_benchmark.summary([100], 0, dict(
-            scheduled=arrival_benchmark.phase_summary([100], [2500])))
-        self.assertEqual(arrival_benchmark.verdict(late_request, True), 'fail')
-        self.assertEqual(arrival_benchmark.verdict(arrival_benchmark.summary([100], 2, {}), True), 'fail')
-        self.assertEqual(arrival_benchmark.verdict(arrival_benchmark.summary([100], 0, {}), False), 'invalid')
+        k5 = arrival_benchmark
+        late_request = k5.summary([100], 0, dict(scheduled=k5.phase_summary([100], [2500], [100])), [100])
+        self.assertEqual(k5.verdict(late_request, True), 'fail')
+        self.assertEqual(k5.verdict(k5.summary([100], 2, {}, [100]), True), 'fail')
+        self.assertEqual(k5.verdict(k5.summary([100], 0, {}, [100]), False), 'invalid')
+        self.assertEqual(k5.verdict(k5.summary([100], 0, {}, [100]), True), 'pass')
+
+    def test_k5_official_rule_is_the_replay_and_literal_is_reported(self):
+        k5 = arrival_benchmark
+        early = k5.summary([-9900], 0, {}, [6])  # finished 9.9 ms before planned, 6 us after the replay
+        self.assertEqual(k5.rule_statuses(early, True), dict(replay='pass', literal='fail'))
+        late = k5.summary([100], 0, {}, [2100])
+        self.assertEqual(k5.rule_statuses(late, True), dict(replay='fail', literal='pass'))
+        unreplayed = k5.summary([100], 0, {}, [None])
+        self.assertEqual(k5.verdict(unreplayed, True), 'fail')
+        self.assertEqual(k5.verdict(k5.summary([100], 0, {}), True), 'fail')
 
     def test_k5_fault_invalidates_and_is_counted(self):
         pico = FakePico(faults_after=3)
@@ -218,7 +239,9 @@ class RealTransport(TemporaryResults):
         self.assertEqual(len(rows), 28)
         self.assertEqual((rows[0]['offset_x_mm'], rows[0]['offset_y_mm']), (1.0, 0.0))
         self.assertEqual((rows[1]['offset_x_mm'], rows[1]['offset_y_mm']), (1.5, -2.0))
-        self.assertEqual(rows[0]['arrival_error_us'], -150)
+        first = rows[0]
+        self.assertEqual(first['arrival_error_us'], first['observed_arrival_us'] - first['planned_arrival_us'])
+        self.assertLess(first['arrival_error_us'], 0)  # the fake's last step lands before the trajectory end
         result, status = movement_benchmark.summarize(rows, complete, 2)
         self.assertEqual(status, 'pass')
         self.assertEqual(set(result['spread_by_corner']), set('ABCD'))

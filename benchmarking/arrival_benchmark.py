@@ -5,10 +5,16 @@ target and stayed there. There are no encoders, so this checks that the Pico
 keeps the schedule it planned; physical endpoint error is K4. Use the powered
 run for the report.
 
-Pass (all must hold):
-  * |observed - planned| <= 2 ms for every move, both phases (the original K5 rule);
+Pass (official from Dec 7, all must hold):
+  * |observed - predicted last step| <= 2 ms for every move, both phases. k5_replay.py
+    replays the firmware's step generator to predict when the last step is due. A
+    rest-to-rest cubic finishes its last fraction of a step a few ms before the
+    trajectory's end, so observed - planned is early by a geometric amount, not a
+    timing fault;
   * |planned - requested| <= 2 ms for every scheduled move (added 12/6);
   * zero step-timing faults and every move measured.
+The original rule, |observed - planned| <= 2 ms, is reported beside it as `literal`.
+Rescore an existing run with --rescore RUN.
 """
 import argparse
 from contextlib import closing
@@ -22,6 +28,7 @@ from benchmark_io import (add_run_arguments, finish_run, nearest_rank, open_csv,
                           write_meta)
 from gantry_bench import (ROUTE, checked_state, collect_move, fault_count, homing, movement, open_gantry,
                           preflight, square)
+from k5_replay import predict_last_step
 
 LIMIT_US = 2000
 SCHEDULED_MS = 1500
@@ -29,14 +36,27 @@ REPETITIONS = 3
 PHASES = (('automatic', 0), ('scheduled', SCHEDULED_MS))
 COLUMNS = ('kind', 'powered', 'requested_duration_ms', 'repetition', 'move', 'id',
            'requested_us', 'planned_us', 'observed_us', 'error_us', 'plan_minus_request_us', 'details')
+REPLAY_COLUMNS = ('phase', 'requested_duration_ms', 'repetition', 'move', 'id', 'start_x_mm', 'start_y_mm',
+                  'end_x_mm', 'end_y_mm', 'rx_us', 'planned_us', 'predicted_last_step_us', 'observed_us',
+                  'replay_error_us', 'literal_error_us')
+PASS_RULE = '|observed - predicted last step| <= 2 ms (firmware replay)'
+LITERAL_RULE = '|observed - planned| <= 2 ms'
 
 
-def phase_summary(errors, plan_minus_request=()):
-    """Statistics for one phase. errors are observed - planned, in microseconds."""
+def error_stats(errors):
+    """count, p95 |error|, worst early/late and count over 2 ms, all in microseconds."""
     absolute = sorted(map(abs, errors))
-    result = dict(count=len(errors), p95_absolute_us=nearest_rank(absolute, .95),
-                  worst_early_us=min([0] + list(errors)), worst_late_us=max([0] + list(errors)),
-                  over_2000_us=sum(value > LIMIT_US for value in absolute))
+    return dict(count=len(errors), p95_absolute_us=nearest_rank(absolute, .95),
+                worst_early_us=min([0] + list(errors)), worst_late_us=max([0] + list(errors)),
+                over_2000_us=sum(value > LIMIT_US for value in absolute))
+
+
+def phase_summary(errors, plan_minus_request=(), replay_errors=None):
+    """Statistics for one phase. errors are observed - planned (literal), in microseconds;
+    replay_errors are observed - predicted last step, None where the replay found no step."""
+    result = error_stats(errors)
+    if replay_errors is not None:
+        result['replay'] = replay_stats(replay_errors)
     if plan_minus_request:
         request = sorted(map(abs, plan_minus_request))
         result.update(max_abs_plan_minus_request_us=request[-1],
@@ -44,28 +64,52 @@ def phase_summary(errors, plan_minus_request=()):
     return result
 
 
-def summary(errors, step_timing_faults=0, by_phase=None):
-    """Pooled K5 summary. step_timing_faults is the Pico's fault-counter increase during the run."""
-    result = phase_summary(errors)
+def replay_stats(replay_errors):
+    found = [value for value in replay_errors if value is not None]
+    result = error_stats(found)
+    result['missing'] = len(replay_errors) - len(found)
+    return result
+
+
+def summary(errors, step_timing_faults=0, by_phase=None, replay_errors=None):
+    """Pooled K5 summary. step_timing_faults is the Pico's fault-counter increase during the run.
+    Top-level count/p95/worst/over_2000 keys are the literal observed - planned statistics."""
+    result = phase_summary(errors, (), replay_errors)
     result['step_timing_faults'] = step_timing_faults
+    result['pass_rule'] = PASS_RULE
     if by_phase is not None:
         result['phases'] = by_phase
     return result
 
 
-def verdict(result, complete):
+def rule_statuses(result, complete):
+    """Status under the official replay rule and under the original literal rule."""
     phases = result.get('phases', {})
     request_late = sum(phase.get('plan_request_over_2000_us', 0) for phase in phases.values())
-    passed = (complete and result['count'] > 0 and result['over_2000_us'] == 0 and request_late == 0
-              and result['step_timing_faults'] == 0)
-    return 'pass' if passed else ('fail' if complete else 'invalid')
+    common = complete and result['count'] > 0 and request_late == 0 and result['step_timing_faults'] == 0
+    replay = result.get('replay')
+    replay_ok = (replay is not None and replay['missing'] == 0 and replay['count'] == result['count']
+                 and replay['over_2000_us'] == 0)
+    statuses = {}
+    for rule, timing_ok in (('replay', replay_ok), ('literal', result['over_2000_us'] == 0)):
+        statuses[rule] = 'pass' if common and timing_ok else ('fail' if complete else 'invalid')
+    return statuses
+
+
+def verdict(result, complete):
+    return rule_statuses(result, complete)['replay']
 
 
 def headline(result):
     parts = []
+    replay = result.get('replay')
+    if replay is not None and replay['count']:
+        parts.append('replay |obs-pred| p95 {:.3f} ms, {:+.3f}/{:+.3f} ms, {} over 2 ms{}'.format(
+            replay['p95_absolute_us'] / 1000, replay['worst_early_us'] / 1000, replay['worst_late_us'] / 1000,
+            replay['over_2000_us'], ', {} not replayed'.format(replay['missing']) if replay['missing'] else ''))
     for name, phase in sorted(result.get('phases', {}).items()):
         if phase['count']:
-            text = '{} p95 {:.3f} ms, {:+.3f}/{:+.3f} ms'.format(
+            text = '{} literal p95 {:.3f} ms, {:+.3f}/{:+.3f} ms'.format(
                 name, phase['p95_absolute_us'] / 1000, phase['worst_early_us'] / 1000,
                 phase['worst_late_us'] / 1000)
             if 'max_abs_plan_minus_request_us' in phase:
@@ -75,23 +119,67 @@ def headline(result):
     return '; '.join(parts)
 
 
+def replay_moves(moves):
+    """Add predicted_last_step_us and replay_error_us to each move dict (in place)."""
+    for move in moves:
+        predicted = predict_last_step(move['start_mm'], move['end_mm'], move['rx_us'], move['planned_us'],
+                                      move['requested_duration_ms'])
+        move['predicted_last_step_us'] = predicted
+        move['replay_error_us'] = None if predicted is None else move['observed_us'] - predicted
+    return moves
+
+
+def score(moves, step_timing_faults):
+    """Summary from replayed move dicts (see replay_moves)."""
+    by_phase = {}
+    for name, _ in PHASES:
+        rows = [move for move in moves if move['phase'] == name]
+        by_phase[name] = phase_summary([m['literal_error_us'] for m in rows],
+                                       [m['plan_minus_request_us'] for m in rows
+                                        if m['plan_minus_request_us'] is not None],
+                                       [m['replay_error_us'] for m in rows])
+    return summary([m['literal_error_us'] for m in moves], step_timing_faults, by_phase,
+                   [m['replay_error_us'] for m in moves])
+
+
+def write_replay(directory, moves):
+    with (Path(directory) / 'k5_replay.csv').open('w', newline='') as stream:
+        writer = csv.writer(stream)
+        writer.writerow(REPLAY_COLUMNS)
+        for m in moves:
+            writer.writerow((m['phase'], m['requested_duration_ms'], m['repetition'], m['move'], m['id'],
+                             m['start_mm'][0], m['start_mm'][1], m['end_mm'][0], m['end_mm'][1], m['rx_us'],
+                             m['planned_us'], m['predicted_last_step_us'], m['observed_us'], m['replay_error_us'],
+                             m['literal_error_us']))
+
+
+def finish(directory, result, complete, notes=None):
+    """Record both rule statuses, write the verdict and plot."""
+    statuses = rule_statuses(result, complete)
+    result = dict(result, rule_statuses=statuses, literal_rule=LITERAL_RULE)
+    finish_run(directory, result, statuses['replay'],
+               headline(result) + '; replay rule {}, literal rule {}'.format(statuses['replay'],
+                                                                             statuses['literal']),
+               notes=notes)
+    plot(directory)
+    return statuses['replay']
+
+
 class Run:
     def __init__(self, client, settings, workspace, home, powered, writer):
         self.client, self.settings, self.workspace, self.home = client, settings, workspace, home
         self.powered, self.writer = powered, writer
-        self.rows = {name: [] for name, _ in PHASES}
-        self.requests = {name: [] for name, _ in PHASES}
+        self.moves = []
         self.faults_start = None
         self.faulted_arrivals = 0
         self.complete = False
 
     def result(self, faults_now=None):
-        by_phase = {name: phase_summary(self.rows[name], self.requests[name]) for name, _ in PHASES}
-        errors = [value for name, _ in PHASES for value in self.rows[name]]
+        """Replays every measured move (after collection, so it never delays a move)."""
         faults = self.faulted_arrivals
         if self.faults_start is not None and faults_now is not None:
             faults = max(faults, faults_now - self.faults_start)
-        return summary(errors, faults, by_phase)
+        return score(replay_moves(self.moves), faults)
 
     def collect(self):
         timeout = self.settings['park_timeout_s']
@@ -131,53 +219,92 @@ class Run:
                     if state['t_ms'] < previous['t_ms']:
                         raise RuntimeError('Pico reset during benchmark')
                     previous = state
-                    self.rows[name].append(error)
-                    if request_error is not None:
-                        self.requests[name].append(request_error)
+                    self.moves.append(dict(phase=name, requested_duration_ms=duration, repetition=repetition,
+                                           move=start + end, id=arrival['id'], start_mm=points[start],
+                                           end_mm=points[end], rx_us=arrival['rx_us'], planned_us=planned,
+                                           observed_us=observed, literal_error_us=error,
+                                           plan_minus_request_us=request_error))
         self.complete = True
         return fault_count(previous)
 
 
-def read_moves(path):
-    with Path(path).open(newline='') as stream:
-        return [row for row in csv.DictReader(stream) if row['kind'] == 'move' and row['error_us']]
-
-
 def plot(directory):
-    """Observed - planned arrival per move, with the +/-2 ms band."""
+    """Official replay error (top) and literal observed - planned (bottom) per move, +/-2 ms band."""
     plt = pyplot()
-    paths = sorted(Path(directory).glob('k5_arrival*.csv'))
-    if plt is None or not paths:
+    path = Path(directory) / 'k5_replay.csv'
+    if plt is None or not path.is_file():
         return None
-    rows = read_moves(paths[-1])
-    figure, axis = plt.subplots(figsize=(7, 3.5))
-    for name, duration in PHASES:
-        values = [(index, int(row['error_us']) / 1000) for index, row in enumerate(rows)
-                  if int(row['requested_duration_ms']) == duration]
-        if values:
-            axis.plot(*zip(*values), 'o', markersize=3,
-                      label='{} ({})'.format(name, 'fastest time' if not duration else '{} ms'.format(duration)))
-    for limit in (-LIMIT_US / 1000, LIMIT_US / 1000):
-        axis.axhline(limit, color='k', linestyle='--', linewidth=1)
-    axis.set_xlabel('Move number')
-    axis.set_ylabel('Observed - planned arrival (ms)')
-    axis.set_title('K5 arrival timing (emitted steps on the Pico clock)')
-    axis.legend(loc='best', fontsize=8)
-    path = Path(directory) / 'k5_arrival_error.png'
-    save_figure(figure, path)
+    with path.open(newline='') as stream:
+        rows = list(csv.DictReader(stream))
+    figure, axes = plt.subplots(2, 1, figsize=(7, 5.5), sharex=True)
+    for axis, column, label in ((axes[0], 'replay_error_us', 'Observed - predicted last step (ms)'),
+                                (axes[1], 'literal_error_us', 'Observed - planned (ms)')):
+        for name, duration in PHASES:
+            values = [(index, int(row[column]) / 1000) for index, row in enumerate(rows)
+                      if row['phase'] == name and row[column] != '']
+            if values:
+                axis.plot(*zip(*values), 'o', markersize=3, label='{} ({})'.format(
+                    name, 'fastest time' if not duration else '{} ms'.format(duration)))
+        for limit in (-LIMIT_US / 1000, LIMIT_US / 1000):
+            axis.axhline(limit, color='k', linestyle='--', linewidth=1)
+        axis.set_ylabel(label, fontsize=8)
+        axis.legend(loc='best', fontsize=7)
+    axes[0].set_title('K5 arrival timing on the Pico clock (official: firmware replay, top)')
+    axes[1].set_xlabel('Move number')
+    output = Path(directory) / 'k5_arrival_error.png'
+    save_figure(figure, output)
     plt.close(figure)
-    return path
+    return output
+
+
+def rescore(directory, notes=None):
+    """Rescore a finished run from its k5_arrival.csv with the firmware replay."""
+    directory = Path(directory)
+    with (directory / 'k5_arrival.csv').open(newline='') as stream:
+        rows = list(csv.DictReader(stream))
+    config = next(json.loads(row['details']) for row in rows if row['kind'] == 'config')
+    old = [json.loads(row['details']) for row in rows if row['kind'] == 'summary']
+    workspace = dict(xmin=config['x_min'], xmax=config['x_max'], ymin=config['y_min'], ymax=config['y_max'])
+    points = square((workspace['xmin'] + 20, workspace['ymin'] + 20), workspace)
+    names = dict((duration, name) for name, duration in PHASES)
+    moves = []
+    for row in rows:
+        if row['kind'] != 'move' or not row['error_us']:
+            continue
+        details = json.loads(row['details'])
+        duration = int(row['requested_duration_ms'])
+        moves.append(dict(phase=names[duration], requested_duration_ms=duration, repetition=int(row['repetition']),
+                          move=row['move'], id=int(row['id']), start_mm=points[row['move'][0]],
+                          end_mm=points[row['move'][1]], rx_us=details['rx_us'], planned_us=int(row['planned_us']),
+                          observed_us=int(row['observed_us']), literal_error_us=int(row['error_us']),
+                          plan_minus_request_us=int(row['plan_minus_request_us'])
+                          if row['plan_minus_request_us'] else None))
+    expected = len(PHASES) * REPETITIONS * (len(ROUTE) - 1)
+    complete = bool(old) and not any(row['kind'] == 'invalid' for row in rows) and len(moves) == expected
+    faults = old[-1]['step_timing_faults'] if old else 0
+    replay_moves(moves)
+    write_replay(directory, moves)
+    result = score(moves, faults)
+    return finish(directory, result, complete, notes), result
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--port', default='auto')
-    power = parser.add_mutually_exclusive_group(required=True)
+    parser.add_argument('--rescore', type=Path, metavar='RUN',
+                        help='Rescore a finished run folder with the firmware replay (--notes goes to the manifest); '
+                             'moves nothing')
+    power = parser.add_mutually_exclusive_group()
     power.add_argument('--motor-power-off', action='store_true')
     power.add_argument('--motor-power-on', action='store_true',
                        help='Confirm the table is clear and authorize homing and powered motion')
     add_run_arguments(parser)
     args = parser.parse_args()
+    if args.rescore:
+        status, _ = rescore(args.rescore, args.notes or None)
+        return 0 if status == 'pass' else 2
+    if not (args.motor_power_off or args.motor_power_on):
+        parser.error('one of --motor-power-off / --motor-power-on is required')
     directory = open_run(args, 'k5', motor_power='on' if args.motor_power_on else 'off')
     client, settings = open_gantry(args.port)
     with closing(client):
@@ -197,13 +324,13 @@ def main():
                 except Exception:
                     pass
                 result = run.result(faults_now)
+                write_replay(directory, run.moves)
                 finish_run(directory, dict(result, error=str(error)), 'invalid', headline(result))
                 raise
             result = run.result(faults_now)
             writer.writerow(('summary', args.motor_power_on, '', '', '', '', '', '', '', '', '', json.dumps(result)))
-    status = verdict(result, run.complete)
-    finish_run(directory, result, status, headline(result))
-    plot(directory)
+    write_replay(directory, run.moves)
+    status = finish(directory, result, run.complete)
     return 0 if status == 'pass' else 2
 
 

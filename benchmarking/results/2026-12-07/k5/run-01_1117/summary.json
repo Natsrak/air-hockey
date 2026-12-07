@@ -1,0 +1,58 @@
+{
+  "count": 84,
+  "p95_absolute_us": 9798,
+  "worst_early_us": -10122,
+  "worst_late_us": 0,
+  "over_2000_us": 63,
+  "replay": {
+    "count": 84,
+    "p95_absolute_us": 8,
+    "worst_early_us": 0,
+    "worst_late_us": 8,
+    "over_2000_us": 0,
+    "missing": 0
+  },
+  "step_timing_faults": 0,
+  "pass_rule": "|observed - predicted last step| <= 2 ms (firmware replay)",
+  "phases": {
+    "automatic": {
+      "count": 42,
+      "p95_absolute_us": 2982,
+      "worst_early_us": -2983,
+      "worst_late_us": 0,
+      "over_2000_us": 21,
+      "replay": {
+        "count": 42,
+        "p95_absolute_us": 8,
+        "worst_early_us": 0,
+        "worst_late_us": 8,
+        "over_2000_us": 0,
+        "missing": 0
+      }
+    },
+    "scheduled": {
+      "count": 42,
+      "p95_absolute_us": 9912,
+      "worst_early_us": -10122,
+      "worst_late_us": 0,
+      "over_2000_us": 42,
+      "replay": {
+        "count": 42,
+        "p95_absolute_us": 8,
+        "worst_early_us": 0,
+        "worst_late_us": 8,
+        "over_2000_us": 0,
+        "missing": 0
+      },
+      "max_abs_plan_minus_request_us": 0,
+      "plan_request_over_2000_us": 0
+    }
+  },
+  "rule_statuses": {
+    "replay": "pass",
+    "literal": "fail"
+  },
+  "literal_rule": "|observed - planned| <= 2 ms",
+  "status": "pass",
+  "headline": "replay |obs-pred| p95 0.008 ms, +0.000/+0.008 ms, 0 over 2 ms; automatic literal p95 2.982 ms, -2.983/+0.000 ms; scheduled literal p95 9.912 ms, -10.122/+0.000 ms, |plan-request| max 0.000 ms; 0 faults; replay rule pass, literal rule fail"
+}

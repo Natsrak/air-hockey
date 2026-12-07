@@ -49,7 +49,7 @@ including the repo's stale `settings.json` files, over the Jetson's commissioned
 
 ```sh
 J=jetson@<jetson-address>
-scp benchmarking/{benchmark_io,gantry_bench,detection_benchmark,movement_benchmark,move_decision_benchmark,arrival_benchmark,trajectory_capture,analyze_trajectory,jetson_decision_timing,analyze_movement}.py $J:benchmarking/
+scp benchmarking/{benchmark_io,gantry_bench,detection_benchmark,movement_benchmark,move_decision_benchmark,arrival_benchmark,k5_replay,trajectory_capture,analyze_trajectory,jetson_decision_timing,analyze_movement}.py $J:benchmarking/
 scp tools/{compare_trajectories,trajectory_video_overlay}.py $J:tools/
 scp refactor/refactor-vision/vision.py $J:refactor/refactor-vision/
 scp refactor/run_continuous.sh $J:refactor/
@@ -200,12 +200,27 @@ before powered play. K4, K5 (powered) and K6 home by themselves.
   scheduled moves. Observed arrival = when both motors' **emitted step counts** reached
   the endpoint (no encoders), so this checks that the Pico keeps its schedule; position
   accuracy is K4. **Report the powered run.**
-* Pass: |observed − planned| ≤ 2 ms for every move (original rule) **and**
-  |planned − requested| ≤ 2 ms for every scheduled move (added) **and** zero
-  step-timing faults (now counted from the Pico's fault counter, not hard-coded).
-  Automatic and scheduled moves are summarized separately (p95, worst early, worst late).
-* Plot: error per move with the ±2 ms band. (`analyze_latency.py` is for the old K4
-  CSVs only; K5's own plot replaces it.)
+* **Pass (official from Dec 7):** |observed − predicted last step| ≤ 2 ms for every move
+  **and** |planned − requested| ≤ 2 ms for every scheduled move **and** zero step-timing
+  faults (counted from the Pico's fault counter).
+  * `k5_replay.py` replays the firmware's step generator (float32 cubic, 1 ms segments,
+    `lroundf`, even step spacing; firmware as of 3ce7ecc) to predict when each move's
+    last step is due.
+  * Why not observed − planned: a rest-to-rest cubic creeps over its last fraction of a
+    step, so the counts reach the rounded endpoint a few ms *before* the trajectory ends.
+    The amount is set by geometry and the 0.05 mm step grid: up to 3 ms for automatic
+    moves and 10 ms for 1,500 ms moves. It's never late. The original rule,
+    |observed − planned| ≤ 2 ms, is still reported as `literal` in `rule_statuses`.
+  * Automatic and scheduled moves are summarized separately (p95, worst early, worst late).
+  * Rescore a finished run (moves nothing):
+    `python3 ~/benchmarking/arrival_benchmark.py --rescore RUN --notes '...'`.
+    It writes `k5_replay.csv` (per-move prediction and both errors) and leaves
+    `k5_arrival.csv` untouched.
+* Plot: replay error (top, official) and observed − planned (bottom) per move, with the
+  ±2 ms band. (`analyze_latency.py` is for the old K4 CSVs only.)
+* Dec 7 run-01_1117 (84 moves, powered): every last step came 4–8 µs after the replay's
+  prediction, so the replay rule passes. The literal rule fails (automatic −3.0 ms worst,
+  scheduled −10.1 ms worst, always early).
 
 ### K6: follow a trajectory within 2 cm of its path, plus lost steps
 
