@@ -431,11 +431,33 @@ static void cmdStream(JsonDocument &d, long id) {
   reply(id, "ACCEPTED");
 }
 
+static constexpr uint8_t SCOREBOARD_POWER_PIN = 19;
+static constexpr uint64_t SCOREBOARD_PRESS_US = 150000;
+static uint64_t scoreboardReleaseUs = 0;
+static long scoreboardCommandId = -1;
+
+static void pressScoreboardPower(long id) {
+  if (scoreboardReleaseUs) return reply(id, "ERROR", "scoreboard_busy");
+  digitalWrite(SCOREBOARD_POWER_PIN, HIGH);
+  pinMode(SCOREBOARD_POWER_PIN, OUTPUT);
+  scoreboardCommandId = id;
+  scoreboardReleaseUs = time_us_64() + SCOREBOARD_PRESS_US;
+}
+
+static void serviceScoreboardPower(uint64_t now) {
+  if (!scoreboardReleaseUs || now < scoreboardReleaseUs) return;
+  pinMode(SCOREBOARD_POWER_PIN, INPUT);
+  scoreboardReleaseUs = 0;
+  reply(scoreboardCommandId, "DONE");
+}
+
 static void handleLine(const char *s, uint64_t rxUs) {
   JsonDocument d;
   if (deserializeJson(d, s)) return reply(-1, "ERROR", "bad_json");
   long id = d["id"] | -1L;
   const char *cmd = d["cmd"] | "";
+
+  if (!strcmp(cmd, "SCOREBOARD_POWER")) return pressScoreboardPower(id);
 
   if (homeBusy() && strcmp(cmd,"STOP") && strcmp(cmd,"STATE") && strcmp(cmd,"SWITCHES") && strcmp(cmd,"CONFIG") && strcmp(cmd,"STREAM"))
     return reply(id,"ERROR","homing_busy");
@@ -485,6 +507,7 @@ static void pollSerial() {
 // ---------- core 0
 
 void setup() {
+  pinMode(SCOREBOARD_POWER_PIN, INPUT);
   Serial.begin(BAUD);
   while (!motionReady()) {}
   if (home_settings::ENABLED) {
@@ -515,6 +538,7 @@ void loop() {
   processLimitRecovery();
   pollSerial();
   uint64_t now = time_us_64();
+  serviceScoreboardPower(now);
   if (moveId >= 0 && now >= submitted.startUs + (uint64_t)(submitted.arriveS * 1e6f)) {
     reply(moveId, "DONE");
     moveId = -1;

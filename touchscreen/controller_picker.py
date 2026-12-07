@@ -9,12 +9,16 @@ import signal
 import subprocess
 import sys
 import textwrap
-from threading import Thread
+from threading import Event, Thread
 from typing import NamedTuple, Optional
 
 if __package__:
+    from .music import Music
+    from .scoreboard_power import pulse_scoreboard
     from .touch_test import send, touch_messages
 else:
+    from music import Music
+    from scoreboard_power import pulse_scoreboard
     from touch_test import send, touch_messages
 
 
@@ -51,12 +55,41 @@ class Screen:
             send(self.connection,
                  f'xstr {x},{top},{width},20,{self.font},65535,{color},1,1,1,"{line}"')
 
+    def tabs(self, active):
+        for x, name in ((0, "Game"), (136, "Music")):
+            self.box(0, 40, name, 1358 if name == active else 4226, x=x, width=136)
+
+    def music(self, music):
+        self.clear()
+        self.tabs("Music")
+        folder = music.folder.name
+        pages = max(1, (len(music.entries) + music.ROWS - 1) // music.ROWS)
+        self.box(42, 38, f"{folder}  {music.page + 1}/{pages}")
+        self.box(82, 46, music.playback)
+        start = music.page * music.ROWS
+        for row, entry in enumerate(music.entries[start:start + music.ROWS]):
+            label = f"[{entry.name}]" if entry.is_dir() else entry.name
+            self.box(130 + row * 46, 44, label)
+        if not music.entries:
+            self.box(130, 44, music.folder_error or "No music here")
+        if music.folder != music.root:
+            self.box(316, 38, "Up", x=0, width=90)
+        if music.page:
+            self.box(316, 38, "Prev", x=90, width=91)
+        if start + music.ROWS < len(music.entries):
+            self.box(316, 38, "Next", x=181, width=91)
+        self.box(356, 40, "Stop")
+        self.box(398, 38, music.volume)
+        for x, label in ((0, "+5%"), (90, "-5%"), (181, "Unmute")):
+            self.box(438, 42, label, x=x, width=90)
+
     def menu(self, choices, page, selected):
         self.clear()
         pages = max(1, (len(choices) + self.ROWS - 1) // self.ROWS)
-        self.box(0, 42, f"Select controller {page + 1}/{pages}")
+        self.tabs("Game")
+        self.box(42, 20, f"Select model {page + 1}/{pages}")
         for row, choice in enumerate(choices[page * self.ROWS:(page + 1) * self.ROWS]):
-            self.box(46 + row * 69, 65, choice.name, 1358 if choice == selected else 4226)
+            self.box(64 + row * 65, 62, choice.name, 1358 if choice == selected else 4226)
 
         if page > 0:
             self.box(397, 37, "Prev", x=0, width=135)
@@ -66,6 +99,7 @@ class Screen:
 
     def status(self, title, detail, action):
         self.clear()
+        self.tabs("Game")
         self.box(42, 60, title)
         self.box(126, 218, detail)
         if action:
@@ -197,7 +231,7 @@ def load_choices(directory):
     return choices
 
 
-def run_picker(connection, args):
+def run_picker(connection, args, stopping=None):
     screen = Screen(connection, args.font)
     switches = switch_names(args.launcher)
     choices = load_choices(args.models)
@@ -205,11 +239,29 @@ def run_picker(connection, args):
     process = status = messages = None
     state = "menu"
 
-    send(connection, "vis 255,0")
-    send(connection, "sendxy=1")
+    active = "Game"
+    stopping = stopping if stopping is not None else Event()
+    music = Music(getattr(args, "music", Path.home() / "music"))
+
+    def draw_game():
+        if state == "menu":
+            screen.menu(choices, page, selected)
+        elif state == "running":
+            screen.status("Running", selected.name, "Cancel")
+        elif state == "stopping":
+            screen.status("Stopping", "Waiting for runner cleanup", None)
+        else:
+            screen.status(error_title, error_detail, "Tap to acknowledge")
+
     try:
+        send(connection, "vis 255,0")
+        send(connection, "sendxy=1")
         screen.menu(choices, page, selected)
         for frame in touch_messages(connection, report_idle=True):
+            if stopping.is_set():
+                break
+            if music.update() and active == "Music":
+                screen.music(music)
             if process is not None:
                 while True:
                     try:
@@ -223,14 +275,19 @@ def run_picker(connection, args):
                         state = "menu"
                         choices = load_choices(args.models)
                         page, selected = 0, None
-                        screen.menu(choices, page, selected)
+                        if active == "Game":
+                            draw_game()
                     elif state != "error":
                         state = "error"
-                        screen.status("Run failed", status.detail(code), "Tap to acknowledge")
+                        error_title, error_detail = "Run failed", status.detail(code)
+                        active = "Game"
+                        draw_game()
                     continue
                 if status.paused and state == "running":
                     state = "error"
-                    screen.status("Motion paused", status.detail(), "Tap to acknowledge")
+                    error_title, error_detail = "Motion paused", status.detail()
+                    active = "Game"
+                    draw_game()
                     continue
 
             if frame is None or len(frame) != 6 or frame[0] != 0x67 or frame[5] != 1:
@@ -238,6 +295,21 @@ def run_picker(connection, args):
             x = int.from_bytes(frame[1:3], "big")
             y = int.from_bytes(frame[3:5], "big")
             if x >= screen.WIDTH or y >= screen.HEIGHT:
+                continue
+
+            if y < 40:
+                if x < 136:
+                    active = "Game"
+                    draw_game()
+                elif active != "Music":
+                    active = "Music"
+                    music.browse(music.folder)
+                    music.commands.put(("mixer", None))
+                    screen.music(music)
+                continue
+            if active == "Music":
+                if music.tap(x, y):
+                    screen.music(music)
                 continue
 
             if state == "error" and process is None:
@@ -254,10 +326,10 @@ def run_picker(connection, args):
             if state != "menu":
                 continue
 
-            if 46 <= y < 391:
-                row, offset = divmod(y - 46, 69)
+            if 64 <= y < 389:
+                row, offset = divmod(y - 64, 65)
                 index = page * screen.ROWS + row
-                if offset < 65 and index < len(choices):
+                if offset < 62 and index < len(choices):
                     selected = choices[index]
             elif 397 <= y < 434:
                 if x < 135 and page > 0:
@@ -272,7 +344,8 @@ def run_picker(connection, args):
                 except OSError as error:
                     state = "error"
                     print(error, file=sys.stderr)
-                    screen.status("Launch failed", str(error), "Tap to acknowledge")
+                    error_title, error_detail = "Launch failed", str(error)
+                    draw_game()
                     continue
 
                 messages = Queue()
@@ -286,8 +359,13 @@ def run_picker(connection, args):
             screen.menu(choices, page, selected)
 
     finally:
-        if process is not None and process.poll() is None:
-            process.send_signal(signal.SIGINT)
+        runner_active = process is not None and process.poll() is None
+        try:
+            if runner_active and state != "stopping":
+                process.send_signal(signal.SIGINT)
+        finally:
+            music.close()
+        if runner_active:
             print("Waiting for runner cleanup", flush=True)
             process.wait()
         send(connection, "sendxy=0")
@@ -305,11 +383,17 @@ def main():
     parser.add_argument("--launcher", type=Path,
                         default=local_launcher if local_launcher.is_file()
                         else Path.home() / "refactor/run_continuous.sh")
+    parser.add_argument("--music", type=Path, default=Path("/home/jetson/music"))
+    parser.add_argument("--scoreboard-port", help="stable serial path for the scoreboard Pico")
+    parser.add_argument("--scoreboard-protocol", choices=("button-test", "gantry"))
     parser.add_argument("--font", type=int, default=0, help="panel's built-in 20 px or smaller font ID")
     parser.add_argument("--demo", action="store_true", help="simulate a launch and fault without hardware motion")
     args = parser.parse_args()
     args.launcher = args.launcher.resolve()
     args.models = args.models.resolve()
+    args.music = args.music.resolve()
+    if bool(args.scoreboard_port) != bool(args.scoreboard_protocol):
+        parser.error("--scoreboard-port and --scoreboard-protocol must be supplied together")
     if not args.demo and not args.launcher.is_file():
         parser.error(f"launcher not found: {args.launcher}")
     if args.baud <= 0 or not 0 <= args.font <= 255:
@@ -317,7 +401,14 @@ def main():
 
     try:
         with serial.Serial(args.port, args.baud, timeout=0.1, write_timeout=1) as connection:
-            run_picker(connection, args)
+            if args.scoreboard_port and not args.demo:
+                pulse_scoreboard(args.scoreboard_port, args.scoreboard_protocol)
+            stopping = Event()
+            old_handler = signal.signal(signal.SIGTERM, lambda *_: stopping.set())
+            try:
+                run_picker(connection, args, stopping)
+            finally:
+                signal.signal(signal.SIGTERM, old_handler)
     except KeyboardInterrupt:
         return 0
     except (OSError, ValueError) as error:

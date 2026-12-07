@@ -158,6 +158,79 @@ class SyntheticCamera:
 
 
 class PipelineTests(unittest.TestCase):
+    def test_detection_timing_with_camera_only_loop(self):
+        class SkippingCamera(SyntheticCamera):
+            def read(self, divisor=1):
+                self.consumed += 1
+                return super().read(divisor)
+
+        events = []
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / 'detection.jsonl'
+            argv = ['vision.py', '--two-dimensional', '--trace-detection-timing',
+                    '--seconds', '.35', '--log', str(output)]
+            with patch.object(sys, 'argv', argv), \
+                 patch.object(intercept.vision, 'LatestCamera', return_value=SkippingCamera()), \
+                 patch.object(intercept.vision, 'DETECTION_WARMUP_S', .02):
+                self.assertIn(intercept.vision.main(), (0, 2))
+            events = [json.loads(line) for line in output.read_text().splitlines()]
+        samples = [entry for entry in events if entry['event'] == 'detection_timing_sample']
+        summary = next(entry for entry in events if entry['event'] == 'detection_timing_summary')
+        self.assertTrue(summary['complete'])
+        self.assertGreater(len(samples), 1)
+        self.assertEqual(summary['processed'], len(samples))
+        self.assertEqual(summary['skipped'], len(samples) - 1)
+        self.assertEqual(summary['detected'] + summary['misses'], len(samples))
+        self.assertTrue(all(row['result_monotonic_s'] >= row['received_monotonic_s']
+                            for row in samples))
+
+    def test_detection_timing_excludes_miss_latency_from_deadline(self):
+        trace = intercept.vision.DetectionTiming(1., 2.)
+        trace.samples = [(1, 1., 1.01, True), (2, 1.1, 1.2, False)]
+        events = {}
+        self.assertTrue(trace.report(lambda event, **fields: events.update({event: fields}), True))
+        self.assertEqual(events['detection_timing_summary']['misses'], 1)
+        self.assertEqual(events['detection_timing_summary']['over_20_ms'], 0)
+
+    def test_move_decision_benchmark_matches_replies_and_requires_pico_timing(self):
+        from benchmarking.move_decision_benchmark import Benchmark
+
+        class TimingPeer(SerialPeer):
+            def write(self, data):
+                packet = json.loads(data)
+                self.reply(dict(type='state', t_ms=100))
+                self.reply(dict(status='PREEMPTED', id=packet['id'] - 1))
+                if packet['x_mm'] < 0:
+                    self.reply(dict(status='ERROR', id=packet['id'], reason='out_of_bounds',
+                                    decision_elapsed_us=3010))
+                else:
+                    self.reply(dict(status='ACCEPTED', id=packet['id']))
+                return len(data)
+
+        rows = []
+        benchmark = Benchmark(client_with(TimingPeer()), SimpleNamespace(writerow=rows.append), WORKSPACE)
+        ident, elapsed = benchmark.move('rejection', -1, 100, rejection=('out_of_bounds',))
+        self.assertEqual((ident, elapsed), (100, 3010))
+        self.assertEqual(rows[0][3:6], ('ERROR', 'out_of_bounds', 3010))
+        with self.assertRaisesRegex(RuntimeError, 'Missing or invalid Pico decision timing'):
+            benchmark.move('rest', 100, 100)
+
+    def test_manual_rehome_stops_before_homing(self):
+        from unittest.mock import Mock, call
+
+        operations = Mock()
+        client, workspace, settings = operations.client, {}, {'recovery_timeout_s': 15}
+        with patch.object(intercept.movement, 'disable_stream', operations.disable_stream), \
+             patch.object(intercept.movement, 'wait_stopped', operations.wait_stopped), \
+             patch.object(intercept.homing, 'home', operations.home):
+            intercept.manual_rehome(client, workspace, settings, {}, operations.emit)
+        self.assertEqual(operations.mock_calls[:4], [
+            call.emit('manual_rehome_started'), call.disable_stream(client),
+            call.client.stop(), call.wait_stopped(client, 15),
+        ])
+        operations.home.assert_called_once()
+        self.assertFalse(client.limit_recovery_seen)
+
     def test_gantry_uses_the_standalone_scoreboard_beam_filter(self):
         standalone = ROOT.parent / 'scoreboard/pico_scoreboard/goal_detector.h'
         gantry = ROOT / 'refactor-movement/gantry/goal_detector.h'
@@ -505,7 +578,7 @@ class PipelineTests(unittest.TestCase):
         controller.target.return_value = True
         events = []
         with patch.object(intercept.time, 'monotonic', side_effect=lambda: camera.received), \
-                patch.object(intercept.vision, 'observe', side_effect=lambda puck, *_: dict(puck_xy_m=puck)), \
+                patch.object(intercept.vision, 'observe', side_effect=lambda puck, *_, **kw: dict(puck_xy_m=puck)), \
                 patch.object(policy, 'observation', wraps=policy.observation) as observation:
             intercept.run_trials(args, policy, policy.meta, camera, {'matrix': np.eye(3)},
                                  settings, controller, lambda **event: events.append(event), 10.65, 10.)
@@ -577,7 +650,7 @@ class PipelineTests(unittest.TestCase):
                 with patch.object(intercept.time, 'monotonic', side_effect=lambda: camera.received), \
                         patch.object(policy, 'play', return_value=play, create=True), \
                         patch.object(intercept.vision, 'observe',
-                                     side_effect=lambda puck, *_: dict(puck_xy_m=puck)):
+                                     side_effect=lambda puck, *_, **kw: dict(puck_xy_m=puck)):
                     intercept.run_trials(
                         args, policy, execution, camera, {'matrix': np.eye(3)}, settings, controller,
                         lambda event, **fields: events.append((event, camera.received, fields)),
@@ -855,6 +928,7 @@ class PipelineTests(unittest.TestCase):
             intercept.run(args, policy, vision, motors, homing, limits,
                           lambda event, **fields: events.append((event, fields)))
         names = [name for name, _ in events]
+        self.assertFalse(any(name.startswith('detection_timing_') for name in names))
         self.assertLess(names.index('homed'), names.index('calibrated'))
         self.assertLess(names.index('ready'), names.index('shot_started'))
         self.assertIn('accepted', names)

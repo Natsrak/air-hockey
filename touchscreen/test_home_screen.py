@@ -167,6 +167,44 @@ def test_running_page_music_buttons_do_not_stop_the_robot(tmp_path, monkeypatch)
     child.send_signal.assert_called_once_with(signal.SIGINT)  # only from the exit cleanup
 
 
+def test_rehome_keeps_score_and_does_not_disable_playlists_or_stop(tmp_path, monkeypatch):
+    child = Mock()
+    child.poll.return_value = None
+    monkeypatch.setattr(home, "launch", Mock(return_value=child))
+    monkeypatch.setattr(home, "Thread", Mock())
+    app, _, _ = make_app(tmp_path, monkeypatch, [])
+    app.selected = Selection(tmp_path / "net_a.npz")
+    app.start_run()
+
+    def update(event, **fields):
+        app.messages.put(json.dumps(dict(event=event, **fields)))
+        app.service_runner()
+
+    app.tap(*center(home.RUN_REHOME))
+    child.send_signal.assert_not_called()
+    update("manual_rehome_available")
+    update("scoreboard", state="playing", robot=3, opponent=2)
+    app.tap(*center(home.RUN_REHOME))
+    app.tap(*center(home.RUN_REHOME))
+    child.send_signal.assert_called_once_with(signal.SIGUSR1)
+    app.tap(*center(home.RUN_MUSIC_MENU))
+    assert app.page == "music"
+    app.tap(*center(home.BACK))
+    assert app.page == "running"
+    update("motion_paused", reason="Switch trip", can_rehome=True)
+    assert app.page == "error"
+    app.tap(*center(home.PAUSED_REHOME))
+    assert child.send_signal.call_count == 2
+    app.messages.put('{"event":"manual_rehome_started"}')
+    update("manual_rehome_complete")
+    assert app.page == "running"
+    assert app.shown["score"] == ("Live score", (3, 2))
+    app.tap(*center(home.RUN_REHOME))
+    app.tap(*center(home.STOP))
+    child.send_signal.assert_called_with(signal.SIGINT)
+    assert app.page == "stopping"
+
+
 def test_now_playing_shows_the_artist_only_on_the_music_page(tmp_path, monkeypatch):
     app, panel, player = make_app(tmp_path, monkeypatch, [])
     playlist = library()[-1]
@@ -320,3 +358,45 @@ def test_benchmark_menu_pages_and_keeps_recording_separate(tmp_path, monkeypatch
     assert app.page == "benchmark_saved"
     app.tap(*center(home.BACK))
     assert app.page == "benchmarks"
+
+
+def test_timing_benchmarks_require_motor_power_confirmation_and_show_result(tmp_path, monkeypatch):
+    process = Mock()
+    process.poll.return_value = None
+    start = Mock(return_value=process)
+    monkeypatch.setattr(home.subprocess, "Popen", start)
+    monkeypatch.setattr(home, "Thread", Mock())
+    app, panel, _ = make_app(tmp_path, monkeypatch, [])
+
+    app.tap(*center(home.HOME_BENCHMARKS))
+    app.tap(*center(home.model_row_box(2)))
+    assert app.page == "benchmark_confirm"
+    assert any("Motor power OFF" in command for command in panel.commands)
+    start.assert_not_called()
+    app.tap(*center(home.LAUNCH))
+    command = start.call_args.args[0]
+    assert command[command.index("--kind") + 1] == "k2-moving"
+    assert "--model" not in command
+    app.messages.put('{"event": "ready"}')
+    app.messages.put('{"event": "benchmark_saved", "capture": "k2-moving.demo", '
+                     '"passed": false, "metrics": ["Max 21.00 ms"]}')
+    app.messages.put(None)
+    process.poll.return_value = 0
+    app.service_runner()
+    assert app.page == "benchmark_saved"
+    assert any("Timing failed" in command for command in panel.commands)
+    assert any("Max 21.00 ms" in command for command in panel.commands)
+
+    app.tap(*center(home.BACK))
+    app.tap(*center(home.model_row_box(3)))
+    assert app.page == "benchmark_confirm"
+    app.tap(*center(home.LAUNCH))
+    process.poll.return_value = None
+    command = start.call_args.args[0]
+    assert command[command.index("--kind") + 1] == "k3"
+    assert "--model" not in command
+    app.messages.put('{"event": "benchmark_phase", "phase": "rejection"}')
+    app.service_runner()
+    assert app.benchmark_phase == "rejection"
+    app.tap(*center(home.STOP))
+    process.send_signal.assert_called_once_with(signal.SIGINT)

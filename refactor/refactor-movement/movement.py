@@ -11,7 +11,7 @@ import subprocess
 import sys
 import time
 
-from transport import CommandRejected, SerialGantry, send
+from transport import LIMIT_RECOVERY_MODES, CommandRejected, SerialGantry, send
 
 HERE = Path(__file__).resolve().parent
 DEFAULT_SETTINGS = HERE / 'settings.json'
@@ -198,7 +198,7 @@ def configuration(client, settings):
                 raise TimeoutError(f'CONFIG failed after 3 requests: {error}') from error
             print(f'{error}. Retrying read-only CONFIG ({attempt+2}/3).', flush=True)
     if (config.get('firmware') != 'gantry' or config.get('homing_enabled') is not True
-            or config.get('limit_interrupt') is not True or config.get('limit_recovery') != 'home_only'
+            or config.get('limit_interrupt') is not True or config.get('limit_recovery') not in LIMIT_RECOVERY_MODES
             or config.get('limit_safety_revision', 0) < 2):
         raise ValueError('Configured gantry firmware with switch homing and limit safety revision 2 required')
     expected = settings['limit_debounce_us']
@@ -309,8 +309,8 @@ def verify_recovery(client, workspace, timeout):
                 raise RuntimeError(f'Firmware did not restore a safe home reference: {state}')
             # A solicited, post-recovery STATE may follow a lost autonomous event.
             # Revision 2 reports the completed phase in STATE as well.
-            if phase != 'complete':
-                raise RuntimeError(f'Firmware did not confirm completion of limit HOME: {state}')
+            if phase not in ('complete', 'backoff_complete'):
+                raise RuntimeError(f'Firmware did not confirm completion of limit recovery: {state}')
             client.safety_recovery_active = False
         if state.get('moving') is False and 'move_id' not in state:
             return idle_state(client, workspace)
