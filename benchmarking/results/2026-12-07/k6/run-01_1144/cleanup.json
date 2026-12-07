@@ -1,5 +1,5 @@
 {
-  "reason": "Operator subtracted (or, stop 3 X, added) a rim radius of 1.085 mm instead of 36.8 mm when converting edge measurements to the mallet center. Stops 1 and 4 were also mis-entered and were remeasured after the run at the same commanded positions (gantry still switch-homed). Stop 3 was remeasured as a check (within 0.1/1.3 mm) and keeps its original value. Wall offsets were also left out of every edge measurement: all hand X values were under by 12.4 mm and all Y values by 5.8 mm (Patrick, Dec 7); added to every stop.",
+  "reason": "Operator subtracted (or, stop 3 X, added) a rim radius of 1.085 mm instead of 36.8 mm when converting edge measurements to the mallet center. Stops 1 and 4 were also mis-entered and were remeasured after the run at the same commanded positions (gantry still switch-homed). Stop 3 was remeasured as a check (within 0.1/1.3 mm) and keeps its original value. Wall offsets were also left out of every edge measurement: all hand X values were under by 12.4 mm and all Y values by 5.8 mm (Patrick, Dec 7); added to every stop. Stop 7 was remeasured as a check (within 0.3 / 1.3 mm) and keeps its original value.",
   "correction_mm": 35.715,
   "rim_radius_mm": 36.8,
   "raw": "raw_capture_before_cleanup.jsonl",
@@ -176,7 +176,12 @@
       "ground_truth_before_wall_offset_mm": [
         94.9,
         574.9
-      ]
+      ],
+      "check_center_mm": [
+        107.6,
+        579.4
+      ],
+      "check_note": "Remeasured as a check on Dec 7 after the run (gantry re-homed), reported as the mallet center with radius and wall offsets applied: within 0.3 / 1.3 mm of the original, which it keeps."
     },
     {
       "segment": 8,

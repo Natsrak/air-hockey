@@ -14,7 +14,9 @@
 * Stops 1 (110, 120) and 4 (110, 345) were mis-entered during the run. They were
   remeasured after the run at the same commanded positions, with the gantry still
   switch-homed. Stop 3 (550, 120) was remeasured as a check: within 0.1 / 1.3 mm of the
-  original, which it keeps.
+  original, which it keeps. Stop 7 (110, 580) was remeasured the same way after re-homing,
+  because the camera disagreed with it most (5.1 mm in X): 107.6, 579.4 against 107.3,
+  580.7, so it keeps its original value and the disagreement is camera-side.
 * After both fixes, hand-measured center − commanded averages (−1.9, −2.3) mm over the 9
   stops.
 
