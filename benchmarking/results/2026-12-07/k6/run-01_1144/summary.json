@@ -9,13 +9,13 @@
       "status": "pass"
     },
     "detector_raw": {
-      "max_mm": 16.73208246639027,
+      "max_mm": 6.692469432800626,
       "limit_mm": 5.0,
       "rule": "original K6 rule: every validation stop within 5 mm, uncorrected",
       "status": "fail"
     },
     "detector_corrected_loo": {
-      "max_mm": 3.1564409795871016,
+      "max_mm": 3.1564409795836497,
       "limit_mm": 5.0,
       "status": "pass"
     },
@@ -31,15 +31,15 @@
       "status": "fail"
     },
     "path_corrected": {
-      "max_mm": 47.919963888314506,
-      "p95_worst_move_mm": 47.919963888314506,
+      "max_mm": 47.91996388831533,
+      "p95_worst_move_mm": 47.91996388831533,
       "alignment": "host receipt; rim-plane corrected; static frame offset removed",
       "status": "fail"
     },
     "path_lag_compensated": {
       "lag_ms": 18.0,
-      "max_mm": 64.80277161716734,
-      "p95_worst_move_mm": 64.80277161716734,
+      "max_mm": 64.8027716171687,
+      "p95_worst_move_mm": 64.8027716171687,
       "note": "global lag fitted to minimize path error; an estimate, not a measurement",
       "status": "estimate"
     },
@@ -66,24 +66,24 @@
     }
   },
   "headline_numbers": {
-    "validation_raw_max_mm": 16.73208246639027,
-    "validation_loo_max_mm": 3.1564409795871016,
+    "validation_raw_max_mm": 6.692469432800626,
+    "validation_loo_max_mm": 3.1564409795836497,
     "min_coverage": 0.375,
     "path_max_raw_mm": 46.90698188661436,
-    "path_max_corrected_mm": 47.919963888314506,
+    "path_max_corrected_mm": 47.91996388831533,
     "lag_ms": 18.0,
-    "path_max_lag_mm": 64.80277161716734,
+    "path_max_lag_mm": 64.8027716171687,
     "drift_camera_mm": 1.1366205176334445,
     "drift_caliper_mm": 0.0,
     "frame_offset_mm": [
-      -14.46666666666666,
-      -7.633333333333344
+      -2.066666666666677,
+      -1.833333333333324
     ],
     "step_faults": 0,
     "dropped_frames": 0
   },
+  "detector": "arc",
   "report": "k6-report/summary.json",
-  "comparison": "k6-report-blob/summary.json",
   "status": "fail",
-  "headline": "fail; validation raw max 16.7 / LOO 3.2 mm; min coverage 38%; path max raw 46.9 corrected 47.9 mm; lag est 18.0 ms -> 64.8 mm; drift cam 1.1 caliper 0.0 mm; faults 0; dropped 0"
+  "headline": "fail; validation raw max 6.7 / LOO 3.2 mm; min coverage 38%; path max raw 46.9 corrected 47.9 mm; lag est 18.0 ms -> 64.8 mm; drift cam 1.1 caliper 0.0 mm; faults 0; dropped 0"
 }
