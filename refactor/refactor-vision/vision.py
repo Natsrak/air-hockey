@@ -31,7 +31,10 @@ def add_opponent_tracking_flags(parser):
                        help='Disable green opponent-paddle diagnostics')
 
 
-def load_settings(path, *, opponent_tracking=None):
+CAMERA_FORMATS = ('MJPG', 'YUYV')
+
+
+def load_settings(path, *, opponent_tracking=None, camera_format=None):
     settings = json.loads(path.read_text())
 
     def field(section, key, valid, description):
@@ -55,6 +58,11 @@ def load_settings(path, *, opponent_tracking=None):
     )
     for key in ('width', 'height'):
         field('camera', key, positive_int, 'a positive integer')
+    options = settings['camera']
+    options['format'] = camera_format if camera_format is not None else options.get('format', 'MJPG')
+    field('camera', 'format', lambda v: v in CAMERA_FORMATS, 'MJPG or YUYV')
+    if options['format'] == 'YUYV' and options['width'] % 2:
+        raise ValueError('YUYV requires an even camera width')
     for key in ('fps', 'stall_timeout_s', 'max_age_ms'):
         field('camera', key, positive, 'positive and finite')
     field(
@@ -199,8 +207,10 @@ def decode_packet(packet, divisor, width=1280, height=720):
 
 
 class LatestCamera:
-    def __init__(self, source, width=1280, height=720, fps=120, stall_timeout_s=2, max_age_s=0.12):
+    def __init__(self, source, width=1280, height=720, fps=120, stall_timeout_s=2, max_age_s=0.12,
+                 *, camera_format='MJPG'):
         self.source, self.width, self.height, self.fps = source, width, height, fps
+        self.camera_format = camera_format
         self.stall_timeout_s, self.max_age_s = stall_timeout_s, max_age_s
         self.cap = None
         self.received = None
@@ -225,6 +235,8 @@ class LatestCamera:
         source = int(self.source) if str(self.source).isdigit() else self.source
         try:
             if self.decoded_capture:
+                if self.camera_format == 'YUYV':
+                    raise ValueError('Raw YUYV capture requires the Linux V4L2 backend')
                 self._open_avfoundation(source)
             else:
                 self._open_v4l2(source)
@@ -255,7 +267,7 @@ class LatestCamera:
 
     def _open_v4l2(self, source):
         self.cap = cv2.VideoCapture(source, cv2.CAP_V4L2)
-        fourcc = cv2.VideoWriter_fourcc(*'MJPG')
+        fourcc = cv2.VideoWriter_fourcc(*self.camera_format)
         for prop, value in [
             (cv2.CAP_PROP_FOURCC, fourcc),
             (cv2.CAP_PROP_FRAME_WIDTH, self.width),
@@ -276,13 +288,14 @@ class LatestCamera:
             not math.isfinite(a) or abs(a - b) > 0.5
             for a, b in zip(actual, [self.width, self.height, self.fps, fourcc])
         ):
-            raise RuntimeError('Camera did not negotiate full requested MJPEG mode: ' + str(actual))
+            raise RuntimeError(f'Camera did not negotiate {self.camera_format} '
+                               f'{self.width}x{self.height} @ {self.fps:g} FPS: {actual}')
         self.cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
         if not self.cap.set(cv2.CAP_PROP_CONVERT_RGB, 0):
-            raise RuntimeError('Camera backend must deliver native MJPEG packets')
+            raise RuntimeError(f'Camera backend must deliver native {self.camera_format} frames')
         print(
-            'CAMERA {}x{} MJPEG @ {} FPS requested/reported; full frame, no crop'.format(
-                self.width, self.height, self.fps
+            'CAMERA {}x{} {} @ {} FPS requested/reported; full frame, no crop'.format(
+                self.width, self.height, self.camera_format, self.fps
             ),
             flush=True,
         )
@@ -297,6 +310,9 @@ class LatestCamera:
                 if self.decoded_capture:
                     if frame.shape != (self.height, self.width, 3) or frame.dtype != np.uint8:
                         raise RuntimeError(f'Unexpected BGR camera frame: {frame.shape}, {frame.dtype}')
+                elif self.camera_format == 'YUYV':
+                    if frame.dtype != np.uint8 or frame.size != self.width * self.height * 2:
+                        raise RuntimeError(f'Unexpected YUYV camera frame: {frame.shape}, {frame.dtype}')
                 elif frame.size < 2 or frame.flat[0] != 255 or frame.flat[1] != 216:
                     raise RuntimeError('Camera did not deliver a native MJPEG packet')
                 with self.condition:
@@ -328,10 +344,14 @@ class LatestCamera:
             if age > self.max_age_s:
                 raise RuntimeError(f'Stale camera frame at {age * 1000:.1f} ms')
         started = time.monotonic()
-        if self.decoded_capture:
+        if self.decoded_capture or self.camera_format == 'YUYV':
+            if self.decoded_capture:
+                self.decode_strategy = 'avfoundation-bgr'
+            else:
+                frame = cv2.cvtColor(frame.reshape(self.height, self.width, 2), cv2.COLOR_YUV2BGR_YUY2)
+                self.decode_strategy = 'yuyv-to-bgr'
             size = ((self.width + divisor - 1) // divisor, (self.height + divisor - 1) // divisor)
             decoded = frame if divisor == 1 else cv2.resize(frame, size, interpolation=cv2.INTER_AREA)
-            self.decode_strategy = 'avfoundation-bgr'
         else:
             decoded, self.decode_strategy = decode_packet(frame, divisor, self.width, self.height)
         self.decode_ms = (time.monotonic() - started) * 1000
@@ -733,9 +753,10 @@ class DetectionTiming:
         latencies.sort()
         late = sum(ms > 20 for ms in latencies)
         passed = complete and bool(latencies) and late == 0
+        no_puck_fix = len(self.samples) - len(latencies)
         emit('detection_timing_summary', complete=complete, passed=passed, processed=len(self.samples),
-             detected=len(latencies), misses=len(self.samples) - len(latencies),
-             skipped=self.skipped,
+             detected=len(latencies), no_puck_fix=no_puck_fix, superseded_frames=self.skipped,
+             misses=no_puck_fix, skipped=self.skipped,
              mean_ms=math.fsum(latencies) / len(latencies) if latencies else None,
              p95_ms=latencies[math.ceil(.95 * len(latencies)) - 1] if latencies else None,
              maximum_ms=latencies[-1] if latencies else None, over_20_ms=late)
@@ -775,6 +796,7 @@ def main():
     parser.add_argument('--config', type=Path, default=DEFAULT_CONFIG)
     add_opponent_tracking_flags(parser)
     parser.add_argument('--source', help='Camera device path or index')
+    parser.add_argument('--camera-format', choices=CAMERA_FORMATS, help='Override the V4L2 capture format')
     parser.add_argument(
         '--seconds', type=float, help='Tracking duration after calibration'
     )
@@ -797,7 +819,8 @@ def main():
 
     phase = 'configuration'
     try:
-        settings = load_settings(args.config, opponent_tracking=args.opponent_tracking)
+        settings = load_settings(args.config, opponent_tracking=args.opponent_tracking,
+                                 camera_format=args.camera_format)
         test = settings['test']
         seconds = test['seconds'] if args.seconds is None else args.seconds
         one_dimensional = (
@@ -827,6 +850,7 @@ def main():
                 options['fps'],
                 options['stall_timeout_s'],
                 max_age_s,
+                camera_format=options['format'],
             )
             stack.callback(camera.close)
             camera.open()
@@ -841,7 +865,7 @@ def main():
                 (settings['zone_dots']['end_offset_mm'] + test['defensive_line_margin_mm']) / 1000
                 if one_dimensional else 0
             )
-            report('tracking', downsample=divisor, min_y_m=min_y_m)
+            report('tracking', camera_format=options['format'], downsample=divisor, min_y_m=min_y_m)
             start = next_report = time.monotonic()
             timing = None
             if args.trace_detection_timing:

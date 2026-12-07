@@ -167,6 +167,27 @@ def test_video_playback_keeps_source_frames_despite_capture_jitter():
               for number, stamp in ((1, 10.), (2, 10.024), (3, 10.026), (5, 10.1))]
     assert list(playback(frames, 40)) == [*frames[:3], None, frames[3]]
 
+    sampled = [Frame(segment, number, stamp, 0, 4) for segment, number, stamp in
+               ((1, 1, 10.), (1, 5, 10.04), (1, 9, 10.068), (2, 1, 10.14))]
+    assert list(playback(sampled, 30, sampled=True)) == [*sampled[:3], None, sampled[3]]
+
+
+def test_sampled_overlay_keeps_decisions_between_saved_frames(tmp_path):
+    pytest.importorskip('cv2')
+    from tools.compare_trajectories import Comparison
+    from tools.trajectory_video_overlay import Frame, align
+
+    (tmp_path / 'frames.mjpg').write_bytes(bytes(8))
+    frames = [Frame(1, 1, 10., 0, 4), Frame(1, 5, 10.04, 4, 4)]
+    action = decision(1, video_segment=1, video_frame=3)
+    item = Comparison(action)
+    events = [dict(event='trajectory_video_started', capture_id='sample'),
+              dict(event='trajectory_video_segment', video_segment=1,
+                   pixel_to_table_mm=[[1, 0, 0], [0, 1, 0], [0, 0, 1]]), action]
+    _, changes, missing = align(tmp_path, events, [item], frames, 'sample', sampled=True)
+    assert changes == {1: [(3, item)]}
+    assert missing == 0
+
 
 @pytest.mark.parametrize(('model_name', 'extra_height', 'limit_trip'), [
     (None, 0, False),

@@ -676,12 +676,13 @@ def parse_args():
     vision.add_opponent_tracking_flags(parser)
     parser.add_argument('--port')
     parser.add_argument('--source')
+    parser.add_argument('--camera-format', choices=vision.CAMERA_FORMATS, help='Override the V4L2 capture format')
     parser.add_argument('--downsample', type=int, choices=(1, 2, 4, 8))
     parser.add_argument('--log', type=Path)
     parser.add_argument('--trace-trajectories', action='store_true',
                         help='Record live RL decisions and committed Pico trajectories in --log')
     parser.add_argument('--record-video', type=Path, metavar='DIR',
-                        help='Record native rink camera footage for offline overlays in a new directory')
+                        help='Record up to 30 fps of rink footage for offline overlays in a new directory')
     parser.add_argument('--validate', action='store_true', help='Validate JSON and model without opening devices')
     for name in ('execute', 'continuous', 'preview', 'clamp-to-workspace', 'print-decisions',
                  'paddle-only', 'camera-intercept-timing'):
@@ -753,6 +754,8 @@ def configure(args):
     base = args.config.resolve().parent
     if args.record_video is not None and not args.trace_trajectories:
         raise ValueError('--record-video requires --trace-trajectories')
+    if args.record_video is not None and not math.isfinite(args.seconds):
+        raise ValueError('--record-video requires a finite --seconds value')
     if args.trace_trajectories:
         if args.log is None:
             raise ValueError('--trace-trajectories requires an explicit --log path')
@@ -760,7 +763,8 @@ def configure(args):
             raise ValueError('--trace-trajectories requires live RL execution')
     if args.log is None and settings['log'] is not None:
         args.log = base / settings['log']
-    camera = vision.load_settings(args.vision_config, opponent_tracking=args.opponent_tracking)
+    camera = vision.load_settings(args.vision_config, opponent_tracking=args.opponent_tracking,
+                                  camera_format=args.camera_format)
     if args.controller == 'deterministic':
         if args.model is not None:
             raise ValueError('Deterministic mode uses --deterministic-config')
@@ -837,7 +841,8 @@ def configure(args):
 def new_camera(settings):
     fields = settings['camera']
     return vision.LatestCamera(fields['source'], fields['width'], fields['height'], fields['fps'],
-                               fields['stall_timeout_s'], fields['max_age_ms']/1000)
+                               fields['stall_timeout_s'], fields['max_age_ms']/1000,
+                               camera_format=fields['format'])
 
 
 def calibration(camera, settings, args, emit):
@@ -1038,7 +1043,8 @@ def run(args, policy, vision_cfg, motors, home_cfg, limits, emit, score_journal=
             emit('trajectory_trace_started', version=1)
         if args.record_video is not None:
             mode = vision_cfg['camera']
-            recorder = VideoRecorder(args.record_video, mode['width'], mode['height'], mode['fps'])
+            recorder = VideoRecorder(args.record_video, mode['width'], mode['height'], mode['fps'],
+                                     camera_format=mode['format'], seconds=args.seconds)
             emit('trajectory_video_started', capture_id=recorder.capture_id)
         if args.benchmark or args.score_source:
             score = ScoreTrials(open_source(args.score_source) if args.score_source else None, emit)
@@ -1270,7 +1276,7 @@ def main():
         limits = movement.motion_limits(policy.meta) if args.execute else None
         if args.validate:
             print(json.dumps(dict(event='validated', execute=args.execute, controller=args.controller,
-                                  trigger_mode=args.trigger_mode,
+                                  trigger_mode=args.trigger_mode, camera_format=camera['camera']['format'],
                                   model=str(args.model.resolve()) if args.model else None,
                                   interface=policy.meta['interface'])), flush=True)
             return 0

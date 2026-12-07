@@ -63,7 +63,7 @@ def read_index(directory):
     return frames
 
 
-def align(directory, events, comparisons, frames, capture_id):
+def align(directory, events, comparisons, frames, capture_id, *, sampled=False):
     raw_bytes = (directory / 'frames.mjpg').stat().st_size
     source_frames = {(frame.segment, frame.number) for frame in frames
                      if frame.offset + frame.nbytes <= raw_bytes}
@@ -91,7 +91,8 @@ def align(directory, events, comparisons, frames, capture_id):
             frame = event['video_frame']
             decision = None
             if kind == 'decision':
-                if (segment, frame) in source_frames:
+                # Sampled archives use the decision's source sequence to draw on the next saved frame.
+                if sampled or (segment, frame) in source_frames:
                     decision = by_decision[event['decision_id']]
                 else:
                     missing += 1
@@ -101,13 +102,20 @@ def align(directory, events, comparisons, frames, capture_id):
     return calibrations, {segment: sorted(changes[segment].items()) for segment in changes}, missing
 
 
-def playback(frames, fps):
+def playback(frames, fps, *, sampled=False):
     """Keep every indexed frame and pad gaps on the fixed-rate output timeline."""
     previous = frames[0]
     start = previous.received_s
     last_tick = 0
     yield previous
     for frame in frames[1:]:
+        if sampled:
+            tick = math.floor((frame.received_s - start) * fps + 1e-7)
+            for _ in range(last_tick + 1, tick):
+                yield None
+            yield frame
+            last_tick = tick
+            continue
         tick = max(last_tick + 1, round((frame.received_s - start) * fps))
         contiguous = (frame.segment == previous.segment and frame.number == previous.number + 1
                       and frame.received_s - previous.received_s <= 1.5 / fps)
@@ -231,14 +239,16 @@ def draw(image, layout, frame_label, decision_label=None, overlay=None):
 def render(directory, output, speed, events, comparisons):
     with (directory / 'metadata.json').open(encoding='utf-8') as stream:
         metadata = json.load(stream)
-    if metadata.get('version') != 1:
+    if metadata.get('version') not in (1, 2):
         raise ValueError('Unsupported video capture version')
+    sampled = metadata['version'] == 2
     width, height, fps = (metadata[key] for key in ('width', 'height', 'fps'))
     if (any(type(size) is not int or size < 2 for size in (width, height))
             or type(fps) not in (int, float) or not math.isfinite(fps) or fps <= 0):
         raise ValueError('Invalid video capture dimensions or frame rate')
     frames = read_index(directory)
-    calibrations, changes, missing = align(directory, events, comparisons, frames, metadata['capture_id'])
+    calibrations, changes, missing = align(directory, events, comparisons, frames, metadata['capture_id'],
+                                           sampled=sampled)
     indices = {segment: [key for key, _ in entries] for segment, entries in changes.items()}
     recovery = recovery_timeline(events)
     recovery_times = {segment: [stamp for stamp, _ in entries] for segment, entries in recovery.items()}
@@ -298,7 +308,7 @@ def render(directory, output, speed, events, comparisons):
             try:
                 if not writer.isOpened():
                     raise ValueError('OpenCV could not open the MP4 video writer')
-                for frame in playback(frames, fps):
+                for frame in playback(frames, fps, sampled=sampled):
                     rendered, usable = draw_frame(frame) if frame is not None else (gap, False)
                     valid += usable
                     gaps += not usable

@@ -1,5 +1,6 @@
 import csv
 import json
+import math
 from pathlib import Path
 import shutil
 import subprocess
@@ -19,11 +20,15 @@ from tools import import_benchmark
 CAPTURE_ID = "a" * 32
 
 
-def write_capture(capture):
+def write_capture(capture, camera_format="MJPG"):
     video = capture / "rink-video"
     video.mkdir(parents=True)
-    (video / "metadata.json").write_text(json.dumps(dict(
-        version=1, capture_id=CAPTURE_ID, width=800, height=400, fps=100)))
+    sampled = camera_format == "YUYV"
+    fps = 30 if sampled else 100
+    metadata = dict(version=1, capture_id=CAPTURE_ID, width=800, height=400, fps=fps)
+    if sampled:
+        metadata.update(version=2, camera_format=camera_format, source_fps=120)
+    (video / "metadata.json").write_text(json.dumps(metadata))
     events = [
         dict(event="trajectory_trace_started", version=1),
         dict(event="trajectory_video_started", capture_id=CAPTURE_ID),
@@ -36,11 +41,13 @@ def write_capture(capture):
     ]
     sim = AirHockeyPhysics()
     state = sim.reset(puck_position=(.33, .74), puck_velocity=(0., -2.5), mallet_position=(.12, .2))
+    count = math.ceil(.47 * fps)
     with (video / "frames.csv").open("w", newline="") as index, (video / "frames.mjpg").open("wb") as packets:
         writer = csv.writer(index)
         writer.writerow(("segment", "frame", "monotonic_s", "offset", "nbytes"))
-        for frame in range(1, 48):
-            stamp = 100 + state["time"]
+        for index in range(count):
+            frame = 1 + index * (4 if sampled else 1)
+            stamp = 100 + index / fps
             image = np.zeros((400, 800, 3), np.uint8)
             cv2.circle(image, (round((1000 * state["puck_y"] + 140) / 2),
                                round((1000 * state["puck_x"] + 40) / 2)), 13, (0, 0, 255), -1)
@@ -49,9 +56,10 @@ def write_capture(capture):
             packets.write(packet.tobytes())
             events.append(dict(event="trajectory_mallet_state", video_segment=1, monotonic_s=stamp,
                                mallet=[.12, .2, .10, 0.]))
-            state = sim.step(n_steps=5)
+            n_steps = round((index + 1) * 500 / fps) - round(index * 500 / fps)
+            state = sim.step(n_steps=n_steps)
     (capture / "trajectory.jsonl").write_text("".join(json.dumps(event) + "\n" for event in events))
-    (capture / "complete.json").write_text(json.dumps(dict(version=1, capture_id=CAPTURE_ID, written_frames=47)))
+    (capture / "complete.json").write_text(json.dumps(dict(version=1, capture_id=CAPTURE_ID, written_frames=count)))
 
 
 def test_captured_goal_exports_and_enters_normal_ppo(tmp_path):
@@ -110,6 +118,19 @@ def test_download_latest_retries_after_failed_transfer(tmp_path, monkeypatch):
     assert import_benchmark.download("jetson", None, output) == output / capture.name
     monkeypatch.setattr(subprocess, "run", fail)
     assert import_benchmark.download("jetson", None, output) == output / capture.name
+
+
+def test_sampled_capture_exports_and_reviews_at_30_fps(tmp_path):
+    capture = tmp_path / "trajectory-capture.sampled"
+    write_capture(capture, camera_format="YUYV")
+    review, _ = import_benchmark.process(capture, tmp_path / "videos")
+    assert review["candidates"]
+    video = cv2.VideoCapture(review["video"])
+    try:
+        assert video.get(cv2.CAP_PROP_FPS) == pytest.approx(30 * import_benchmark.PLAYBACK_RATE)
+        assert video.get(cv2.CAP_PROP_FRAME_COUNT) == math.ceil(.47 * 30)
+    finally:
+        video.release()
 
 
 @pytest.mark.parametrize("runner_failed", [False, True])

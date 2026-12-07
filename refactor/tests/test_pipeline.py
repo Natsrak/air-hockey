@@ -179,8 +179,8 @@ class PipelineTests(unittest.TestCase):
         self.assertTrue(summary['complete'])
         self.assertGreater(len(samples), 1)
         self.assertEqual(summary['processed'], len(samples))
-        self.assertEqual(summary['skipped'], len(samples) - 1)
-        self.assertEqual(summary['detected'] + summary['misses'], len(samples))
+        self.assertEqual(summary['superseded_frames'], len(samples) - 1)
+        self.assertEqual(summary['detected'] + summary['no_puck_fix'], len(samples))
         self.assertTrue(all(row['result_monotonic_s'] >= row['received_monotonic_s']
                             for row in samples))
 
@@ -189,7 +189,7 @@ class PipelineTests(unittest.TestCase):
         trace.samples = [(1, 1., 1.01, True), (2, 1.1, 1.2, False), (3, 1.2, 1.216, True)]
         events = {}
         self.assertTrue(trace.report(lambda event, **fields: events.update({event: fields}), True))
-        self.assertEqual(events['detection_timing_summary']['misses'], 1)
+        self.assertEqual(events['detection_timing_summary']['no_puck_fix'], 1)
         self.assertEqual(events['detection_timing_summary']['over_20_ms'], 0)
         self.assertAlmostEqual(events['detection_timing_summary']['mean_ms'], 13.)
         self.assertAlmostEqual(events['detection_timing_summary']['p95_ms'], 16.)
@@ -996,6 +996,52 @@ class PipelineTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, 'Camera image size changed'):
             intercept.vision.decode_packet(packet, 2)
 
+    def test_yuyv_negotiates_raw_capture_and_bypasses_jpeg_decode(self):
+        vision = intercept.vision
+        camera = vision.LatestCamera('/dev/video0', 4, 2, 120, camera_format='YUYV')
+        camera.decoded_capture = False
+        frame = np.tile(np.array([82, 90, 82, 240], np.uint8), (2, 2)).reshape(2, 4, 2)
+        fourcc = cv2.VideoWriter_fourcc(*'YUYV')
+        with patch.object(vision.cv2, 'VideoCapture') as capture, \
+                patch.object(vision, 'decode_packet') as decode:
+            backend = capture.return_value
+            backend.get.side_effect = [4, 2, 120, fourcc]
+            backend.read.side_effect = [(True, frame), (False, None)]
+            camera._open_v4l2('/dev/video0')
+            backend.set.assert_any_call(cv2.CAP_PROP_FOURCC, fourcc)
+            backend.set.assert_any_call(cv2.CAP_PROP_CONVERT_RGB, 0)
+            camera._capture()
+            self.assertEqual(camera.sequence, 1)
+            camera.error = None
+            result = camera.read(2)
+            self.assertEqual(result.shape, (1, 2, 3))
+            self.assertGreater(int(result[0, 0, 2]), 240)
+            self.assertEqual(camera.decode_strategy, 'yuyv-to-bgr')
+            self.assertIsNotNone(camera.received)
+            decode.assert_not_called()
+
+    def test_trajectory_recorder_accepts_yuyv_without_reducing_camera_rate(self):
+        argv = ['intercept.py', '--execute', '--trace-trajectories', '--log', 'test.jsonl',
+                '--record-video', 'footage', '--camera-format', 'YUYV']
+        with patch.object(sys, 'argv', argv):
+            args = intercept.parse_args()
+        _, settings, _, _ = intercept.configure(args)
+        self.assertEqual(settings['camera']['format'], 'YUYV')
+        self.assertEqual(settings['camera']['fps'], 120)
+
+    def test_yuyv_trajectory_video_encodes_one_frame_per_30_fps_slot(self):
+        with tempfile.TemporaryDirectory() as directory:
+            capture = Path(directory) / 'recording'
+            recorder = intercept.VideoRecorder(capture, 4, 2, 120, camera_format='YUYV', seconds=1.)
+            packet = np.zeros((2, 4, 2), dtype=np.uint8)
+            for index in range(120):
+                recorder.offer(1, index + 1, 100. + index / 120, packet)
+            self.assertEqual(recorder.close()['written_frames'], 30)
+            with (capture / 'frames.csv').open() as stream:
+                self.assertEqual([int(row['frame']) for row in csv.DictReader(stream)], list(range(1, 121, 4)))
+            video = (capture / 'frames.mjpg').read_bytes()
+            self.assertEqual(cv2.imdecode(np.frombuffer(video, np.uint8), cv2.IMREAD_COLOR).shape, (2, 4, 3))
+
     def test_full_startup_visible_policy_and_stop(self):
         args = ['intercept.py', '--execute', '--control-when-visible', '--seconds', '.45',
                 '--aim-at-goal']
@@ -1082,7 +1128,8 @@ class PipelineTests(unittest.TestCase):
             self.assertEqual(status['dropped_frames'], 0)
             for item in comparisons:
                 decision = item.decision
-                self.assertIn((decision['video_segment'], decision['video_frame']), frames)
+                self.assertEqual(decision['video_segment'], 1)
+                self.assertGreaterEqual(decision['video_frame'], min(frame for _, frame in frames))
         accepted = next(item for item in comparisons if item.outcome == 'accepted')
         row = accepted.row()
         self.assertLess(row['model_y_mm'], 200)
@@ -1123,8 +1170,8 @@ class PipelineTests(unittest.TestCase):
             prepare = intercept.prepare_recovery
 
             def recover(*recovery_args):
-                camera.read()
-                camera.read()
+                for _ in range(8):
+                    camera.read()
                 prepare(*recovery_args)
 
             def trials(args, policy, execution, camera, profile, settings, controller, emit, *a, **kw):
@@ -1136,6 +1183,8 @@ class PipelineTests(unittest.TestCase):
                         controller.check()
                         time.sleep(.005)
                     self.fail('The worker did not stop on the simulated limit trip')
+                for _ in range(4):
+                    camera.read()
 
             with patch.object(intercept.movement, 'connect', return_value=client_with(peer)), \
                     patch.object(intercept, 'new_camera', return_value=camera) as open_camera, \
@@ -1172,8 +1221,8 @@ class PipelineTests(unittest.TestCase):
             try:
                 recorder.offer(1, 1, 1., packet)
                 self.assertTrue(writing.wait(timeout=1))
-                recorder.offer(1, 2, 1.01, packet)
-                recorder.offer(1, 3, 1.02, packet)
+                recorder.offer(1, 2, 1.04, packet)
+                recorder.offer(1, 3, 1.08, packet)
             finally:
                 release.set()
                 status = recorder.close()

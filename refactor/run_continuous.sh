@@ -40,8 +40,12 @@ case "$CONTROLLER" in
     *) printf 'CONTROLLER must be rl or deterministic.\n' >&2; exit 2 ;;
 esac
 
+default_camera_format=MJPG
+if [[ "$OSTYPE" == linux* ]]; then
+    default_camera_format=YUYV
+fi
 options=(--seconds "$SECONDS_TO_RUN" --continuous-play-default
-    --port "$PORT" --source "$CAMERA")
+    --port "$PORT" --source "$CAMERA" --camera-format "$default_camera_format")
 if [[ -n "$TRIGGER_MODE" ]]; then
     options+=(--trigger-mode "$TRIGGER_MODE")
 fi

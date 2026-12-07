@@ -84,10 +84,12 @@ The approach ends at arrival and the hold starts at the stop time.
 
 ### Export camera overlays
 
-Add a new recording directory to the same Jetson command.
+Add a new recording directory to the same Jetson command. The camera still
+feeds tracking at its configured frame rate. The recorder saves up to 30 fps
+as JPEG frames for analysis.
 
 ```sh
-bash run_continuous.sh --trace-trajectories --log trajectory-run.jsonl --record-video rink-video
+bash run_continuous.sh --seconds 30 --trace-trajectories --log trajectory-run.jsonl --record-video rink-video
 ```
 
 Copy both the JSONL and the entire recording directory to the analysis machine.

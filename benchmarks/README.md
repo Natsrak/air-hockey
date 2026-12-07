@@ -37,7 +37,8 @@ selected model. Wait for it, then feed the puck.
 
 ```bash
 cd ~/refactor
-capture_dir=$(mktemp -d /dev/shm/trajectory-capture.XXXXXX)
+mkdir -p "$HOME/benchmark-captures"
+capture_dir=$(mktemp -d "$HOME/benchmark-captures/trajectory-capture.XXXXXX")
 echo "Capture folder: $capture_dir"
 
 CONTROLLER=rl MODEL="$model" bash run_continuous.sh \
@@ -47,18 +48,20 @@ CONTROLLER=rl MODEL="$model" bash run_continuous.sh \
 ```
 
 The `ready` event in `trajectory.jsonl` records the model's absolute path and
-SHA-256 for each run.
+SHA-256 for each run. Tracking uses the full-rate 120 fps YUY2 camera feed.
+The video recorder selects up to 30 frames per second and compresses those
+frames to JPEG in a separate writer. The overlay exporter also reads older
+MJPEG captures.
 
 ## Copy the run to your Mac
 
 From the repository root on your Mac, replace `trajectory-capture.ABC123`
-with the folder name printed by the Jetson. Copy the run before rebooting
-the Jetson because `/dev/shm` is cleared on reboot.
+with the folder name printed by the Jetson.
 
 ```bash
 run_name=trajectory-capture.ABC123
 mkdir -p build/trajectory-captures
-scp -r "jetson@192.168.55.1:/dev/shm/$run_name" build/trajectory-captures/
+scp -r "jetson@192.168.55.1:benchmark-captures/$run_name" build/trajectory-captures/
 ```
 
 ## Export the overlay MP4 into this folder
@@ -91,9 +94,11 @@ to export at real-time speed.
 On the Jetson touchscreen, tap **Benchmarks → Trajectory planning**, select
 an exported RL model, then tap **Record 30 s**. Play once the countdown starts.
 **Stop robot** ends the run early. The capture is saved to
-`~/benchmark-captures/` and takes about 1 GB for 30 seconds at the current
-camera settings. The touchscreen and the latest refactor runner must both be
-deployed. The recorder can also be run directly on the Jetson:
+`~/benchmark-captures/`. At 720p, the recorder checks for about 300 MB of free
+space before a 30-second run. The camera-only verification saved 900 frames
+in 88 MB, and file size varies by scene. The touchscreen and the latest
+refactor runner must both be deployed. The recorder can also be run directly
+on the Jetson:
 
 ```sh
 python3 ~/touchscreen/record_benchmark.py \

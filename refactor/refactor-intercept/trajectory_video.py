@@ -1,13 +1,28 @@
-"""Record native rink camera packets without doing disk I/O in the camera thread."""
+"""Sample rink frames and write a JPEG archive off the camera thread."""
 import csv
 import json
+import math
 from queue import Empty, Full, Queue
+import shutil
 from threading import Event, Thread
 from uuid import uuid4
 
+import cv2
+
+
+DISK_RESERVE_BYTES = 64_000_000
+
 
 class VideoRecorder:
-    def __init__(self, directory, width, height, fps, queue_size=64):
+    def __init__(self, directory, width, height, fps, queue_size=64, *, camera_format='MJPG', seconds=0):
+        self.fps = min(fps, 30)
+        self.started = None
+        self.last_slot = -1
+        # Allow for the padded 262,008-byte packets of the 720p MJPEG mode.
+        estimated_packet_bytes = math.ceil(262_008 * width * height / (1280 * 720))
+        required = (math.ceil(seconds * self.fps) + 1) * estimated_packet_bytes + DISK_RESERVE_BYTES
+        if shutil.disk_usage(directory.parent).free < required:
+            raise ValueError(f'Free at least {required / 1_000_000:.0f} MB in the trajectory capture directory')
         self.capture_id = uuid4().hex
         self.frames = Queue(maxsize=queue_size)
         self.stopping = Event()
@@ -15,7 +30,8 @@ class VideoRecorder:
         self.error = None
         directory.mkdir()
         (directory / 'metadata.json').write_text(json.dumps(dict(
-            version=1, capture_id=self.capture_id, width=width, height=height, fps=fps,
+            version=2, capture_id=self.capture_id, width=width, height=height, fps=self.fps,
+            source_fps=fps, camera_format=camera_format,
         )) + '\n')
         video = (directory / 'frames.mjpg').open('xb')
         try:
@@ -23,10 +39,17 @@ class VideoRecorder:
         except BaseException:
             video.close()
             raise
-        self.thread = Thread(target=self._write, args=(video, index), daemon=True)
+        self.thread = Thread(target=self._write, args=(video, index, directory, width, height, camera_format),
+                             daemon=True)
         self.thread.start()
 
     def offer(self, segment, frame, received, packet):
+        if self.started is None:
+            self.started = received
+        slot = math.floor((received - self.started) * self.fps + 1e-7)
+        if slot <= self.last_slot:
+            return
+        self.last_slot = slot
         if self.error is not None:
             self.dropped += 1
             return
@@ -35,7 +58,7 @@ class VideoRecorder:
         except Full:
             self.dropped += 1
 
-    def _write(self, video, index):
+    def _write(self, video, index, directory, width, height, camera_format):
         try:
             with video, index:
                 writer = csv.writer(index)
@@ -45,7 +68,14 @@ class VideoRecorder:
                         segment, frame, received, packet = self.frames.get(timeout=.05)
                     except Empty:
                         continue
+                    if camera_format == 'YUYV':
+                        image = cv2.cvtColor(packet.reshape(height, width, 2), cv2.COLOR_YUV2BGR_YUY2)
+                        ok, packet = cv2.imencode('.jpg', image, [cv2.IMWRITE_JPEG_QUALITY, 80])
+                        if not ok:
+                            raise ValueError('Could not encode trajectory video frame')
                     payload = packet.tobytes()
+                    if shutil.disk_usage(directory).free < DISK_RESERVE_BYTES + len(payload):
+                        raise ValueError('Insufficient disk space for trajectory video')
                     offset = video.tell()
                     video.write(payload)
                     writer.writerow((segment, frame, received, offset, len(payload)))

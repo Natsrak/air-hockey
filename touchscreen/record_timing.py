@@ -25,8 +25,10 @@ def detection_result(log):
     metrics = [f'{label} {summary[key]:.2f} ms'
                for label, key in (('Max', 'maximum_ms'), ('Mean', 'mean_ms'), ('P95', 'p95_ms'))
                if summary.get(key) is not None]
-    return (metrics or ['No puck detected']) + [f"{summary['over_20_ms']} over 20 ms",
-                                                f"{summary['misses']} misses"]
+    superseded = summary.get('superseded_frames', summary.get('skipped', 0))
+    no_puck_fix = summary.get('no_puck_fix', summary.get('misses', 0))
+    return (metrics or ['No puck position']) + [f"{summary['over_20_ms']} over 20 ms",
+                                               f'Superseded: {superseded}', f'No puck fix: {no_puck_fix}']
 
 
 def move_result(capture):
@@ -57,6 +59,8 @@ def record(args):
                    '--seconds', str(args.seconds), '--log', str(log)]
         if env.get('CAMERA'):
             command.extend(('--source', env['CAMERA']))
+        camera_format = args.camera_format or ('YUYV' if sys.platform.startswith('linux') else 'MJPG')
+        command.extend(('--camera-format', camera_format))
     child = None
     interrupted = False
 
@@ -90,6 +94,7 @@ def main():
     parser.add_argument('--launcher', type=Path, required=True)
     parser.add_argument('--root', type=Path, default=DEFAULT_ROOT)
     parser.add_argument('--seconds', type=int, default=60)
+    parser.add_argument('--camera-format', choices=('MJPG', 'YUYV'), help='Override the K2 camera format')
     args = parser.parse_args()
     if args.kind != 'k3' and args.seconds <= 0:
         parser.error('K2 requires a positive duration')

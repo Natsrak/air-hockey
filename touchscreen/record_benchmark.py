@@ -5,7 +5,6 @@ import json
 import math
 import os
 from pathlib import Path
-import shutil
 import signal
 import subprocess
 import sys
@@ -18,9 +17,6 @@ DURATION = 30
 
 def record(launcher, model, root, seconds):
     root.mkdir(parents=True, exist_ok=True)
-    # The current camera delivers packets padded to 262,008 bytes at 120 fps.
-    if shutil.disk_usage(str(root)).free < seconds * 32_000_000 + 64_000_000:
-        raise ValueError("Free more space in the benchmark capture directory")
     name = datetime.now(timezone.utc).strftime("trajectory-capture.%Y%m%dT%H%M%S") + "-" + uuid4().hex[:8]
     capture = root / name
     capture.mkdir(mode=0o700)

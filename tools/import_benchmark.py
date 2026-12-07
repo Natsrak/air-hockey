@@ -3,6 +3,7 @@ import argparse
 from bisect import bisect_right
 from collections import defaultdict
 import json
+import math
 from pathlib import Path
 import re
 import shlex
@@ -127,7 +128,7 @@ def track_puck(video, meta, events, frames):
     return ready, tracks
 
 
-def incoming_track(track, end, width, radius):
+def incoming_track(track, end, width, radius, max_interval):
     """Walk back from the goal through the incoming flight, including rail bounces."""
     start = end
     last_velocity = None
@@ -136,7 +137,7 @@ def incoming_track(track, end, width, radius):
         earlier, previous = track[start - 1]
         dt = later.received_s - earlier.received_s
         velocity = (xy - previous) / dt
-        if dt > .034 or velocity[1] > -.20 or np.linalg.norm(velocity) > 12:
+        if dt > max_interval or velocity[1] > -.20 or np.linalg.norm(velocity) > 12:
             break
         rail = min(xy[0], width - xy[0], previous[0], width - previous[0]) < radius + .04
         if last_velocity is not None and np.linalg.norm(last_velocity - velocity) > 1.6 and not rail:
@@ -212,14 +213,14 @@ def check_flight(physics, position, velocity, anchor, path, bounces, radius, wid
     return False
 
 
-def reconstruct(physics, path, samples, events, width, radius):
-    if len(path) < 10:
+def reconstruct(physics, path, samples, events, width, radius, fit_frames, flight_frames):
+    if len(path) < flight_frames:
         return None, "Too few consecutive puck measurements"
     bounces = flight_landmarks(path, width, radius)
-    # Fit the earliest clean six-frame window on the post-strike, pre-bounce leg.
+    # Fit the earliest clean window on the post-strike, pre-bounce leg.
     has_mallet = tried_replay = False
-    for index in range(min(8, len(path) - 8)):
-        window = path[index:index + 6]
+    for index in range(min(8, len(path) - flight_frames + 2)):
+        window = path[index:index + fit_frames]
         anchor = window[0][0]
         if bounces and window[-1][0].number >= bounces[0][0].number:
             break
@@ -245,7 +246,7 @@ def reconstruct(physics, path, samples, events, width, radius):
             if xy[1] <= radius:
                 break
             prefix.append((frame, xy))
-        if len(prefix) < 8 or prefix[0][1][1] - prefix[-1][1][1] < .12:
+        if len(prefix) < flight_frames - 2 or prefix[0][1][1] - prefix[-1][1][1] < .12:
             continue
         expected = [bounce for bounce in bounces if bounce[0].number <= prefix[-1][0].number]
         tried_replay = True
@@ -277,8 +278,14 @@ def review_capture(video, meta, events, frames, labels):
     width = ready["vision_settings"]["table"]["width_mm"] / 1000
     radius = float(physics.model.geom("puck_geom").size[0])
     low, high = physics.goal_puck_center_bounds("rail_end_neg")
+    sampled = meta["version"] == 2
+    max_interval = max(.034, 1.5 / meta["fps"]) if sampled else .034
+    crossing_interval = max(.025, max_interval) if sampled else .025
+    fit_frames = max(3, min(6, math.ceil(.05 * meta["fps"]))) if sampled else 6
+    flight_frames = max(fit_frames + 1, min(10, math.ceil(.09 * meta["fps"]) + 1)) if sampled else 10
     timestamps = {(f.segment, f.number): index / (meta["fps"] * PLAYBACK_RATE)
-                  for index, f in enumerate(overlay.playback(frames, meta["fps"])) if f is not None}
+                  for index, f in enumerate(overlay.playback(frames, meta["fps"], sampled=meta["version"] == 2))
+                  if f is not None}
     samples = motion_samples(events)
     goals = [e for e in events if e["event"] == "scoreboard" and e.get("kind") == "goal"
              and e.get("side") == "opponent" and e.get("monotonic_s") is not None]
@@ -289,10 +296,10 @@ def review_capture(video, meta, events, frames, labels):
             previous_frame, previous = track[i - 1]
             # Create one candidate per approach through the review line.
             dt = frame.received_s - previous_frame.received_s
-            if not (dt <= .034 and previous[1] > .09 >= xy[1] and (previous[1] - xy[1]) / dt > .35):
+            if not (dt <= max_interval and previous[1] > .09 >= xy[1] and (previous[1] - xy[1]) / dt > .35):
                 continue
-            path = incoming_track(track, i, width, radius)
-            if len(path) < 5:
+            path = incoming_track(track, i, width, radius, max_interval)
+            if len(path) < min(5, fit_frames):
                 continue
             tail = [(f, p) for f, p in track[i + 1:i + 30]
                     if f.received_s - frame.received_s <= .20]
@@ -318,7 +325,7 @@ def review_capture(video, meta, events, frames, labels):
         key = f"{segment}:{frame.number}"
         visible_crossing = False
         for (first, p), (second, q) in zip(tail, tail[1:]):
-            if (second.received_s - first.received_s <= .025 and p[1] > -radius >= q[1]
+            if (second.received_s - first.received_s <= crossing_interval and p[1] > -radius >= q[1]
                     and low <= p[0] <= high and low <= q[0] <= high
                     and np.linalg.norm(q - p) / (second.received_s - first.received_s) < 12):
                 visible_crossing = True
@@ -335,7 +342,7 @@ def review_capture(video, meta, events, frames, labels):
         if not evidence and status == "review":
             record["reason"] = "No unambiguous scoreboard goal or visible goal-line crossing"
         if evidence:
-            shot, reason = reconstruct(physics, path, samples, events, width, radius)
+            shot, reason = reconstruct(physics, path, samples, events, width, radius, fit_frames, flight_frames)
             if shot:
                 episodes.append(dict(version=1, capture_id=meta["capture_id"], model_sha256=ready.get("sha256"),
                                      **record, **shot))

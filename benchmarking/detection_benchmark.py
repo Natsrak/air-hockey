@@ -73,6 +73,7 @@ def main():
             args.source if args.source is not None else options['source'],
             options['width'], options['height'], options['fps'],
             options['stall_timeout_s'], options['max_age_ms'] / 1000,
+            camera_format=options['format'],
         )
         with closing(camera):
             camera.open()
