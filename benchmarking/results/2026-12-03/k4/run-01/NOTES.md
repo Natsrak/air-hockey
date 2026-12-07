@@ -1,12 +1,12 @@
-# K4 run-01_1356 (undated)
+# K4 run-01, Thursday 2026-12-03
 
 Found by Jack on Dec 7 in the Jetson's `~/benchmarking/` as
 `movement_square_20230302T135650_422763Z*` (CSV, two summary CSVs, two PNGs) and renamed
 to `movement_square*` here. The CSV's md5 matches the Jetson copy.
 
-* **Date unknown.** The 2023-03-02 13:56:50Z stamp is the Jetson's reset clock, not the
-  run date. The file times are also 2023-03-02. The run predates the Dec 7 sweep: no K4
-  run exists under `~/benchmark-results/2026-12-07`.
+* **Run on Thursday Dec 3** (Patrick, Dec 7). The 2023-03-02 13:56:50Z stamp in the
+  original name is the Jetson's reset clock, so the time of day is unknown and the folder
+  has no `_HHMM` suffix.
 * **Old script.** Columns `dispatch_to_accepted_ms`, `dispatch_to_done_ms`,
   `completion_minus_prediction_ms` come from a `movement_benchmark.py` older than both
   c45d2a5 (Dec 6) and its parent. Targets are relative to a `SET_POS` origin at A = (0, 0),
