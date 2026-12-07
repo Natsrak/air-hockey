@@ -70,7 +70,25 @@ def fit_arc(points, radius):
     return center
 
 
-DETECTORS = ('arc', 'blob')
+DETECTORS = ('arc', 'blob', 'ring')
+
+# ring detector (Dec 7). The mallet's red wraps hue 0, so it needs both bands; the 165-179
+# band alone keeps only the lit side wall, a crescent. Tuned on run-01_1144.
+RING_BANDS = [dict(lower=[165, 100, 15], upper=[179, 255, 255]), dict(lower=[0, 100, 15], upper=[8, 255, 255])]
+RING = dict(
+    orange=((9, 90, 40), (30, 255, 255)),  # the arm; its shadows fall in the 0-8 band
+    orange_dilate_px=3,    # removed from the red mask, with this margin
+    occluder_hue=(5, 30),  # an edge pixel next to orange (S >= 90) ...
+    occluder_sat=90,
+    dark_v=35,             # ... or next to dark (V < 35: chain, shadow) is not a rim edge
+    probe_px=3,            # how far outside the contour that neighbour is sampled
+    min_area_px=400,
+    radius_window=(.93, 1.07),  # fitted radius / measured rim radius
+    inlier_mm=1.,
+    min_inliers=25,
+    min_span_deg=90.,
+    ransac_iterations=300,
+)
 
 
 def blob_center(points):
@@ -82,6 +100,120 @@ def blob_center(points):
     return np.array([moments['m10'] / moments['m00'], moments['m01'] / moments['m00']])
 
 
+def ring_mask(hsv, bands):
+    """(red mask with the orange arm removed, the removed arm margin)."""
+    mask = np.zeros(hsv.shape[:2], dtype=np.uint8)
+    for band in bands:
+        mask |= cv2.inRange(hsv, tuple(band['lower']), tuple(band['upper']))
+    margin = 2 * RING['orange_dilate_px'] + 1
+    arm = cv2.dilate(cv2.inRange(hsv, *RING['orange']), np.ones((margin, margin), np.uint8))
+    mask &= ~arm
+    return cv2.morphologyEx(mask, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8)), arm
+
+
+def rim_edge_points(contour, mask, hsv, arm):
+    """Contour pixels whose outside neighbour is background, not the arm or the chain.
+
+    Where the arm or chain covers the mallet, the mask edge is the occluder's outline, not
+    the rim, so those points are dropped. Rink lines and the blue circle count as background.
+    """
+    points = contour[:, 0].astype(np.float32)
+    count, step = len(points), 3
+    tangent = points[(np.arange(count) + step) % count] - points[(np.arange(count) - step) % count]
+    normal = np.column_stack((-tangent[:, 1], tangent[:, 0]))
+    normal /= np.maximum(np.linalg.norm(normal, axis=1, keepdims=True), 1e-6)
+    height, width = mask.shape
+    keep = np.zeros(count, dtype=bool)
+    for sign in (1, -1):  # one side is inside the mask; test whichever is outside
+        probe = np.rint(points + sign * RING['probe_px'] * normal).astype(int)
+        probe[:, 0] = probe[:, 0].clip(0, width - 1)
+        probe[:, 1] = probe[:, 1].clip(0, height - 1)
+        hue, sat, val = (hsv[probe[:, 1], probe[:, 0], channel].astype(int) for channel in range(3))
+        orange = (hue >= RING['occluder_hue'][0]) & (hue <= RING['occluder_hue'][1]) & (sat >= RING['occluder_sat'])
+        outside = (mask[probe[:, 1], probe[:, 0]] == 0) & (arm[probe[:, 1], probe[:, 0]] == 0)
+        keep |= ~orange & (val >= RING['dark_v']) & outside
+    return points[keep]
+
+
+def circle_through(a, b, c):
+    d = 2 * (a[0] * (b[1] - c[1]) + b[0] * (c[1] - a[1]) + c[0] * (a[1] - b[1]))
+    if abs(d) < 1e-9:
+        return None
+    sa, sb, sc = a @ a, b @ b, c @ c
+    return np.array([(sa * (b[1] - c[1]) + sb * (c[1] - a[1]) + sc * (a[1] - b[1])) / d,
+                     (sa * (c[0] - b[0]) + sb * (a[0] - c[0]) + sc * (b[0] - a[0])) / d])
+
+
+def fit_circle(points):
+    """Algebraic (Kasa) least-squares circle: center, radius."""
+    x, y = points.T
+    solution = np.linalg.lstsq(np.column_stack((x, y, np.ones_like(x))), x * x + y * y, rcond=-1)[0]
+    center = solution[:2] / 2
+    return center, float(np.sqrt(max(solution[2] + center @ center, 0.)))
+
+
+def fit_ring(points, radius):
+    """RANSAC circle through rim edge points (mm): (center, radius, inliers) or None.
+
+    The radius may differ from the measured rim radius by the RING window only, so the fit
+    takes the mallet's base circle rather than its top rim, which parallax enlarges and
+    shifts away from the camera. At least RING['min_span_deg'] of arc must be visible.
+    """
+    if len(points) < RING['min_inliers']:
+        return None
+    low, high = (radius * bound for bound in RING['radius_window'])
+    tolerance = RING['inlier_mm']
+    random = np.random.RandomState(0)
+    best, best_count = None, 0
+    for _ in range(RING['ransac_iterations']):
+        sample = random.choice(len(points), 3, replace=False)
+        center = circle_through(*points[sample])
+        if center is None:
+            continue
+        r = np.linalg.norm(points[sample[0]] - center)
+        if not low <= r <= high:
+            continue
+        count = np.count_nonzero(abs(np.linalg.norm(points - center, axis=1) - r) <= tolerance)
+        if count > best_count:
+            best, best_count = (center, r), count
+    if best is None:
+        return None
+    center, r = best
+    for _ in range(3):
+        inliers = abs(np.linalg.norm(points - center, axis=1) - r) <= tolerance
+        if np.count_nonzero(inliers) < RING['min_inliers']:
+            return None
+        center, r = fit_circle(points[inliers])
+        if not low <= r <= high:
+            return None
+    inliers = points[abs(np.linalg.norm(points - center, axis=1) - r) <= tolerance]
+    angles = np.sort(np.degrees(np.arctan2(inliers[:, 1] - center[1], inliers[:, 0] - center[0])))
+    gaps = np.diff(np.concatenate((angles, angles[:1] + 360)))
+    if 360 - gaps.max() < RING['min_span_deg']:
+        return None
+    return center, r, len(inliers)
+
+
+def detect_ring(hsv, matrix, bands, radius, width, length):
+    mask, arm = ring_mask(hsv, bands)
+    fits = []
+    for contour in cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)[-2]:
+        if cv2.contourArea(contour) < RING['min_area_px']:
+            continue
+        edge = rim_edge_points(contour, mask, hsv, arm)
+        if len(edge) < RING['min_inliers']:
+            continue
+        points = project(matrix, edge)
+        if not np.isfinite(points).all():
+            continue
+        fit = fit_ring(points, radius)
+        if fit is not None and 0 <= fit[0][0] <= width and 0 <= fit[0][1] <= length:
+            fits.append(fit)
+    if not fits:
+        return None, 'no_rim_ring'
+    return max(fits, key=lambda fit: fit[2])[0], ''
+
+
 def detect(image, matrix, bands, radius, width, length, method='arc'):
     """Mallet center in table mm, or (None, reason).
 
@@ -89,8 +221,12 @@ def detect(image, matrix, bands, radius, width, length, method='arc'):
     blob: area centroid of the largest red contour that is no wider than the rim. The arm
     and perspective hide part of the rim, so this is biased toward the visible part; the
     rim-plane correction absorbs a constant bias, not one that changes across the table.
+    ring: RANSAC circle through the rim's outer edge only, skipping edges against the arm or
+    chain (see fit_ring). The visible mallet is a partial ring, not a disc.
     """
     hsv = cv2.cvtColor(image, cv2.COLOR_BGR2HSV)
+    if method == 'ring':
+        return detect_ring(hsv, matrix, bands, radius, width, length)
     mask = np.zeros(hsv.shape[:2], dtype=np.uint8)
     for band in bands:
         mask |= cv2.inRange(hsv, tuple(band['lower']), tuple(band['upper']))
@@ -283,10 +419,12 @@ def analyze(capture, output, radius, bands=None, method='arc'):
         raise ValueError('Capture did not complete. Inspect capture.jsonl for its invalidation reason.')
     config = next(event for event in events if event['event'] == 'config')
     hsv_source = config.get('mallet_hsv_source', 'puck')
-    if bands is None:
-        bands = config['red_hsv']
-    else:
+    if bands is not None:
         hsv_source = 'analysis_override'
+    elif method == 'ring':
+        bands, hsv_source = RING_BANDS, 'ring_default'
+    else:
+        bands = config['red_hsv']
     profile = config['profile']
     matrix = np.asarray(profile['matrix'])
     inverse = np.linalg.inv(matrix)
@@ -466,6 +604,7 @@ def analyze(capture, output, radius, bands=None, method='arc'):
                   lag_curve=lag_curve, moves=moves, stationary_errors=stationary_errors,
                   drift=camera_drift, caliper_drift=caliper, mallet_hsv=bands,
                   mallet_hsv_source=hsv_source, detector=method, radius_mm=radius,
+                  ring_parameters=RING if method == 'ring' else None,
                   detector_validation_passed=items['detector_raw']['status'] == 'pass',
                   host_receipt_tolerance_passed=overall == 'pass',
                   limit_recovery_seen=events[-1]['limit_recovery_seen'])
@@ -525,22 +664,32 @@ def plot(output, result):
     return path
 
 
+def report_path(capture, output):
+    output = output / 'summary.json'
+    try:
+        return output.resolve().relative_to(capture.resolve()).as_posix()
+    except ValueError:
+        return str(output)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('capture', type=Path)
     parser.add_argument('--radius-mm', type=float, required=True, help='Measured radius of the visible red rim')
     parser.add_argument('--output', type=Path)
     parser.add_argument('--detector', choices=DETECTORS, default='arc',
-                        help='arc: fit the rim circle (default); blob: centroid of the largest red contour')
+                        help='arc: fit the rim circle (default); blob: centroid of the largest red contour; '
+                             'ring: fit only the outer rim edge, skipping the arm and chain')
     parser.add_argument('--mallet-hsv', type=json.loads, metavar='JSON',
-                        help='Override the capture HSV bands, e.g. '
+                        help='Override the capture HSV bands (ring defaults to RING_BANDS), e.g. '
                              '[{"lower": [165, 130, 30], "upper": [179, 255, 255]}]')
     args = parser.parse_args()
     if not math.isfinite(args.radius_mm) or args.radius_mm <= 0:
         parser.error('--radius-mm must be positive and finite')
     managed = bool(read_meta(args.capture))  # a benchmark-results run folder
+    output = args.output or args.capture / 'k6-report'
     try:
-        result = analyze(args.capture, args.output or args.capture / 'k6-report', args.radius_mm,
+        result = analyze(args.capture, output, args.radius_mm,
                          args.mallet_hsv, args.detector)
     except (OSError, ValueError, RuntimeError, KeyError) as error:
         if managed:
@@ -549,7 +698,8 @@ def main():
     print(json.dumps(_finite(result['items']), indent=2, allow_nan=False))
     if managed:
         finish_run(args.capture, dict(items=result['items'], headline_numbers=result['headline_numbers'],
-                                      report='k6-report/summary.json'), result['overall'], headline(result))
+                                      detector=args.detector, report=report_path(args.capture, output)),
+                   result['overall'], headline(result))
     return 0 if result['overall'] == 'pass' else 2
 
 

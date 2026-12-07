@@ -6,7 +6,7 @@ from unittest.mock import patch
 import cv2
 import numpy as np
 
-from analyze_trajectory import (Clock, Plan, apply_affine, detect, drift_stats, estimate_lag, fit_arc, path_errors,
+from analyze_trajectory import (RING_BANDS, Clock, Plan, apply_affine, detect, drift_stats, estimate_lag, fit_arc, path_errors,
                                 planned_center, reference_stats, rim_correction)
 from arrival_benchmark import summary
 from gantry_bench import collect_move
@@ -98,6 +98,41 @@ class Benchmarks(unittest.TestCase):
         self.assertEqual(reason, '')
         np.testing.assert_allclose(found, (130, 150), atol=1)
         self.assertEqual(detect(image * 0, np.eye(3), bands, 55, 540, 380, 'blob')[1], 'no_red_blob')
+
+    @staticmethod
+    def occluded_mallet(center=(260, 190), radius=55):
+        """Gray table, dark-red mallet (hue 0), orange arm over its -x side, black chain on top."""
+        image = np.full((380, 540, 3), 200, dtype=np.uint8)
+        cv2.circle(image, center, radius, (0, 0, 140), -1)
+        cv2.rectangle(image, (0, center[1] - 30), (center[0] - 10, center[1] + 30), (0, 128, 255), -1)
+        cv2.rectangle(image, (center[0] - 20, center[1] - radius - 5), (center[0] + 25, center[1] - 25),
+                      (20, 20, 20), -1)
+        return image
+
+    def test_ring_detector_fits_the_rim_and_ignores_arm_and_chain_edges(self):
+        image = self.occluded_mallet()
+        found, reason = detect(image, np.eye(3), RING_BANDS, 55, 540, 380, 'ring')
+        self.assertEqual(reason, '')
+        np.testing.assert_allclose(found, (260, 190), atol=.5)
+        # The blob centroid of the same mask is pulled toward the visible part.
+        blob, _ = detect(image, np.eye(3), RING_BANDS, 55, 540, 380, 'blob')
+        self.assertGreater(np.linalg.norm(np.subtract(blob, (260, 190))), 5)
+
+    def test_ring_detector_takes_red_on_both_sides_of_hue_zero(self):
+        image = self.occluded_mallet()
+        half = np.zeros(image.shape[:2], dtype=np.uint8)
+        cv2.ellipse(half, (260, 190), (56, 56), 0, -90, 90, 255, -1)  # the +x half
+        mallet = np.all(image == (0, 0, 140), axis=2)
+        image[(half > 0) & mallet] = cv2.cvtColor(np.uint8([[[175, 230, 140]]]), cv2.COLOR_HSV2BGR)[0, 0]
+        found, reason = detect(image, np.eye(3), RING_BANDS, 55, 540, 380, 'ring')
+        self.assertEqual(reason, '')
+        np.testing.assert_allclose(found, (260, 190), atol=.5)
+
+    def test_ring_detector_rejects_the_wrong_radius_and_a_bare_table(self):
+        image = self.occluded_mallet(radius=75)
+        self.assertEqual(detect(image, np.eye(3), RING_BANDS, 55, 540, 380, 'ring')[1], 'no_rim_ring')
+        self.assertEqual(detect(np.full((380, 540, 3), 200, np.uint8), np.eye(3), RING_BANDS, 55, 540, 380,
+                                'ring')[1], 'no_rim_ring')
 
     def test_reference_drift_retains_absolute_position_errors(self):
         desired = (330., 200.)

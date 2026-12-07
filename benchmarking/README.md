@@ -272,6 +272,22 @@ No puck and no other red objects on the table. Keep the full mallet front visibl
   (74.3, 68.9). `--detector blob` takes the area centroid of the largest red contour no
   wider than 2.4 r. That centroid is biased toward the visible part of the rim, so report
   it beside the arc fit rather than in place of it.
+* `--detector ring` (Dec 7) is the most complete of the three. The mallet's red wraps hue 0:
+  the lit side wall is 170–179, the rest is 0–8. With the 165–179 band alone only the side
+  wall passes, a crescent, and the arc fit's inner-edge points aren't on the rim circle.
+  `ring` defaults to both bands (`RING_BANDS`) and:
+  * removes the orange arm, plus 3 px, from the mask, since the arm's shadows fall in 0–8;
+  * keeps only contour points whose outside neighbour is background: not mask, not the
+    arm, not dark (V < 35, the chain). Edges against an occluder aren't the rim. Rink
+    lines and the blue circle count as background;
+  * fits a RANSAC circle with the radius held to 0.93–1.07 × `--radius-mm` and ≥ 90° of arc
+    visible. A free radius jumps between the base circle and the top rim, which parallax
+    enlarges on the near row (y = 120, about 500 mm from the point under the camera).
+  Parameters are in `RING` and recorded as `ring_parameters` in the summary. They were tuned
+  on run-01_1144, so check them on the next capture before relying on them.
+  ```bash
+  python3 ~/benchmarking/analyze_trajectory.py RUN --radius-mm 36.8 --detector ring     --output RUN/k6-report-ring
+  ```
 * `k6-report/summary.json` items, each pass / fail / inconclusive / estimate:
   * `detector_raw`: every validation stop within 5 mm uncorrected (original rule);
   * `detector_corrected_loo`: same after an affine rim-plane (parallax) correction,
