@@ -51,6 +51,23 @@ NetID configuration was added, use `--cache .campaign-dashboard` for that
 session. Use a separate directory for each explicit cache you refresh.
 Without account settings, cached viewing, bundle imports, and exports still work.
 
+## Local tests and runs
+
+The dashboard scans `decision_making/runs` on startup. Use **Refresh local runs**
+to rescan without SSH or pick **Local tests and runs** in the campaign family
+filter. Local entries include saved training curves, structured evaluation
+results where available, and filenames for diagnostic reports and test logs.
+Test-only evidence contributes no training-run count or runtime.
+
+The local archive can also contain copies of work executed elsewhere. The
+dashboard uses known cluster run names, matching job ledgers and artifact
+contents to suppress evidence already indexed on the cluster. It skips model
+downloads, source snapshots and setup-only directories.
+
+```bash
+.venv/bin/python -m tools.campaign_dashboard.app --cache .campaign-dashboard --refresh-local
+```
+
 ## Explore and share
 
 - **Campaigns:** stage/task progression, captured scheduler status, reasons for stops,
@@ -77,6 +94,13 @@ The simulator revision label is inferred from naming. Source revisions are retai
 in run metadata; labels do not establish that experiments are scientifically matched.
 Development objectives, return success, and match wins must not be compared as if they
 were the same metric. The dashboard performs no new tests or evaluations.
+
+The training runtime card sums per-run wall time from trainer timers and completed
+training-only Slurm stages, including any evaluations executed inside those jobs.
+Separate evaluation and calibration stages and time spent waiting for a job are
+excluded. Parallel runs each contribute their own elapsed time. The card shows
+how many recorded runs have timing evidence. A configuration-only entry has a
+campaign definition and no located training or evaluation artifacts for that copy.
 
 ## Command-line snapshots and verification
 
@@ -113,3 +137,27 @@ misidentified as campaigns. Historical clone qualification scores remain separat
 from PPO validation; unverified step-zero rows are excluded from learning curves.
 Missing outcomes remain unknown. This compatibility view never writes campaign
 artifacts or submits/retries jobs. Offline snapshots have the same rendering.
+
+## Standalone campaigns and teammate results
+
+Refresh also discovers standalone scripted-opponent jobs under `CHECKOUT/run`,
+and self-play or Campaign 5 manifests under `CHECKOUT/results` or directly in a
+configured directory. The dashboard shows recorded held-out results and any
+saved Slurm job IDs. Self-play sweeps show the number of planned screening tasks
+and the saved final rankings. Training curves require their own recorded CSVs.
+
+Each teammate can refresh using their own Duke account and send a path-scrubbed
+results summary. Run these commands from the repository root:
+
+```bash
+# On each teammate’s machine, using their own NETID or --config.
+.venv/bin/python -m tools.campaign_dashboard.app --refresh-once --share-summary teammate-results.json
+
+# On the report author’s machine, with their own cache settings.
+.venv/bin/python -m tools.campaign_dashboard.app \
+  --include-summary /path/to/teammate-results.json --export campaign-results.html
+```
+
+The merged export deduplicates campaign IDs and keeps each campaign’s evaluation
+suite separate. A shared summary carries results and stage records. Its source
+cache keeps the training curves, studies, and downloadable checkpoint paths.

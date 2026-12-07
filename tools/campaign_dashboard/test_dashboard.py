@@ -4,12 +4,140 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from .app import Dashboard, artifact_index, export_data, merge_artifacts, render
+from .app import (Dashboard, artifact_index, catalog_snapshot, export_data, merge_artifacts,
+                  render, share_summary, with_summaries)
 from .collect import collect
-from .model import normalize, load_journal, job_root
+from .local_runs import cluster_index, scan_local_runs
+from .model import normalize, load_journal, job_root, training_runtime
 
 
 class DashboardTests(unittest.TestCase):
+    def test_overview_retains_counts_and_results_without_plot_data(self):
+        campaign = dict(id='sample', name='Sample', runs=[{'rows': [{'elapsed_seconds': 3}]}],
+                        studies=[{'figures': {'test': 'only in detail'}}],
+                        models=[], scores=[{'metrics': {'success_rate': .5}}],
+                        config={'workflow': {'type': 'match-scratch'}})
+        listing, = catalog_snapshot({'campaigns': [campaign]})['campaigns']
+        self.assertEqual((listing['recorded_run_count'], listing['study_count']), (1, 1))
+        self.assertEqual((listing['runs'], listing['studies']), ([], []))
+        self.assertEqual(listing['scores'], campaign['scores'])
+        self.assertEqual(listing['match_schema'], 'goal_v1')
+        self.assertTrue(listing['detail_required'])
+        self.assertIn('only in detail', render({'campaigns': [campaign]}, offline=True))
+
+    def test_local_runs_keep_unique_tests_and_exclude_tracked_cluster_copies(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            ledger = 'train\t123\n'
+            cached_report = '{"status":"complete","goals_scored":4}'
+            indexed = cluster_index({'files': {
+                '/scratch/campaign/run/jobs.tsv': ledger,
+                '/scratch/campaign/run/report.json': cached_report,
+                '/scratch/campaign/run/runs/cluster_run/metrics.csv': 'environment_steps\n5\n',
+            }})
+            mixed = root / 'mixed'
+            mixed.mkdir()
+            (mixed / 'jobs.tsv').write_text(ledger)
+            (mixed / 'report.json').write_text(cached_report)
+            (mixed / 'local_smoke.json').write_text('{"metrics":{"success_rate":0.8}}')
+            for name in ('cluster_run', 'local_run'):
+                folder = mixed / name
+                folder.mkdir()
+                (folder / 'metrics.csv').write_text('environment_steps,elapsed_seconds\n5,15\n')
+            setup = root / 'setup'
+            setup.mkdir()
+            (setup / 'interception_smoke.json').write_text(
+                '{"environment":"interception_2d","training":{"evaluation_episodes":4},"network":{}}')
+            copied = root / 'separate_copy'
+            copied.mkdir()
+            (copied / 'report.json').write_text('{ "goals_scored" : 4, "status" : "complete" }')
+            local = scan_local_runs(root, indexed)
+            campaign, = local['campaigns']
+            self.assertEqual(campaign['name'], 'mixed')
+            self.assertEqual(campaign['recorded_run_count'], 1)
+            self.assertEqual(campaign['training_seconds'], 15)
+            self.assertEqual(campaign['scores'][0]['metrics'], {'success_rate': .8})
+            self.assertEqual({e['path'] for e in campaign['evidence']},
+                             {'local_smoke.json', 'local_run/metrics.csv'})
+            dashboard = Dashboard(None, root / 'cache', local_runs=root)
+            self.assertTrue(any(c['name'] == 'mixed' for c in dashboard.snapshot['campaigns']))
+
+    def test_training_runtime_counts_sessions_and_uses_the_final_summary(self):
+        samples = [dict(elapsed_seconds=value) for value in (0, 20, 45, 7, 10, 12)]
+        self.assertEqual(training_runtime(samples, {'elapsed_seconds': 16}), 61)
+        self.assertIsNone(training_runtime([], {}))
+
+    def test_configuration_copies_and_logged_runs_are_distinguished(self):
+        configured = '/scratch/templates/A'
+        actual = '/scratch/scoring/A'
+        bundle = dict(roots=[configured, actual], collected_at=None, files={
+            configured + '/campaign.json': '{}',
+            actual + '/campaign.json': '{}',
+            actual + '/train/policy/metrics.csv': 'environment_steps,elapsed_seconds\n10,20\n20,40\n',
+            actual + '/train/policy/summary.json': '{"elapsed_seconds": 42}',
+        })
+        campaigns = {row['name']: row for row in normalize(bundle)['campaigns']}
+        self.assertEqual(campaigns['templates / A']['status'], 'configuration only')
+        self.assertEqual(campaigns['scoring / A']['recorded_run_count'], 1)
+        self.assertEqual(campaigns['scoring / A']['training_seconds'], 42)
+
+    def test_standalone_accounting_counts_written_policies_and_excludes_skips(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / 'run'
+            (root / 'confirm').mkdir(parents=True)
+            (root / 'jobs.tsv').write_text('train\t123\nfinal\t124\n')
+            (root / 'manifest.json').write_text('{"spec": {}}')
+            (root / 'confirm/000.json').write_text('{"steps": 262144}')
+            (root / 'confirm/001.json').write_text('{"skipped": true}')
+
+            def scheduler(args, **kwargs):
+                from subprocess import CompletedProcess
+                payload = '{"jobs":[]}' if args[0] == 'squeue' else '123_0|COMPLETED|120\n123_1|COMPLETED|60\n'
+                return CompletedProcess(args, 0, stdout=payload)
+
+            with patch('tools.campaign_dashboard.collect.subprocess.run', side_effect=scheduler):
+                bundle = collect(dict(search_directories=[str(root)]))
+            campaign, = normalize(bundle)['campaigns']
+            self.assertEqual((campaign['recorded_run_count'], campaign['timed_run_count'],
+                              campaign['training_seconds']), (1, 1, 120))
+
+    def test_standalone_collects_all_candidates_and_merges_teammate_summary(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            run = root / 'full-rail' / 'run'
+            run.mkdir(parents=True)
+            (run / 'jobs.tsv').write_text('final\t123\n')
+            (run / 'manifest.json').write_text(json.dumps(dict(spec=dict(code='abcdef012345678'))))
+            base = dict(parent='task533', label='frozen', goals=40, conceded=80, live_rallies=600)
+            candidate = dict(base, label='fine_tuned', seed=524000, goals=45, conceded=78,
+                             goal_differential=-33, checkpoint='/private/run/model.pt', sha256='hash',
+                             bank=dict(concession_rate=.1, conceded=10, count=100))
+            (run / 'report.json').write_text(json.dumps(dict(
+                frozen={'task533': base}, candidates=[candidate], ranking=[])))
+            teammate = root / 'self-play' / 'results'
+            teammate.mkdir(parents=True)
+            (teammate / 'manifest.json').write_text(json.dumps(
+                dict(learner=133, parent_sha256={'133': 'hash'}, tasks=[{}])))
+            (teammate / 'ranking.json').write_text(json.dumps(dict(
+                baseline=dict(label='original', goal_difference=.12),
+                candidates=[dict(label='task-0', goal_difference=.16)])))
+            with patch('tools.campaign_dashboard.collect.subprocess.run') as scheduler:
+                scheduler.return_value.returncode = 0
+                scheduler.return_value.stdout = '{"jobs":[]}'
+                bundle = collect(dict(search_directories=[tmp]))
+            snapshot = normalize(bundle)
+            indexed = {row['name']: row for row in snapshot['campaigns']}
+            own = indexed['full-rail']
+            self.assertEqual(len(own['scores']), 2)
+            self.assertEqual(own['scores'][1]['metrics']['goal_differential'], -33)
+            self.assertEqual(own['scores'][1]['metrics']['bank_concessions'], 10)
+            self.assertEqual(own['models'][0]['checkpoint'], '/private/run/model.pt')
+            self.assertEqual(indexed['self-play']['scores'][1]['metrics']['goal_difference_per_100'], 16)
+            shared = share_summary(snapshot)
+            self.assertNotIn('/private', json.dumps(shared))
+            merged = with_summaries(dict(snapshot, campaigns=[own]), [shared, shared])
+            self.assertEqual(len(merged['campaigns']), 2)
+
     def test_patricks_campaign_exposes_crawl_speed_and_frozen_winner(self):
         from .model import paired_patricks_suite
 
