@@ -1,173 +1,209 @@
-# Jetson benchmarks
+# Jetson benchmarks (K1–K6)
 
-From the Mac, copy this folder alongside the Jetson's existing `~/refactor` tree. Substitute your Jetson SSH destination.
+Everything here runs on the Jetson's **Python 3.6.9**. `test_benchmark_runs.py`
+checks that (plus `vermin -t=3.6-` when vermin is installed).
 
-```sh
-scp -r /Users/jackkugler/ECE459/benchmarking jetson@192.168.55.1:~/
-scp /Users/jackkugler/ECE459/refactor/refactor-movement/{movement,transport}.py jetson@192.168.55.1:~/refactor/refactor-movement/
-ssh jetson@192.168.55.1
-cd ~/benchmarking
+## Where results go
+
+Every run writes to a persistent folder on the Jetson's disk:
+
+```
+~/benchmark-results/2026-12-07/
+    MANIFEST.md                  one line per finished run; FINAL marks the run to report
+    k2-stationary/run-01_0932/   meta.json, summary.json, raw data, *.png
+    k2-stationary/run-02_0941/
+    k2-stationary/latest -> run-02_0941
+    k2-stationary/final  -> run-02_0941   (after marking it final)
 ```
 
-Use the Jetson Python environment that already runs the corresponding refactor hardware tools. The movement script uses pyserial. The detection script uses OpenCV and NumPy. Run either benchmark directly with its hardware available.
+* Run numbers only go up, so the highest number (and `latest`) is the newest run.
+  `_HHMM` is the local start time; it is left off if the clock was never set.
+* `meta.json`: git commit and file hashes of the code, the Pico CONFIG snapshot,
+  the negotiated camera format/resolution/fps, the calibration center-dot error,
+  operator notes, and the result.
+* `summary.json`: the numbers and `status` (pass / fail / invalid / inconclusive).
+* The scripts refuse RAM-backed folders (`/dev/shm`, `/tmp`, `/run`). The old
+  `~/benchmark-captures` symlink pointed at `/dev/shm`, so it is no longer used for K1–K6.
+* **Date guard.** The Jetson's clock resets to 2023-03-02 on boot. The scripts refuse
+  to run until the clock is set (`sudo date -s '2026-12-07 09:00'`) or a session is given
+  (`--session 2026-12-07` or `export BENCH_SESSION=2026-12-07`).
+* Mark the run to report, at the end or later:
+  `python3 ~/benchmarking/benchmark_io.py final ~/benchmark-results/2026-12-07/k2-stationary/run-02_0941`
+  CLI runs also take `--final` and `--notes "..."`.
+* Copy everything to the repo afterwards (from the laptop, repo root):
+  `scp -r jetson@<jetson>:benchmark-results/2026-12-07 benchmarking/results/`
 
-## Paddle movement
+Plots are saved as 300 dpi PNGs with a dashed line at the spec limit when Matplotlib is
+installed. If it is missing on the Jetson, every script still saves its data and
+`summary.json`; rerun the plot on the laptop, e.g.
+`python3 -c "import arrival_benchmark as m; m.plot('results/2026-12-07/k5/run-01_1010')"`.
 
-```sh
-python3 movement_benchmark.py
-```
+## Deploying to the Jetson
 
-Use `--port auto` or `--port /dev/serial/by-id/…` to override the configured Pico port.
-
-Build and flash the updated gantry firmware using the [refactor firmware instructions](../refactor/README.md#transfer-and-pico-update). The movement benchmark checks for arrival-timing support before starting a run.
-
-Place the paddle at the desired start before launching the script. Enter its paddle-center coordinates in the table frame, in millimeters. The Pico uses those coordinates for its travel limits. The benchmark uses that same point as local `(0, 0)` and performs no switch homing.
-
-Type `run` to trace a 10-inch square in both directions, traverse both diagonals in both directions, and return to the start. The square extends in positive X across the table and positive Y toward the opponent. At each stop, enter signed `dx dy` in millimeters from the displayed target. Enter `-2 1` if the paddle center is 2 mm in negative X and 1 mm in positive Y relative to that target. The CSV stores the offsets as entered. Type `run` again for another CSV using the same reference, or `quit` to exit. New files are named `movement_square_*.csv`.
-
-Both durations start when the Pico receives the complete MOVE command. The prediction includes the scheduled handoff delay. The measured arrival uses the time when both commanded motor step counts reached their target and stayed there through the scheduled arrival segment. The Pico reports that elapsed time in `DONE`. The manual offsets measure physical endpoint error.
-
-## Puck detection
-
-```sh
-python3 detection_benchmark.py
-```
-
-Use `--source /dev/video1` to override the configured camera. Keep all five blue dots visible for startup calibration. Then place the puck and enter its measured center as `x y` in millimeters. Use the calibrated table origin at the near corner where both coordinates are zero. X increases across the table and Y increases toward the opponent. Keep the puck still until the average appears. If prompted to retry, enter the coordinates again. Type `quit` to exit.
-
-Each script prints its timestamped CSV path in `~/benchmarking` and saves each completed measurement as you go.
-
-## K2 detection timing on the Jetson
-
-Leave motor power off. Set `model` to the deployed model and use the same camera
-and downsample settings as gameplay. Keep the puck stationary during the first
-run and feed moving pucks during the second. Each run calibrates, prints
-`READY`, warms up for five seconds, then measures for 60 seconds.
+**Do not use `refactor/deploy.py` for this.** It rsyncs the whole `refactor/` tree,
+including the repo's stale `settings.json` files, over the Jetson's commissioned ones
+(debounce 5000 µs, scoreboard ADC cutoffs, 4 switches, vision settings). Copy files:
 
 ```sh
-cd ~/refactor
-model="$HOME/models/xy_i05_seed202.npz"
-MODEL="$model" bash run_continuous.sh --no-execute --continuous --trigger-mode continuous \
-  --trace-detection-timing --seconds 60 --log "$HOME/k2-stationary.jsonl"
-MODEL="$model" bash run_continuous.sh --no-execute --continuous --trigger-mode continuous \
-  --trace-detection-timing --seconds 60 --log "$HOME/k2-moving.jsonl"
+J=jetson@<jetson-address>
+scp benchmarking/{benchmark_io,gantry_bench,detection_benchmark,movement_benchmark,move_decision_benchmark,arrival_benchmark,trajectory_capture,analyze_trajectory,jetson_decision_timing,analyze_movement}.py $J:benchmarking/
+scp tools/{compare_trajectories,trajectory_video_overlay}.py $J:tools/
+scp refactor/refactor-vision/vision.py $J:refactor/refactor-vision/
+scp refactor/run_continuous.sh $J:refactor/
+scp touchscreen/{record_timing,home_screen}.py $J:touchscreen/
 ```
 
-Use fresh log filenames on each run. The JSONL records one sample per observed
-frame and a summary. The receipt timestamp is taken at the host camera reader.
-Latency includes host queueing, decode, detection, and projection. The summary
-counts misses, gaps between consumed camera sequence numbers, and consumed
-frames where the control loop bypassed observation. P95 and maximum are for
-successful detections. Exit code 2 means the completed run missed the timing
-criterion.
+Restart `model-picker.service` while idle to load the new touchscreen code.
 
-## K3 MOVE decision timing on the Pico
+## Firmware
 
-Build the same gantry sketch used for refactor gameplay with timing enabled.
-The benchmark checks that the Pico reports `backoff_or_pause` limit recovery.
-From the repository root, using the Arduino CLI and the installed Pico W core
-and ArduinoJson library, run the following.
+* **Sweep image:** the gameplay sketch with both benchmark flags, built on the Jetson
+  so the headers come from its deployed `refactor-movement/settings.json` (debounce,
+  scoreboard ADC thresholds) and `gantry/homing_settings.json`:
+
+  ```sh
+  cd ~/refactor/refactor-movement
+  python3 movement.py generate
+  arduino-cli compile --fqbn rp2040:rp2040:rpipicow \
+    --build-property 'compiler.cpp.extra_flags=-DCOREXY_BENCH_MOTION_TIMING -DCOREXY_BENCH_MOVE_DECISION' \
+    --output-dir ~/refactor/build/bench-k3k5k6 gantry
+  # Stop gameplay and turn motor power OFF first.
+  python3 movement.py flash --motor-power-off --port auto --uf2 ~/refactor/build/bench-k3k5k6/gantry.ino.uf2
+  ```
+
+  Check CONFIG afterwards: `move_decision_timing`, `move_arrival_result` and
+  `benchmark_clock` true, `homing_config` = the deployed digest, `motor_pulldowns` true,
+  `limit_recovery` `backoff_or_pause`, `limit_debounce_us` 5000, `scoreboard_version` 2.
+* **Demo:** the flags only add a timing field to MOVE replies and code paths that run
+  when a MOVE asks for arrival timing (gameplay never does), so the sweep image plays
+  the same game. Keep it for the demo if one full scored game on it after the sweep
+  goes normally (scoreboard counts, a limit recovery works). Otherwise flash the normal
+  image (same commands without `--build-property`), with motor power off.
+
+## Dec 7 sweep
+
+Run order, assuming the sweep image is flashed, the clock is set (or
+`export BENCH_SESSION=2026-12-07`), and gameplay is stopped. Runtimes are estimates.
+
+| # | Spec | Command | Motor power | Puck | Est. time |
+|---|---|---|---|---|---|
+| 1 | K3 Pico | Touchscreen **Benchmarks → K3 Pico timing**, or `python3 ~/benchmarking/move_decision_benchmark.py --port auto --motor-power-off` | **OFF** | no | 4 min |
+| 2 | K2 stationary | Touchscreen **K2 Stationary puck** | OFF | 1, still | 2 min |
+| 3 | K2 moving | Touchscreen **K2 Moving puck** (feed the puck by hand when Measuring appears) | OFF | 1, moving | 2 min |
+| 4 | K1 | `cd ~/benchmarking && python3 detection_benchmark.py` | OFF | 1 | 25 min (≥ 9 positions) |
+| 5 | K5 | Touchscreen **K5 Arrival timing → Motor ON - Start** (report this powered run) | **ON** | no, table clear | 4 min |
+| 6 | K4 | `cd ~/benchmarking && python3 movement_benchmark.py --motor-power-on` | ON | no | 35 min (3 × 14 stops) |
+| 7 | K6 | Touchscreen **K6 Mallet tracking** (enter the rim radius) | ON | **none**, no red objects | 35 min incl. analysis |
+| 8 | K3 Jetson | Gameplay log, then `python3 ~/benchmarking/jetson_decision_timing.py LOG` (below) | ON | yes, play | 5 min |
+
+Every SET_POS-based run (K3, unpowered K5) leaves a temporary reference, so home
+before powered play. K4, K5 (powered) and K6 home by themselves.
+
+### K1: stationary puck within 2 cm
+
+* Uses the gameplay camera format (YUYV), calibration, downsample and detector.
+  Averages 60 frames per position and saves the per-axis standard deviation and
+  detection rate. Prints the measurement procedure at startup: measure the puck
+  center from the -X side rail and the robot-end wall, at table-surface level.
+* Pass: every position within 20 mm radial; needs ≥ 9 positions (fewer =
+  `inconclusive`). Reports mean and max radial error. Plot: error vectors on the table outline.
+* **Parallax.** The calibration plane is the table surface, but the detector sees the
+  puck's top face. The image of a point at height h shifts away from the camera's nadir
+  by about h/H × (distance from the nadir), where H is the camera height above the table.
+  Example: with h = 5 mm and H = 1.2 m, a puck 600 mm from the nadir shifts about 2.5 mm.
+  Measure H and the puck height to quote the real figure; it adds to K1's error but is
+  far below 20 mm.
+
+### K2: frame receipt to position within 20 ms
+
+* Camera only: no model, no Pico (`vision.py --trace-detection-timing`), YUYV from
+  `vision.load_settings`. 60 s per run after a 5 s warm-up.
+* `summary.json`: processed, detected, no-puck-fix, superseded, mean, median, p95,
+  p99, max, count and percent over 20 ms, percent within 20 ms.
+* **Strict rule unchanged:** pass only if zero successful detections exceed 20 ms.
+  The percent within 20 ms is reported beside it (see the summary to Patrick).
+* Plot: latency histogram with the 20 ms line.
+
+### K3: Pico decision within 3 ms (and Jetson dispatch within one frame)
+
+* Pico side, motor power OFF: 100 commands per batch: rest (±15 mm), long
+  (across the workspace), replacement of an active move, out-of-bounds, too_fast and
+  too_hard rejections (scheduled moves sized from the CONFIG limits). Pass: no decision
+  over 3,000 µs. Reports per-batch median, p95 and max. Plot: box plot with the 3 ms line.
+* Jetson side: run ≥ 60 s of real play with trajectory tracing, then analyze:
+
+  ```sh
+  cd ~/refactor
+  MODEL=~/models/<demo model>.npz bash run_continuous.sh --continuous --trigger-mode continuous \
+      --trace-trajectories --seconds 90 --log ~/k3-jetson-runner.jsonl
+  python3 ~/benchmarking/jetson_decision_timing.py ~/k3-jetson-runner.jsonl
+  ```
+
+  Frame receipt → MOVE written uses the decision's `frame_age_ms` and the
+  `trajectory_dispatch` timestamp (taken just before the serial write). Reports
+  median/p95/max, percent within 8.33 ms, the strict all-within result, and Pico
+  rejections by reason. The runner log is copied into the run folder.
+
+### K4: reach a commanded position within 2 cm
+
+* Default `--mode homed`: switch-homes once and commands absolute table-frame targets.
+  Square corners A (200, 200), B (454, 200), C (454, 454), D (200, 454) mm,
+  14 moves per repetition, `--repetitions 3`. `--mode set-pos` keeps the old relative mode.
+* Before the run, tape two crossing lines at each corner (one parallel to X, one to Y),
+  measured from the -X side rail and the robot-end wall. At each stop enter the four
+  caliper gaps `L R N F` from the lines to the rim's -X, +X, -Y, +Y edges
+  (dx = (R−L)/2, dy = (F−N)/2), or `dx dy` directly. The full procedure prints at startup.
+* Pass: every stop ≤ 20 mm radial. Reports per-axis and radial mean/max and the spread
+  per corner across repetitions. `analyze_movement.py` still reads the CSV.
+
+### K5: arrival timing as commanded
+
+* Three repetitions of the route with automatic timing and three with 1,500 ms
+  scheduled moves. Observed arrival = when both motors' **emitted step counts** reached
+  the endpoint (no encoders), so this checks that the Pico keeps its schedule; position
+  accuracy is K4. **Report the powered run.**
+* Pass: |observed − planned| ≤ 2 ms for every move (original rule) **and**
+  |planned − requested| ≤ 2 ms for every scheduled move (added) **and** zero
+  step-timing faults (now counted from the Pico's fault counter, not hard-coded).
+  Automatic and scheduled moves are summarized separately (p95, worst early, worst late).
+* Plot: error per move with the ±2 ms band. (`analyze_latency.py` is for the old K4
+  CSVs only; K5's own plot replaces it.)
+
+### K6: follow a trajectory within 2 cm of its path, plus lost steps
+
+No puck and no other red objects on the table. Keep the full mallet front visible.
+
+* Course: 9 validation stops on a 3×3 grid (enter each independently measured mallet
+  center), 3 reference returns to (330, 200), tape marks around the rim, the scheduled
+  course (1,500 ms moves), a fast course (fastest-time moves across the workspace),
+  ≥ 60 s of off-camera stress moves, a final return, a camera capture and the caliper
+  gaps from the marks (`L R N F`).
+* Video: frames are sampled to 30 fps and re-encoded from YUYV to JPEG (quality 80) in
+  `rink-video/frames.mjpg`; they are not native MJPEG. Dropped and pending frames are
+  reported and fail the `video` item.
+* Mallet color: the detector uses `mallet.ranges` from the vision settings if present,
+  else the puck bands. The mallet is darker maroon than the puck: check the per-stop
+  detection rates in `k6-report/summary.json` → `validation` and add a `mallet` section
+  to the Jetson's vision `settings.json` if they are low.
+* `k6-report/summary.json` items, each pass / fail / inconclusive / estimate:
+  * `detector_raw`: every validation stop within 5 mm uncorrected (original rule);
+  * `detector_corrected_loo`: same after an affine rim-plane (parallax) correction,
+    scored leave-one-out so the correction is not graded on its own fit points;
+  * `coverage`: ≥ 90 % of frames per move;
+  * `path_raw`: ≤ 20 mm at host-receipt time (original rule);
+  * `path_corrected`: after the rim correction and removing the static offset between
+    the Pico's homed frame and the table frame (the offset is reported);
+  * `path_lag_compensated`: with one global camera lag chosen to minimize path error,
+    labeled an estimate;
+  * `drift_camera` and `drift_caliper`: return drift against the 1 mm target;
+  * `step_faults`, `video`.
+* Overall verdict = the original rule (`detector_raw`, `coverage`, `path_raw`) plus
+  `video` and `step_faults`. The corrected and lag-compensated numbers are reported
+  beside it.
+* `k6-report/overlay.mp4` shows the detected center (green) and planned point (cyan).
+
+## Tests
 
 ```sh
-arduino-cli compile --fqbn rp2040:rp2040:rpipicow \
-  --build-property compiler.cpp.extra_flags=-DCOREXY_BENCH_MOVE_DECISION \
-  --output-dir build/k3-gantry refactor/refactor-movement/gantry
+cd benchmarking && python3 -m pytest -q test_benchmark_runs.py test_motion_benchmarks.py
 ```
-
-Use the usual Jetson flash procedure with the resulting `gantry.ino.uf2`.
-Stop the game runner, disconnect gantry motor power, and leave Pico USB
-connected for the flash and benchmark. Then run:
-
-```sh
-cd ~/benchmarking
-python3 move_decision_benchmark.py --port auto --motor-power-off
-```
-
-Use the gantry's explicit serial path when multiple Pico devices are connected.
-The benchmark sets a temporary logical reference at the workspace center and
-saves firmware configuration, before/after state, 100 measured replies per
-batch, and the batch summaries in a timestamped CSV. The replacement batch
-records one additional seed move to establish an active trajectory. Exit code
-2 means at least one decision in the measured batches exceeded 3,000 µs. Exit
-code 1 means the run was invalid. The timing build retains the gameplay
-commands and limit recovery behavior. Home the gantry before powered play to
-replace the temporary benchmark reference. The normal build is also available
-for gameplay without the additional timing field.
-
-## Analyze movement offsets on the Mac
-
-Copy the movement CSVs back from the Jetson, then pass the file for the run you want to analyze. The analysis script uses Matplotlib.
-
-```sh
-cd /Users/jackkugler/ECE459/benchmarking
-scp 'jetson@192.168.55.1:benchmarking/movement_square_*.csv' .
-python3 analyze_movement.py movement_square_TIMESTAMP.csv
-```
-
-The script prints separate X and Y statistics and writes a 300 dpi plot and a summary CSV beside the input file. Offset signs follow the benchmark's measured-minus-target convention.
-
-### Analyze move timing
-
-```sh
-python3 analyze_latency.py movement_square_TIMESTAMP.csv
-```
-
-The script writes a timing plot and summary CSV beside the input. The signed difference is Pico step-count arrival minus the Pico's predicted duration. A negative difference is possible because the step counts can reach the rounded endpoint before the continuous trajectory ends. Older CSVs contain Jetson stopwatch timings and require a new benchmark run for this comparison.
-
-## K5 Pico arrival timing
-
-Build the deployed refactor gantry sketch with
-`COREXY_BENCH_MOTION_TIMING` and `COREXY_BENCH_MOVE_DECISION`. Generate the
-homing and movement headers from the **deployed Jetson settings** before
-compiling. The movement settings include the scoreboard ADC thresholds.
-With both headers generated for the target, the Arduino CLI build property is:
-
-```sh
---build-property 'compiler.cpp.extra_flags=-DCOREXY_BENCH_MOTION_TIMING -DCOREXY_BENCH_MOVE_DECISION'
-```
-
-Use the usual USB flash procedure with gantry motor power off. After reboot,
-inspect CONFIG and check the homing digest, pull-downs, `backoff_or_pause`,
-K3 `move_decision_timing`, K5 `move_arrival_result`, and K6 `benchmark_clock`.
-Check scoreboard status with the scoreboard powered on before returning to play.
-
-With gameplay stopped, open **Benchmarks → Next → K5 Arrival timing** on the
-touchscreen. Choose **Motor OFF - Dry run** for the unpowered check or
-**Motor ON - Start** for the powered run. Clear the gantry and table before
-starting a powered run. The powered collector starts by homing.
-The powered and unpowered runs use three automatic-timing and three
-1,500 ms square-and-diagonal runs. The timestamped CSV includes requested,
-committed, and observed times on the Pico clock in microseconds. The
-observed time comes from emitted steps. Negative error means the rounded
-endpoint was reached early. The timing threshold is **±2 ms**. A step
-fault, unexpected reply, or incomplete measurement invalidates the run.
-An unpowered run sets a temporary reference, so home before powered play.
-
-## K6 camera trajectory and return drift
-
-Use the same benchmark image. Stop gameplay, remove the puck and other red
-objects, and open **Benchmarks → Next → K6 Mallet tracking**. Enter the measured
-red rim radius on the touchscreen. Keep the full mallet front visible.
-The collector calibrates the camera, homes once, and prompts for five
-independently measured mallet centers in table X/Y millimeters. Clear the
-camera view before submitting each measurement. Keep the camera and table
-reference fixed throughout the run.
-
-The collector records three reference returns at **(330, 200) mm**, the
-timed motion course, and one final return. It saves native MJPEG, the frame
-index, accepted Pico trajectories, bracketing clock queries, and gantry
-state. The touchscreen waits for analysis and shows numeric trajectory,
-coverage, and drift results. Copy the displayed capture directory to the Mac
-to inspect the detailed report.
-
-The new `k6-report` directory contains an overlay, per-frame CSV, and JSON
-summary. The overlay marks the inferred mallet center in green and the
-planned point in cyan. It is for review. Use the indexed CSV timestamps for
-timing. The detector must agree with all five independent reference
-measurements to within 5 mm. For each move the report includes 90% coverage
-and 20 mm error checks, plus the position allowance attributable to clock
-synchronization. Frame timestamps are from host receipt, so the report
-labels the physical time-aligned result **inconclusive** until
-exposure-to-host latency can be bounded. The separate reference comparison
-reports absolute offsets, net drift, and the measured repeatability
-allowance for evaluating the **1 mm** target.

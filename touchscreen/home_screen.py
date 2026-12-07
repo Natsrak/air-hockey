@@ -645,7 +645,7 @@ class App:
             if mode == "radius" and float(self.benchmark_number) <= 0:
                 return
             self.benchmark_values.append(self.benchmark_number)
-            if mode == "xy" and len(self.benchmark_values) == 1:
+            if len(self.benchmark_values) < len(self.benchmark_labels()):
                 self.benchmark_number = ""
                 self.draw_benchmark_number()
             else:
@@ -922,12 +922,21 @@ class App:
             self.draw_benchmark_number()
         self.paint.button(STOP, "Stop test", RED)
 
+    def benchmark_labels(self):
+        """Numbers the prompt asks for, in order. A prompt may name its own with "labels"."""
+        prompt = self.benchmark_prompt
+        if prompt.get("labels"):
+            return list(prompt["labels"])
+        return ["Radius"] if prompt["mode"] == "radius" else ["X", "Y"] if prompt["mode"] == "xy" else ["Value"]
+
     def draw_benchmark_number(self):
-        mode = self.benchmark_prompt["mode"]
-        label = "Radius" if mode == "radius" else "Y" if self.benchmark_values else "X"
+        labels = self.benchmark_labels()
+        index = min(len(self.benchmark_values), len(labels) - 1)
+        label = labels[index]
         self.paint.fill(16, 132, 240, LINE_H, BG)
         self.paint.text(16, 132, 240, f"{label} mm  {self.benchmark_number or '_'}", TEXT, BG)
-        self.paint.button(BENCH_NUMBER_NEXT, "Enter Y" if label == "X" else "Continue", GREEN)
+        more = index + 1 < len(labels)
+        self.paint.button(BENCH_NUMBER_NEXT, f"Enter {labels[index + 1]}" if more else "Continue", GREEN)
 
     def draw_benchmark_saved(self):
         self.header("Capture saved")

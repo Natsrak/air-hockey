@@ -1,4 +1,16 @@
-"""Score K6 video against the exact Pico trajectory at estimated frame times."""
+"""K6 analysis: score the mallet video against the exact Pico trajectories.
+
+Reports, for the report figure and the touchscreen:
+  * detector validation against the operator's independent measurements, raw
+    and after a rim-plane affine correction (leave-one-out, so the correction is
+    not graded on its own fit points);
+  * the static offset between the Pico's homed frame and the camera's table frame;
+  * per-move coverage and path error, raw, corrected, and with a single global
+    camera lag estimate (exposure-to-host receipt is otherwise unknown);
+  * return drift from the camera and from the operator's calipers;
+  * Pico step-timing faults and dropped video frames.
+Runs on the Jetson's Python 3.6 and on the Mac.
+"""
 import argparse
 import csv
 from itertools import combinations
@@ -10,7 +22,7 @@ import sys
 import cv2
 import numpy as np
 
-from benchmark_io import REFACTOR
+from benchmark_io import REFACTOR, finish_run, nearest_rank, pyplot, read_meta, save_figure
 
 sys.path.insert(0, str(REFACTOR / 'refactor-vision'))
 sys.path.insert(0, str(REFACTOR.parent / 'tools'))
@@ -148,20 +160,113 @@ def overlay(image, inverse, measured, wanted, label):
     cv2.putText(image, label, (20, 28), cv2.FONT_HERSHEY_SIMPLEX, .65, (255, 255, 255), 2)
 
 
+
+
+PATH_LIMIT_MM = 20.
+DETECTOR_LIMIT_MM = 5.
+COVERAGE_MIN = .9
+DRIFT_TARGET_MM = 1.
+LAG_SEARCH_MS = np.arange(0., 60.5, .5)
+LAG_GUARD_US = 60000  # frames this close to a move's ends are skipped when estimating lag
+
+
+def fit_affine(source, target):
+    """Least-squares affine map (3x2) taking source points to target points."""
+    source, target = np.asarray(source, float), np.asarray(target, float)
+    design = np.column_stack((source, np.ones(len(source))))
+    solution = np.linalg.lstsq(design, target, rcond=None)[0]
+    return solution
+
+
+def apply_affine(matrix, points):
+    points = np.atleast_2d(np.asarray(points, float))
+    return np.column_stack((points, np.ones(len(points)))) @ matrix
+
+
+def rim_correction(validation):
+    """Affine rim-plane correction from validation stops, scored leave-one-out.
+
+    validation items carry center_mm (camera median) and desired_mm (ground truth).
+    Returns (matrix or None, report).
+    """
+    detected = np.asarray([item['center_mm'] for item in validation])
+    truth = np.asarray([item['desired_mm'] for item in validation])
+    report = dict(points=len(validation), raw_errors_mm=np.linalg.norm(detected - truth, axis=1).tolist())
+    if len(validation) < 4:
+        report['reason'] = 'need at least 4 validation stops for a leave-one-out affine fit'
+        return None, report
+    loo = []
+    for index in range(len(validation)):
+        keep = np.arange(len(validation)) != index
+        matrix = fit_affine(detected[keep], truth[keep])
+        loo.append(float(np.linalg.norm(apply_affine(matrix, detected[index])[0] - truth[index])))
+    matrix = fit_affine(detected, truth)
+    fitted = np.linalg.norm(apply_affine(matrix, detected) - truth, axis=1)
+    report.update(loo_errors_mm=loo, loo_max_mm=max(loo), loo_mean_mm=float(np.mean(loo)),
+                  fit_errors_mm=fitted.tolist(), matrix=matrix.tolist())
+    return matrix, report
+
+
+def path_errors(samples, plans, offset, correction, lag_us=0.):
+    """Per-segment error lists. samples: {segment: [(pico_us, point)]}."""
+    result = {}
+    for segment, rows in samples.items():
+        plan = plans[segment]
+        errors = []
+        for pico_us, point in rows:
+            wanted = planned_center(plan, pico_us - lag_us)
+            if wanted is None:
+                continue
+            seen = point if correction is None else apply_affine(correction, point)[0]
+            errors.append(float(np.linalg.norm(seen - (np.asarray(wanted) + offset))))
+        result[segment] = errors
+    return result
+
+
+def estimate_lag(samples, plans, offset, correction):
+    """Single global camera lag minimizing RMS path error over interior motion frames."""
+    interior = {}
+    for segment, rows in samples.items():
+        plan = plans[segment]
+        start, stop = plan.start_us + LAG_GUARD_US, plan.start_us + plan.stop_s * 1e6 - LAG_GUARD_US
+        interior[segment] = [(t, p) for t, p in rows if start <= t <= stop]
+    if sum(map(len, interior.values())) < 30:
+        return None, []
+    curve = []
+    for lag_ms in LAG_SEARCH_MS:
+        errors = [e for values in path_errors(interior, plans, offset, correction, lag_ms * 1000).values()
+                  for e in values]
+        curve.append((float(lag_ms), float(np.sqrt(np.mean(np.square(errors)))) if errors else None))
+    valid = [item for item in curve if item[1] is not None]
+    return min(valid, key=lambda item: item[1])[0], curve
+
+
+def move_stats(errors, expected):
+    ordered = sorted(errors)
+    return dict(maximum_mm=ordered[-1] if ordered else None, p95_mm=nearest_rank(ordered, .95),
+                over_20_mm=sum(value > PATH_LIMIT_MM for value in ordered),
+                coverage=len(ordered) / expected if expected else 0.)
+
+
+def item(status, **fields):
+    return dict(fields, status=status)
+
+
 def analyze(capture, output, radius):
     events = [json.loads(line) for line in (capture / 'capture.jsonl').read_text().splitlines()]
     if not events or events[-1]['event'] != 'complete':
         raise ValueError('Capture did not complete. Inspect capture.jsonl for its invalidation reason.')
-    config = next(item for item in events if item['event'] == 'config')
+    config = next(event for event in events if event['event'] == 'config')
     profile = config['profile']
     matrix = np.asarray(profile['matrix'])
     inverse = np.linalg.inv(matrix)
-    stages = {item['segment']: item for item in events if 'segment' in item}
-    groups = {segment: [] for segment in stages}
+    stages = {event['segment']: event for event in events if 'segment' in event}
+    stationary = {segment: [] for segment in stages}
+    samples = {segment: [] for segment, stage in stages.items() if stage['event'] == 'move'}
     measured_frames = {segment: 0 for segment in stages}
     plans = {segment: Plan.decode(stage['trajectory']) for segment, stage in stages.items()
              if stage['event'] == 'move'}
-    clocks = {item['phase']: item['samples'] for item in events if item['event'] == 'clock'}
+    clocks = {event['phase']: event['samples'] for event in events if event['event'] == 'clock'}
     clock = Clock(clocks['before'], clocks['after'])
     width, height = profile['image_size']
     source = capture / 'rink-video'
@@ -170,13 +275,14 @@ def analyze(capture, output, radius):
     if not math.isfinite(fps) or fps <= 0:
         raise ValueError('Invalid recorded video frame rate')
     frames = read_index(source)
-    output.mkdir(parents=True)
+    output.mkdir(parents=True, exist_ok=True)
     video = cv2.VideoWriter(str(output / 'overlay.mp4'), cv2.VideoWriter_fourcc(*'mp4v'), fps, (width, height))
     if not video.isOpened():
         raise RuntimeError('Cannot open K6 overlay encoder')
 
     try:
-        with (source / 'frames.mjpg').open('rb') as packets, (output / 'frames.csv').open('x', newline='') as stream:
+        packet_path, index_path = source / 'frames.mjpg', output / 'frames.csv'
+        with packet_path.open('rb') as packets, index_path.open('w', newline='') as stream:
             writer = csv.writer(stream)
             writer.writerow(('segment', 'frame', 'host_receipt_s', 'estimated_pico_us', 'pico_low_us',
                              'pico_high_us', 'desired_x_mm', 'desired_y_mm', 'detected_x_mm',
@@ -202,75 +308,213 @@ def analyze(capture, output, radius):
                         allowance = config['firmware']['v_mm_ms'] * max(timepoint - low, high - timepoint) / 1000
                         if point is not None:
                             error = float(np.linalg.norm(point - wanted))
-                            groups[frame.segment].append((error, allowance))
+                    if point is not None:
+                        samples[frame.segment].append((timepoint, point))
                 elif point is not None:
-                    groups[frame.segment].append(point)
+                    stationary[frame.segment].append(point)
                 writer.writerow((frame.segment, frame.number, frame.received_s, timepoint, low, high,
                                  *(wanted if wanted is not None else ('', '')),
                                  *(point if point is not None else ('', '')), error, allowance, reason))
                 if image is not None:
-                    label = f'Frame {frame.number} | {stage.get("route", stage["event"])}'
+                    label = 'Frame {} | {}'.format(frame.number, stage.get('route', stage['event']))
                     if error is not None:
-                        label += f' | {error:.1f} mm (host receipt)'
+                        label += ' | {:.1f} mm (host receipt)'.format(error)
                     elif reason:
-                        label += f' | {reason}'
+                        label += ' | {}'.format(reason)
                     overlay(image, inverse, point, wanted, label)
                     video.write(image)
     finally:
         video.release()
 
-    moves, refs, validation, stationary_errors = [], {}, [], []
+    # Stationary groups: validation (ground truth) and reference returns.
+    refs, validation, stationary_errors = {}, [], []
     for segment, stage in stages.items():
+        if stage['event'] not in ('validation', 'reference'):
+            continue
+        group = stage['event'] if stage['event'] == 'validation' else stage['name']
+        if len(stationary[segment]) < 30:
+            stationary_errors.append(dict(segment=segment, valid=len(stationary[segment]), group=group))
+            continue
         if stage['event'] == 'validation':
-            if len(groups[segment]) < 30:
-                stationary_errors.append(dict(segment=segment, valid=len(groups[segment]), group='validation'))
-                continue
-            validation.append(reference_stats(groups[segment], stage['ground_truth_mm']))
-        elif stage['event'] == 'reference':
-            if len(groups[segment]) < 30:
-                stationary_errors.append(dict(segment=segment, valid=len(groups[segment]), group=stage['name']))
-                continue
-            refs[stage['name']] = reference_stats(groups[segment], stage['desired_mm'])
+            stats = reference_stats(stationary[segment], stage['ground_truth_mm'])
+            stats.update(commanded_mm=list(stage['desired_mm']), detection_rate=len(stationary[segment]) /
+                         max(1, sum(1 for frame in frames if frame.segment == segment)))
+            validation.append(stats)
         else:
-            values = groups[segment]
-            expected = max(measured_frames[segment], round(plans[segment].stop_s * fps), 1)
-            errors = [error for error, _ in values]
-            moves.append(dict(segment=segment, route=stage['route'], valid=len(values), expected=expected,
-                              coverage=len(values) / expected,
-                              maximum_mm=max(errors, default=None),
-                              p95_mm=float(np.percentile(errors, 95)) if errors else None,
-                              over_20_mm=sum(value > 20 for value in errors),
-                              max_upper_clock_only_mm=max((e + a for e, a in values), default=None),
-                              max_lower_clock_only_mm=max((max(0., e - a) for e, a in values), default=None)))
+            refs[stage['name']] = reference_stats(stationary[segment], stage['desired_mm'])
+    expected_validation = len(config.get('points', {}).get('check', ())) or 5
+
+    correction, rim = rim_correction(validation)
+    truth = np.asarray([v['desired_mm'] for v in validation]) if validation else np.zeros((0, 2))
+    commanded = np.asarray([v['commanded_mm'] for v in validation]) if validation else np.zeros((0, 2))
+    frame_offset = (truth - commanded).mean(axis=0) if validation else np.zeros(2)
+    detected = np.asarray([v['center_mm'] for v in validation]) if validation else np.zeros((0, 2))
+    raw_offset = (detected - commanded).mean(axis=0) if validation else np.zeros(2)
+
+    lag_ms, lag_curve = estimate_lag(samples, plans, frame_offset, correction)
+    variants = dict(raw=path_errors(samples, plans, np.zeros(2), None),
+                    corrected=path_errors(samples, plans, frame_offset, correction))
+    if lag_ms is not None:
+        variants['lag_compensated'] = path_errors(samples, plans, frame_offset, correction, lag_ms * 1000)
+    moves = []
+    for segment, stage in stages.items():
+        if stage['event'] != 'move':
+            continue
+        expected = max(measured_frames[segment], round(plans[segment].stop_s * fps), 1)
+        entry = dict(segment=segment, route=stage['route'], phase=stage.get('phase', 'scheduled'),
+                     requested_duration_ms=stage.get('requested_duration_ms'),
+                     valid=len(samples[segment]), expected=expected, coverage=len(samples[segment]) / expected)
+        for name, errors in variants.items():
+            stats = move_stats(errors[segment], expected)
+            stats.pop('coverage')
+            entry[name] = stats
+        # Backward-compatible top-level fields (raw, host-receipt aligned).
+        entry.update(maximum_mm=entry['raw']['maximum_mm'], p95_mm=entry['raw']['p95_mm'],
+                     over_20_mm=entry['raw']['over_20_mm'])
+        moves.append(entry)
     if not moves:
         raise ValueError('Expected a captured motion run')
-    detector_ok = len(validation) == 5 and max(group['radial_mm'] for group in validation) <= 5
-    nominal_pass = detector_ok and all(move['coverage'] >= .9 and not move['over_20_mm'] for move in moves)
+
+    def worst(name, key):
+        values = [move[name][key] for move in moves if name in move and move[name][key] is not None]
+        return max(values) if values else None
+
+    caliper = next((event for event in events if event['event'] == 'caliper_drift'), None)
+    faults = next((event for event in events if event['event'] == 'faults'), None)
+    video_result = next((event for event in events if event['event'] == 'video_finished'), {})
+    fault_delta = faults['end'] - faults['start'] if faults else None
+    raw_max = max(rim['raw_errors_mm']) if validation else None
+    camera_drift = drift_stats(refs) if len(refs) == 4 else dict(status='inconclusive', references=refs)
+    caliper_mm = float(np.hypot(*caliper['offset_mm'])) if caliper else None
+    items = dict(
+        video=item('pass' if not video_result.get('dropped_frames') and not video_result.get('pending_frames')
+                   else 'fail', **video_result),
+        detector_raw=item('pass' if len(validation) == expected_validation and raw_max is not None
+                          and raw_max <= DETECTOR_LIMIT_MM else 'fail', max_mm=raw_max, limit_mm=DETECTOR_LIMIT_MM,
+                          rule='original K6 rule: every validation stop within 5 mm, uncorrected'),
+        detector_corrected_loo=item('pass' if rim.get('loo_max_mm') is not None
+                                    and rim['loo_max_mm'] <= DETECTOR_LIMIT_MM else 'inconclusive'
+                                    if rim.get('loo_max_mm') is None else 'fail',
+                                    max_mm=rim.get('loo_max_mm'), limit_mm=DETECTOR_LIMIT_MM),
+        coverage=item('pass' if all(move['coverage'] >= COVERAGE_MIN for move in moves) else 'fail',
+                      minimum=min(move['coverage'] for move in moves), required=COVERAGE_MIN),
+        path_raw=item('pass' if all(move['raw']['over_20_mm'] == 0 for move in moves) else 'fail',
+                      max_mm=worst('raw', 'maximum_mm'), p95_worst_move_mm=worst('raw', 'p95_mm'),
+                      alignment='host receipt'),
+        path_corrected=item('pass' if all(move['corrected']['over_20_mm'] == 0 for move in moves) else 'fail',
+                            max_mm=worst('corrected', 'maximum_mm'), p95_worst_move_mm=worst('corrected', 'p95_mm'),
+                            alignment='host receipt; rim-plane corrected; static frame offset removed'),
+        path_lag_compensated=item('inconclusive' if lag_ms is None else 'estimate',
+                                  lag_ms=lag_ms, max_mm=worst('lag_compensated', 'maximum_mm'),
+                                  p95_worst_move_mm=worst('lag_compensated', 'p95_mm'),
+                                  note='global lag fitted to minimize path error; an estimate, not a measurement'),
+        drift_camera=item(camera_drift['status'], radial_mm=camera_drift.get('radial_mm'),
+                          allowance_mm=camera_drift.get('repeatability_allowance_mm'), target_mm=DRIFT_TARGET_MM),
+        drift_caliper=item('inconclusive' if caliper_mm is None else 'pass' if caliper_mm <= DRIFT_TARGET_MM
+                           else 'fail', radial_mm=caliper_mm, target_mm=DRIFT_TARGET_MM,
+                           readings_mm=caliper and caliper['readings_mm']),
+        step_faults=item('pass' if fault_delta == 0 else 'fail' if fault_delta else 'inconclusive',
+                         count=fault_delta),
+    )
+    # Overall verdict uses the original K6 rule (raw detector check, coverage,
+    # raw host-receipt path error), plus no dropped frames and no step faults.
+    gating = ('detector_raw', 'coverage', 'path_raw', 'video', 'step_faults')
+    overall = 'pass' if all(items[name]['status'] == 'pass' for name in gating) else 'fail'
+    headline_numbers = dict(
+        validation_raw_max_mm=raw_max, validation_loo_max_mm=rim.get('loo_max_mm'),
+        min_coverage=items['coverage']['minimum'], path_max_raw_mm=items['path_raw']['max_mm'],
+        path_max_corrected_mm=items['path_corrected']['max_mm'], lag_ms=lag_ms,
+        path_max_lag_mm=items['path_lag_compensated']['max_mm'],
+        drift_camera_mm=camera_drift.get('radial_mm'), drift_caliper_mm=caliper_mm,
+        frame_offset_mm=frame_offset.tolist(), step_faults=fault_delta,
+        dropped_frames=video_result.get('dropped_frames'))
     result = dict(alignment='host-receipt-aligned', physical_time_status='inconclusive',
-                  camera_exposure_to_host_latency='unbounded', clock_anchors_us=clock.anchors,
-                  detector_validation_passed=detector_ok, validation=validation, moves=moves,
-                  host_receipt_tolerance_passed=nominal_pass, stationary_errors=stationary_errors,
-                  drift=drift_stats(refs) if detector_ok and len(refs) == 4 else dict(status='inconclusive',
-                                                                                     references=refs),
+                  camera_exposure_to_host_latency='estimated by global lag fit only',
+                  clock_anchors_us=clock.anchors, items=items, overall=overall, gating_items=gating,
+                  headline_numbers=headline_numbers, validation=validation, rim_correction=rim,
+                  frame_offset_mm=frame_offset.tolist(), camera_minus_commanded_mm=raw_offset.tolist(),
+                  lag_curve=lag_curve, moves=moves, stationary_errors=stationary_errors,
+                  drift=camera_drift, caliper_drift=caliper, mallet_hsv=config['red_hsv'],
+                  mallet_hsv_source=config.get('mallet_hsv_source', 'puck'), radius_mm=radius,
+                  detector_validation_passed=items['detector_raw']['status'] == 'pass',
+                  host_receipt_tolerance_passed=overall == 'pass',
                   limit_recovery_seen=events[-1]['limit_recovery_seen'])
-    (output / 'summary.json').write_text(json.dumps(result, indent=2, allow_nan=False) + '\n')
+    (output / 'summary.json').write_text(json.dumps(_finite(result), indent=2, allow_nan=False) + '\n')
+    plot(output, result)
     return result
 
 
+def _finite(value):
+    if isinstance(value, float) and not math.isfinite(value):
+        return None
+    if isinstance(value, dict):
+        return {key: _finite(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_finite(item) for item in value]
+    if hasattr(value, 'tolist'):
+        return _finite(value.tolist())
+    return value
+
+
+def headline(result):
+    numbers = result['headline_numbers']
+
+    def mm(value):
+        return 'n/a' if value is None else '{:.1f}'.format(value)
+
+    return ('{}; validation raw max {} / LOO {} mm; min coverage {:.0%}; path max raw {} corrected {} mm; '
+            'lag est {} ms -> {} mm; drift cam {} caliper {} mm; faults {}; dropped {}').format(
+        result['overall'], mm(numbers['validation_raw_max_mm']), mm(numbers['validation_loo_max_mm']),
+        numbers['min_coverage'], mm(numbers['path_max_raw_mm']), mm(numbers['path_max_corrected_mm']),
+        mm(numbers['lag_ms']), mm(numbers['path_max_lag_mm']), mm(numbers['drift_camera_mm']),
+        mm(numbers['drift_caliper_mm']), numbers['step_faults'], numbers['dropped_frames'])
+
+
+def plot(output, result):
+    plt = pyplot()
+    if plt is None:
+        return None
+    moves = result['moves']
+    figure, axis = plt.subplots(figsize=(8, 3.8))
+    labels = ['{}{}'.format('S ' if move['phase'] == 'scheduled' else 'F ', move['route']) for move in moves]
+    for offset, (name, color) in enumerate((('raw', 'C0'), ('corrected', 'C1'), ('lag_compensated', 'C2'))):
+        values = [move[name]['maximum_mm'] if name in move else None for move in moves]
+        positions = [index + (offset - 1) * .27 for index, value in enumerate(values) if value is not None]
+        if positions:
+            axis.bar(positions, [value for value in values if value is not None], width=.27, color=color,
+                     label=name.replace('_', ' '))
+    axis.axhline(PATH_LIMIT_MM, color='k', linestyle='--', linewidth=1, label='20 mm limit')
+    axis.set_xticks(range(len(moves)))
+    axis.set_xticklabels(labels, rotation=90, fontsize=6)
+    axis.set_ylabel('Max path error per move (mm)')
+    axis.set_title('K6 path error (S = 1,500 ms scheduled, F = fastest)')
+    axis.legend(loc='best', fontsize=7)
+    path = output / 'k6_path_error.png'
+    save_figure(figure, path)
+    plt.close(figure)
+    return path
+
+
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('capture', type=Path)
     parser.add_argument('--radius-mm', type=float, required=True, help='Measured radius of the visible red rim')
     parser.add_argument('--output', type=Path)
     args = parser.parse_args()
     if not math.isfinite(args.radius_mm) or args.radius_mm <= 0:
         parser.error('--radius-mm must be positive and finite')
+    managed = bool(read_meta(args.capture))  # a benchmark-results run folder
     try:
         result = analyze(args.capture, args.output or args.capture / 'k6-report', args.radius_mm)
     except (OSError, ValueError, RuntimeError, KeyError) as error:
-        parser.exit(1, f'K6 analysis failed: {error}\n')
-    print(json.dumps(result, indent=2, allow_nan=False))
-    return 0 if result['host_receipt_tolerance_passed'] else 2
+        if managed:
+            finish_run(args.capture, dict(error=str(error)), 'invalid', 'analysis failed: {}'.format(error))
+        parser.exit(1, 'K6 analysis failed: {}\n'.format(error))
+    print(json.dumps(_finite(result['items']), indent=2, allow_nan=False))
+    if managed:
+        finish_run(args.capture, dict(items=result['items'], headline_numbers=result['headline_numbers'],
+                                      report='k6-report/summary.json'), result['overall'], headline(result))
+    return 0 if result['overall'] == 'pass' else 2
 
 
 if __name__ == '__main__':

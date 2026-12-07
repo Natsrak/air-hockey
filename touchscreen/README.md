@@ -194,16 +194,18 @@ scp benchmarking/{benchmark_io,move_decision_benchmark}.py jetson@192.168.55.1:b
 
 Open **Benchmarks** and choose **K2 Stationary puck**, **K2 Moving puck**, or
 **K3 Pico timing**. All three ask you to turn motor power off before starting.
-K2 uses the selected model, calibrates the camera, warms up for five seconds,
-then measures for 60 seconds. For the moving test, start feeding the puck
+K2 runs the camera pipeline only (no model, no Pico) in the gameplay camera
+format (YUYV), calibrates, warms up for five seconds, then measures for 60 seconds. For the moving test, start feeding the puck
 when the screen shows **Measuring**. K3 uses Pico USB and needs the timing
 build of the gameplay firmware. It shows which MOVE batch is running. Home
 the gantry before powered play after K3 resets the logical reference.
 
-The panel shows the timing result and saves the full K2 JSONL or K3 CSV under
-`~/benchmark-captures`. Keep the K3 collector and its CSV helper in
-`~/benchmarking`, beside the deployed `~/refactor` directory. See the
-[firmware and command-line instructions](../benchmarking/README.md#k3-move-decision-timing-on-the-pico).
+The panel shows the result and the run folder. Every K2–K6 run is saved under
+`~/benchmark-results/<date>/<kind>/run-NN_HHMM/` on the Jetson's disk (not the
+RAM-backed `~/benchmark-captures`), with `meta.json`, `summary.json`, the raw data
+and a line in that date's `MANIFEST.md`. The Jetson's clock must be set first, or
+`BENCH_SESSION=2026-12-07` set in the service environment; otherwise the panel shows
+the date error. See [the benchmark README](../benchmarking/README.md#where-results-go).
 
 
 ### K5 and K6
@@ -211,12 +213,12 @@ The panel shows the timing result and saves the full K2 JSONL or K3 CSV under
 Tap **Benchmarks → Next** for **K5 Arrival timing** and **K6 Mallet tracking**.
 K5 offers an unpowered dry run and a powered run. K6 is powered and prompts
 for the measured red rim radius, validation X/Y coordinates, and stationary
-reference captures. Remove the puck before K6. Both screens report numeric
-results and a capture directory.
+reference captures, then four caliper gaps (L R N F) for the drift check.
+Remove the puck before K6. Both screens report numeric results and the run folder.
 
 Deploy the updated `home_screen.py` and `record_timing.py` to `~/touchscreen`.
 Install the collectors, analyzer, and their existing benchmark helpers in
 `~/benchmarking`. Copy `compare_trajectories.py` and
 `trajectory_video_overlay.py` from the repo's `tools/` directory to
-`~/tools`. Use the [K5/K6 timing firmware](../benchmarking/README.md#k5-pico-arrival-timing)
+`~/tools`. Use the [benchmark firmware](../benchmarking/README.md#firmware)
 and restart `model-picker.service` while idle.

@@ -6,8 +6,10 @@ from unittest.mock import patch
 import cv2
 import numpy as np
 
-from analyze_trajectory import Clock, Plan, detect, drift_stats, fit_arc, planned_center, reference_stats
-from arrival_benchmark import collect_move, summary
+from analyze_trajectory import (Clock, Plan, apply_affine, detect, drift_stats, estimate_lag, fit_arc, path_errors,
+                                planned_center, reference_stats, rim_correction)
+from arrival_benchmark import summary
+from gantry_bench import collect_move
 
 
 class Peer:
@@ -31,14 +33,14 @@ class Benchmarks(unittest.TestCase):
         done = dict(id=42, status='DONE')
         result = dict(id=42, status='ARRIVAL', outcome='measured', observed_arrival_us=12000)
         for replies in ([accepted, result, done], [accepted, done, result]):
-            with patch('arrival_benchmark.send') as send:
+            with patch('gantry_bench.send') as send:
                 self.assertEqual(collect_move(Peer(replies), (120, 220), 1, arrival=True), (accepted, result))
             self.assertIs(send.call_args.args[1]['measure_arrival'], True)
         self.assertEqual(summary([-2100, 100, 2400])['over_2000_us'], 2)
 
     def test_interrupted_moves_do_not_wait_for_timing(self):
         replies = [dict(id=42, status='ACCEPTED'), dict(id=42, status='PREEMPTED')]
-        with patch('arrival_benchmark.send'), self.assertRaisesRegex(RuntimeError, 'MOVE interrupted'):
+        with patch('gantry_bench.send'), self.assertRaisesRegex(RuntimeError, 'MOVE interrupted'):
             collect_move(Peer(replies), (120, 220), 1, arrival=True)
 
     def test_clock_alignment_preserves_serial_bracket_and_drift(self):
@@ -60,7 +62,7 @@ class Benchmarks(unittest.TestCase):
         self.assertIsNone(planned_center(plan, 1999))
         expected = planned_center(plan, 502000)
         self.assertEqual(expected, (150., 200.))
-        self.assertEqual(math.dist((120., 200.), expected), 30.)
+        self.assertEqual(math.hypot(120. - expected[0], 200. - expected[1]), 30.)
 
     def test_red_detector_uses_physical_pixels_without_plan(self):
         image = np.zeros((380, 540, 3), dtype=np.uint8)
@@ -83,6 +85,33 @@ class Benchmarks(unittest.TestCase):
         self.assertEqual(result['status'], 'pass')
         stats['before_3'] = reference_stats([(335., 198.)] * 30, desired)
         self.assertEqual(drift_stats(stats)['status'], 'inconclusive')
+
+    def test_rim_correction_removes_parallax_and_is_scored_leave_one_out(self):
+        truth = [(x, y) for y in (120., 345., 580.) for x in (110., 330., 550.)]
+        nadir = np.array([330., 600.])
+        # The rim sits above the calibrated surface: its image shifts away from the camera nadir.
+        seen = [tuple(nadir + (np.array(p) - nadir) * 1.02 + (1.5, -.5)) for p in truth]
+        validation = [dict(center_mm=list(s_), desired_mm=list(t)) for s_, t in zip(seen, truth)]
+        matrix, report = rim_correction(validation)
+        self.assertGreater(max(report['raw_errors_mm']), 5)
+        self.assertLess(report['loo_max_mm'], 1e-6)
+        np.testing.assert_allclose(apply_affine(matrix, seen[4])[0], truth[4], atol=1e-6)
+        self.assertEqual(len(report['loo_errors_mm']), 9)
+
+    def test_global_lag_estimate_recovers_a_known_delay(self):
+        # 1 s straight move along x from 100 to 300 mm, then hold.
+        plan = Plan(0, 0, [(0., 1., 100., 200., 0., 0., 600., 0., -400., 0.),
+                           (1., 1e30, 300., 200., 0., 0., 0., 0., 0., 0.)])
+        samples = {1: []}
+        for frame in range(130):
+            pico_us = 8333 * frame
+            delayed = planned_center(plan, pico_us - 12000)
+            if delayed is not None:
+                samples[1].append((pico_us, np.array(delayed)))
+        lag_ms, curve = estimate_lag(samples, {1: plan}, np.zeros(2), None)
+        self.assertEqual(lag_ms, 12.)
+        self.assertLess(max(path_errors(samples, {1: plan}, np.zeros(2), None, 12000)[1]), 1e-6)
+        self.assertGreater(max(path_errors(samples, {1: plan}, np.zeros(2), None)[1]), 1)
 
 
 if __name__ == '__main__':

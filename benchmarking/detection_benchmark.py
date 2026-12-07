@@ -1,74 +1,170 @@
-"""Measure calibrated stationary puck detection accuracy interactively over SSH."""
+"""K1: locate a stationary puck within 2 cm, using the gameplay camera path.
+
+Same camera format (YUYV on the Jetson), calibration, downsample and detector
+as gameplay. At each position the script averages at least 60 frames and
+records the per-axis standard deviation and the detection rate.
+Pass: every position's mean within 20 mm (radial) of the tape-measured center.
+Motor power can stay OFF; push the mallet out of view.
+"""
 import argparse
 from contextlib import closing
+import csv
+import math
+from pathlib import Path
+import statistics
 import sys
 import time
 
-from benchmark_io import REFACTOR, open_csv, read_pair
+from benchmark_io import (REFACTOR, add_run_arguments, finish_run, open_csv, open_run, pyplot, read_pair,
+                          save_figure, write_meta)
 
-COLUMNS = (
-    'measured_x_mm', 'measured_y_mm', 'camera_x_mm', 'camera_y_mm',
-    'error_x_mm', 'error_y_mm',
-)
+LIMIT_MM = 20.0
+MIN_POSITIONS = 9
+FRAMES = 60
+MIN_DETECTION_RATE = .9
+COLUMNS = ('position', 'measured_x_mm', 'measured_y_mm', 'camera_x_mm', 'camera_y_mm', 'error_x_mm',
+           'error_y_mm', 'radial_mm', 'std_x_mm', 'std_y_mm', 'detected_frames', 'processed_frames',
+           'detection_rate')
+
+PROCEDURE = """
+K1 measurement procedure (motor power off, mallet out of the camera view)
+  Table frame: origin at the playing-surface corner on the robot's end (the
+  upper-left corner in the camera image), +x across the width, +y toward the
+  opponent.
+  1. Plan at least 9 positions spread over the whole table: near both side
+     rails, near the robot-end wall, the center, and the opponent's half.
+  2. Place the puck. Measure its center:
+       x = distance from the -X side rail to the puck's near edge + puck radius
+       y = distance from the robot-end wall to the puck's near edge + puck radius
+     Measure along the table surface with a steel rule or tape, square to the
+     wall. Measure the puck diameter once with calipers.
+  3. Step away, keep the puck still and the five blue dots visible, and enter
+     "x y". The script averages {} frames.
+  Type quit when done. Each position is saved as it is measured.
+""".format(FRAMES)
 
 
-def sample(camera, observe, divisor, after, timeout, max_age):
+def sample(camera, observe, divisor, after, timeout, max_age, frames=FRAMES):
+    """Average >= frames detections of a still puck. Returns a dict or None on timeout."""
     deadline = after + timeout
-    first = None
-    while time.monotonic() < deadline:
+    points, processed = [], 0
+    while time.monotonic() < deadline and len(points) < frames:
         try:
             frame = camera.read(divisor)
         except TimeoutError:
             return None
         except RuntimeError as error:
             if str(error).startswith('Stale camera frame'):
-                return None
+                continue
             raise
         received = camera.received
         if received <= after:
             continue
+        processed += 1
         puck = observe(frame)['puck_xy_m']
-        now = time.monotonic()
-        if now >= deadline:
-            return None
-        if puck is None or now - received > max_age:
-            first = None
-        elif first is None:
-            first = puck
-        else:
-            return tuple((a + b) * 500 for a, b in zip(first, puck))
-    return None
+        if puck is not None and time.monotonic() - received <= max_age:
+            points.append((puck[0] * 1000, puck[1] * 1000))
+    if len(points) < frames:
+        return None
+    xs, ys = zip(*points)
+    return dict(x=statistics.mean(xs), y=statistics.mean(ys), std_x=statistics.stdev(xs),
+                std_y=statistics.stdev(ys), detected=len(points), processed=processed,
+                rate=len(points) / processed)
 
 
-def collect(camera, observe, options):
-    with open_csv('detection', COLUMNS) as writer:
-        while True:
-            measured = read_pair('Enter the stationary puck center x y in mm (or quit): ')
-            if measured is None:
-                return
-            detected = sample(camera, observe, options['downsample'], time.monotonic(),
-                              options['stall_timeout_s'], options['max_age_ms'] / 1000)
-            if detected is None:
-                print('No valid two-frame sample. Re-enter the same coordinates to retry.')
-                continue
-            x, y = measured
-            camera_x, camera_y = detected
-            writer.writerow((x, y, round(camera_x, 6), round(camera_y, 6),
-                             round(camera_x - x, 6), round(camera_y - y, 6)))
-            print(f'Camera average: ({camera_x:.2f}, {camera_y:.2f}) mm')
+def collect(camera, observe, options, writer, timeout):
+    rows = []
+    while True:
+        measured = read_pair('Position {}: enter the measured puck center x y in mm (or quit): '.format(
+            len(rows) + 1))
+        if measured is None:
+            return rows
+        result = sample(camera, observe, options['downsample'], time.monotonic(), timeout,
+                        options['max_age_ms'] / 1000)
+        if result is None:
+            print('Fewer than {} detections before the timeout. Check the puck and retry the same position.'
+                  .format(FRAMES))
+            continue
+        x, y = measured
+        error_x, error_y = result['x'] - x, result['y'] - y
+        row = (len(rows) + 1, x, y, round(result['x'], 3), round(result['y'], 3), round(error_x, 3),
+               round(error_y, 3), round(math.hypot(error_x, error_y), 3), round(result['std_x'], 3),
+               round(result['std_y'], 3), result['detected'], result['processed'], round(result['rate'], 4))
+        writer.writerow(row)
+        rows.append(dict(zip(COLUMNS, row)))
+        print('Camera mean ({:.2f}, {:.2f}) mm, error {:.2f} mm, std ({:.2f}, {:.2f}) mm, {:.0%} detected'.format(
+            result['x'], result['y'], row[7], result['std_x'], result['std_y'], result['rate']))
+        if result['rate'] < MIN_DETECTION_RATE:
+            print('Warning: detection rate below {:.0%} at this position.'.format(MIN_DETECTION_RATE))
+
+
+def summarize(rows):
+    if not rows:
+        return dict(count=0), 'invalid'
+    radial = [row['radial_mm'] for row in rows]
+    result = dict(count=len(rows), mean_radial_mm=statistics.mean(radial), max_radial_mm=max(radial),
+                  max_abs_x_mm=max(abs(r['error_x_mm']) for r in rows),
+                  max_abs_y_mm=max(abs(r['error_y_mm']) for r in rows),
+                  mean_error_x_mm=statistics.mean(r['error_x_mm'] for r in rows),
+                  mean_error_y_mm=statistics.mean(r['error_y_mm'] for r in rows),
+                  max_std_mm=max(max(r['std_x_mm'], r['std_y_mm']) for r in rows),
+                  min_detection_rate=min(r['detection_rate'] for r in rows),
+                  over_20_mm=sum(value > LIMIT_MM for value in radial), minimum_positions=MIN_POSITIONS)
+    if len(rows) < MIN_POSITIONS:
+        return result, 'inconclusive'
+    return result, 'pass' if result['over_20_mm'] == 0 else 'fail'
+
+
+def headline(result):
+    if not result.get('count'):
+        return 'no positions measured'
+    return ('{count} positions; radial mean {mean_radial_mm:.2f} max {max_radial_mm:.2f} mm; '
+            'max frame std {max_std_mm:.2f} mm; min detection {min_detection_rate:.0%}').format(**result)
+
+
+def plot(directory, table_mm=(660.4, 1348.74)):
+    """True vs reported positions on the table outline, error vectors scaled up."""
+    plt = pyplot()
+    paths = sorted(Path(directory).glob('detection*.csv'))
+    if plt is None or not paths:
+        return None
+    with paths[-1].open(newline='') as stream:
+        rows = [{key: float(value) for key, value in row.items()} for row in csv.DictReader(stream)]
+    scale = 10
+    figure, axis = plt.subplots(figsize=(4.6, 8))
+    axis.plot([0, table_mm[0], table_mm[0], 0, 0], [0, 0, table_mm[1], table_mm[1], 0], 'k-', linewidth=1)
+    for row in rows:
+        axis.plot(row['measured_x_mm'], row['measured_y_mm'], 'k+')
+        axis.arrow(row['measured_x_mm'], row['measured_y_mm'], row['error_x_mm'] * scale,
+                   row['error_y_mm'] * scale, color='C3', width=2, length_includes_head=True)
+        axis.add_patch(plt.Circle((row['measured_x_mm'], row['measured_y_mm']), LIMIT_MM * scale,
+                                  fill=False, linestyle='--', color='0.6', linewidth=.8))
+    axis.set_aspect('equal')
+    axis.set_xlabel('Table x (mm)')
+    axis.set_ylabel('Table y (mm), robot end at 0')
+    axis.set_title('K1 puck location error\n(arrows and dashed 20 mm circles x{})'.format(scale))
+    path = Path(directory) / 'k1_detection_error.png'
+    save_figure(figure, path)
+    plt.close(figure)
+    return path
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--source', help='Camera device path')
+    parser.add_argument('--camera-format', choices=('MJPG', 'YUYV'), help='Override settings.json')
+    add_run_arguments(parser)
     args = parser.parse_args()
 
     sys.path.insert(0, str(REFACTOR / 'refactor-vision'))
+    directory = None
     try:
         import vision
 
-        settings = vision.load_settings(vision.DEFAULT_CONFIG)
+        settings = vision.load_settings(vision.DEFAULT_CONFIG, camera_format=args.camera_format)
         options = settings['camera']
+        directory = open_run(args, 'k1', motor_power='off')
+        print(PROCEDURE)
         camera = vision.LatestCamera(
             args.source if args.source is not None else options['source'],
             options['width'], options['height'], options['fps'],
@@ -81,20 +177,28 @@ def main():
             profile, _, _ = vision.calibrate(camera, settings)
             matrix = vision.tracking_matrix(profile['matrix'], options['downsample'])
             hsv = vision.detector_settings(settings['hsv'], options['downsample'])
+            write_meta(directory, camera=getattr(camera, 'negotiated', None), camera_format=options['format'],
+                       downsample=options['downsample'], calibration=profile,
+                       calibration_center_error_xy_mm=profile.get('center_error_xy_mm'))
 
             def observe(frame):
                 return vision.observe(frame, matrix, hsv, settings['table'], min_y_m=0)
 
-            print('Calibration complete.')
-            collect(camera, observe, options)
+            print('Calibration complete. Center-dot error {} mm.'.format(
+                [round(v, 2) for v in profile.get('center_error_xy_mm', [])]))
+            with open_csv('detection', COLUMNS, directory) as writer:
+                rows = collect(camera, observe, options, writer, max(10., options['stall_timeout_s']))
+        result, status = summarize(rows)
+        finish_run(directory, result, status, headline(result))
+        plot(directory, (settings['table']['width_mm'], settings['table']['length_mm']))
+        return 0 if status == 'pass' else 2
     except EOFError:
         return 0
     except KeyboardInterrupt:
         return 130
     except Exception as error:
-        print(f'Detection benchmark ended: {error}', file=sys.stderr)
+        print('Detection benchmark ended: {}'.format(error), file=sys.stderr)
         return 1
-    return 0
 
 
 if __name__ == '__main__':

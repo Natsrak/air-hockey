@@ -1,16 +1,32 @@
-"""Measure Pico JSON MOVE decision latency with gantry motor power off."""
+"""K3 (Pico side): MOVE accept/reject decision latency, with gantry motor power off.
+
+decision_elapsed_us runs from receipt of the complete JSON line to the moment an
+accepted trajectory is handed to core 1, or a rejection is chosen. Batches of
+100 cover the planner's different paths:
+
+  rest         short (+/-15 mm) fastest-time moves from rest
+  long         workspace-spanning fastest-time moves from rest
+  replacement  a new MOVE replacing an active 500 ms move
+  rejection    out_of_bounds targets (the original rejection batch)
+  too_fast     scheduled moves needing more than the motor speed limit
+  too_hard     scheduled moves within speed but over the acceleration limit
+
+Pass: no decision over 3,000 us in any batch (unchanged K3 rule).
+"""
 import argparse
 from contextlib import closing
+import csv
 import json
-import math
 from pathlib import Path
 import sys
 import time
 
 if __package__:
-    from .benchmark_io import REFACTOR, open_csv
+    from .benchmark_io import (REFACTOR, add_run_arguments, finish_run, nearest_rank, open_csv, open_run, pyplot,
+                               read_meta, save_figure, write_meta)
 else:
-    from benchmark_io import REFACTOR, open_csv
+    from benchmark_io import (REFACTOR, add_run_arguments, finish_run, nearest_rank, open_csv, open_run, pyplot,
+                              read_meta, save_figure, write_meta)
 
 sys.path.insert(0, str(REFACTOR / 'refactor-movement'))
 import movement
@@ -20,14 +36,47 @@ from transport import CommandRejected, send
 LIMIT_US = 3000
 COMMANDS_PER_BATCH = 100
 COLUMNS = ('batch', 'kind', 'command_id', 'status', 'reason', 'decision_elapsed_us', 'details')
+BATCHES = ('rest', 'long', 'replacement', 'rejection', 'too_fast', 'too_hard')
+LABELS = dict(rest='Rest', long='Long', replacement='Replace', rejection='Out of bounds',
+              too_fast='Too fast', too_hard='Too hard')
+
+
+def rejection_moves(x, config, workspace):
+    """Scheduled x-only moves from rest at (x, y) that the planner must reject.
+
+    A rest-to-rest cubic over distance d in time T peaks at 1.5 d/T speed and
+    6 d/T^2 acceleration. Speed is checked before acceleration.
+    Returns {batch: (target_x, t_ms)}.
+    """
+    vmax = config['v_mm_ms'] * 1000  # mm/s
+    amax = min(config['a_mm_ms2'], config['ax_mm_ms2']) * 1e6  # mm/s^2, x-only move
+    room = workspace['xmax'] - 10 - x
+    fast_t = .1
+    fast_d = min(room, 1.4 * vmax * fast_t)
+    hard_t = .15
+    hard_d = .4 * vmax * hard_t  # peak speed 0.6 vmax
+    effective = hard_t - .005  # the Pico subtracts its 1-3 ms handoff from t_ms
+    if 1.5 * fast_d / (fast_t - .005) < 1.2 * vmax or hard_d > room:
+        raise RuntimeError('Workspace too small for the too_fast/too_hard batches: {}'.format(workspace))
+    if 6 * hard_d / effective ** 2 < 1.5 * amax:
+        raise RuntimeError('Acceleration limit {} mm/s^2 too high for the too_hard batch'.format(amax))
+    return dict(too_fast=(x + fast_d, fast_t * 1000), too_hard=(x + hard_d, hard_t * 1000))
+
+
+def batch_summary(samples):
+    samples = sorted(samples)
+    return dict(count=len(samples), median_us=nearest_rank(samples, .5), p95_us=nearest_rank(samples, .95),
+                maximum_us=samples[-1], over_3000_us=sum(value > LIMIT_US for value in samples))
 
 
 class Benchmark:
-    def __init__(self, client, writer, workspace):
+    def __init__(self, client, writer, workspace, config=None):
         self.client = client
         self.writer = writer
         self.workspace = workspace
+        self.config = config or {}
         self.uptime = None
+        self.summaries = {}
 
     def state(self, require_reference=True):
         state = movement.query(self.client, 'STATE', 'state')
@@ -88,8 +137,10 @@ class Benchmark:
         if abs(reference['x_mm'] - x) > .1 or abs(reference['y_mm'] - y) > .1:
             raise RuntimeError(f'Pico reference differs from SET_POS: {reference}')
         movement.query(self.client, 'STREAM', 'ACCEPTED', hz=settings['stream_hz'])
+        rejections = rejection_moves(x, self.config, self.workspace)
+        far = (self.workspace['xmin'] + 30, self.workspace['xmax'] - 30)
         passed = True
-        for batch in ('rest', 'replacement', 'rejection'):
+        for batch in BATCHES:
             before = self.wait_idle(timeout)
             self.writer.writerow((batch, 'state_before', '', '', '', '', json.dumps(before)))
             print(json.dumps(dict(event='benchmark_phase', phase=batch)), flush=True)
@@ -98,8 +149,9 @@ class Benchmark:
                 previous, _ = self.move(batch, x + dx, y, duration_ms=500, kind='seed')
             for index in range(COMMANDS_PER_BATCH):
                 goal = x + dx if index % 2 == 0 else x - dx
-                if batch == 'rest':
-                    ident, elapsed = self.move(batch, goal, y)
+                if batch in ('rest', 'long'):
+                    target = goal if batch == 'rest' else far[index % 2 == 0]
+                    ident, elapsed = self.move(batch, target, y)
                     self.client.wait_for_status(ident, 'DONE', timeout)
                     self.wait_idle(timeout)
                 elif batch == 'replacement':
@@ -108,32 +160,69 @@ class Benchmark:
                     if active.get('moving') is not True or active.get('move_id') != previous:
                         raise RuntimeError(f'Expected active MOVE {previous}: {active}')
                     previous, elapsed = self.move(batch, 2*x - goal, y, duration_ms=500)
-                else:
+                elif batch == 'rejection':
                     _, elapsed = self.move(batch, self.workspace['xmax'] + 10, y,
                                            duration_ms=2000, rejection=('out_of_bounds',))
+                else:
+                    target, duration = rejections[batch]
+                    _, elapsed = self.move(batch, target, y, duration_ms=duration, rejection=(batch,))
                 samples.append(elapsed)
+            if batch == 'long':
+                # Return to the center so the later batches start where they expect.
+                ident, _ = self.move('long', x, y, kind='return')
+                self.client.wait_for_status(ident, 'DONE', timeout)
             after = self.wait_idle(timeout)
             self.writer.writerow((batch, 'state_after', '', '', '', '', json.dumps(after)))
-            samples.sort()
-            late = sum(elapsed > LIMIT_US for elapsed in samples)
-            summary = dict(count=len(samples), p95_us=samples[math.ceil(.95 * len(samples)) - 1],
-                           maximum_us=samples[-1], over_3000_us=late)
+            summary = batch_summary(samples)
+            self.summaries[batch] = summary
             self.writer.writerow((batch, 'summary', '', '', '', '', json.dumps(summary)))
-            print(f'{batch} {json.dumps(summary)}', flush=True)
-            passed = passed and late == 0
+            print('{} {}'.format(batch, json.dumps(summary)), flush=True)
+            passed = passed and summary['over_3000_us'] == 0
         return passed
+
+
+def headline(summaries):
+    worst = max((s['maximum_us'] for s in summaries.values()), default=None)
+    parts = ['{} med {:.0f} p95 {:.0f} max {:.0f} us'.format(LABELS[b], s['median_us'], s['p95_us'], s['maximum_us'])
+             for b, s in summaries.items()]
+    return 'worst {} us; '.format(worst) + '; '.join(parts)
+
+
+def plot(directory):
+    """Decision time per batch (box plot) with the 3 ms limit."""
+    plt = pyplot()
+    paths = sorted(Path(directory).glob('move_decision*.csv'))
+    if plt is None or not paths:
+        return None
+    with paths[-1].open(newline='') as stream:
+        rows = [row for row in csv.DictReader(stream)
+                if row['kind'] == 'move' and row['decision_elapsed_us'] and row['batch'] in BATCHES]
+    batches = [b for b in BATCHES if any(row['batch'] == b for row in rows)]
+    data = [[int(row['decision_elapsed_us']) / 1000 for row in rows if row['batch'] == b] for b in batches]
+    figure, axis = plt.subplots(figsize=(7, 3.5))
+    axis.boxplot(data, labels=[LABELS[b] for b in batches], whis=(0, 100))
+    axis.axhline(LIMIT_US / 1000, color='k', linestyle='--', linewidth=1, label='3 ms limit')
+    axis.set_ylabel('Pico decision time (ms)')
+    axis.set_title('K3 MOVE decision latency (100 per batch, whiskers = min/max)')
+    axis.legend(loc='best', fontsize=8)
+    path = Path(directory) / 'k3_decision_time.png'
+    save_figure(figure, path)
+    plt.close(figure)
+    return path
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--port', required=True, help='Gantry Pico serial device or auto')
-    parser.add_argument('--output-dir', type=Path, help='Directory for the result CSV')
     parser.add_argument('--motor-power-off', action='store_true',
                         help='Confirm gantry motor power is disconnected and Pico USB is connected')
+    add_run_arguments(parser)
     args = parser.parse_args()
     if not args.motor_power_off:
         parser.error('Disconnect gantry motor power and specify --motor-power-off')
+    directory = None
     try:
+        directory = open_run(args, 'k3', motor_power='off')
         settings = movement.load_settings()
         settings['port'] = movement.pico_port() if args.port == 'auto' else args.port
         if not settings['port']:
@@ -144,13 +233,16 @@ def main():
                 raise RuntimeError('Pico firmware must be built with COREXY_BENCH_MOVE_DECISION')
             if config.get('limit_recovery') != 'backoff_or_pause':
                 raise RuntimeError('Benchmark requires the deployed backoff-or-pause gantry firmware')
-            output = {'directory': args.output_dir} if args.output_dir else {}
-            with open_csv('move_decision', COLUMNS, **output) as writer:
+            write_meta(directory, pico_config=config, workspace=workspace)
+            with open_csv('move_decision', COLUMNS, directory) as writer:
                 writer.writerow(('', 'config', '', '', '', '', json.dumps(config)))
+                benchmark = Benchmark(client, writer, workspace, config)
                 try:
-                    passed = Benchmark(client, writer, workspace).run(settings)
+                    passed = benchmark.run(settings)
                 except (Exception, KeyboardInterrupt) as error:
                     writer.writerow(('', 'invalid', '', '', str(error), '', ''))
+                    finish_run(directory, dict(batches=benchmark.summaries, error=str(error)), 'invalid',
+                               'invalid: {}'.format(error))
                     raise
                 finally:
                     try:
@@ -161,11 +253,16 @@ def main():
                     except Exception as error:
                         print(f'Pico cleanup failed: {error}', file=sys.stderr)
                 writer.writerow(('', 'result', '', 'pass' if passed else 'fail', '', '', ''))
+        finish_run(directory, dict(batches=benchmark.summaries, limit_us=LIMIT_US), 'pass' if passed else 'fail',
+                   headline(benchmark.summaries))
+        plot(directory)
         return 0 if passed else 2
     except KeyboardInterrupt:
         return 130
     except Exception as error:
         print(f'K3 benchmark invalid: {error}', file=sys.stderr)
+        if directory is not None and not read_meta(directory).get('status'):
+            finish_run(directory, dict(error=str(error)), 'invalid', 'invalid: {}'.format(error))
         return 1
 
 
