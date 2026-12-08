@@ -1,3 +1,4 @@
+# AI attribution: generated with AI coding assistance (OpenAI Codex) and reviewed by the team. See ATTRIBUTION.md.
 """Paired continuations from the 486,400-step serve curriculum checkpoints."""
 from concurrent.futures import ProcessPoolExecutor
 from copy import deepcopy

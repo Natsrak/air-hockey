@@ -1,3 +1,4 @@
+# AI attribution: generated with AI coding assistance (OpenAI Codex) and reviewed by the team. See ATTRIBUTION.md.
 """Match transfer, evaluation contracts, and a real tiny imported-pool campaign."""
 import copy
 from pathlib import Path

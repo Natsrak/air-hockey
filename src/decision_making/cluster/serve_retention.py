@@ -1,3 +1,4 @@
+# AI attribution: generated with AI coding assistance (OpenAI Codex) and reviewed by the team. See ATTRIBUTION.md.
 """Paired longitudinal replay of stationary-defender serves."""
 from concurrent.futures import ProcessPoolExecutor
 from itertools import combinations

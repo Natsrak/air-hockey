@@ -1,3 +1,4 @@
+# AI attribution: generated with AI coding assistance (OpenAI Codex) and reviewed by the team. See ATTRIBUTION.md.
 """Plot seeded curriculum reset states without a GUI or trained checkpoint."""
 import argparse
 from pathlib import Path

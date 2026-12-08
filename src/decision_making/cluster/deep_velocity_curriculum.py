@@ -1,3 +1,4 @@
+# AI attribution: generated with AI coding assistance (OpenAI Codex) and reviewed by the team. See ATTRIBUTION.md.
 """Generate a fixed-architecture, deeper velocity-v2 campaign."""
 import argparse
 import copy

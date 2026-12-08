@@ -1,3 +1,4 @@
+# AI attribution: generated with AI coding assistance (OpenAI Codex) and reviewed by the team. See ATTRIBUTION.md.
 """Opt-in hardware curriculum. Speeds are launch speeds, not arrival speeds."""
 import numpy as np
 from decision_making.hardware.observations import PositionHistory

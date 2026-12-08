@@ -1,3 +1,4 @@
+# AI attribution: generated with AI coding assistance (OpenAI Codex) and reviewed by the team. See ATTRIBUTION.md.
 """Read-only command classification; acceptance remains the planner's decision."""
 import numpy as np
 

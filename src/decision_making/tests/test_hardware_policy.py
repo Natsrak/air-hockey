@@ -1,3 +1,4 @@
+# AI attribution: generated with AI coding assistance (OpenAI Codex) and reviewed by the team. See ATTRIBUTION.md.
 """Deployment contract, export parity and bounded serial behavior (no hardware)."""
 import ast
 import json

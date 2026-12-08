@@ -1,3 +1,4 @@
+# AI attribution: generated with AI coding assistance (OpenAI Codex) and reviewed by the team. See ATTRIBUTION.md.
 """Optional MJX-JAX kernels for the shared batched table driver."""
 import os
 import numpy as np

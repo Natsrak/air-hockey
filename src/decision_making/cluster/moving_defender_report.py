@@ -1,3 +1,4 @@
+# AI attribution: generated with AI coding assistance (OpenAI Codex) and reviewed by the team. See ATTRIBUTION.md.
 """Build the paired experiment report from the frozen per-game rows."""
 import argparse
 from collections import Counter

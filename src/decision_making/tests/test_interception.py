@@ -1,3 +1,4 @@
+# AI attribution: generated with AI coding assistance (OpenAI Codex) and reviewed by the team. See ATTRIBUTION.md.
 """Behavioral tests for the fixed-line task and motion approximation."""
 import sys
 from pathlib import Path

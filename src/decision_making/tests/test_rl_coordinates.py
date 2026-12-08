@@ -1,3 +1,4 @@
+# AI attribution: generated with AI coding assistance (OpenAI Codex) and reviewed by the team. See ATTRIBUTION.md.
 """Coordinate integration checks for the optional Gymnasium environment."""
 from pathlib import Path
 import sys

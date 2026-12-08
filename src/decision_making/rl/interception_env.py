@@ -1,3 +1,4 @@
+# AI attribution: generated with AI coding assistance (OpenAI Codex) and reviewed by the team. See ATTRIBUTION.md.
 """Fixed defensive-line interception; no policy or training implementation."""
 from __future__ import annotations
 

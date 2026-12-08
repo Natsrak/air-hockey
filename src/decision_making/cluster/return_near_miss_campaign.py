@@ -1,3 +1,4 @@
+# AI attribution: generated with AI coding assistance (OpenAI Codex) and reviewed by the team. See ATTRIBUTION.md.
 """Train a near-miss reward arm and compare it with verified matched controls."""
 import argparse
 import copy

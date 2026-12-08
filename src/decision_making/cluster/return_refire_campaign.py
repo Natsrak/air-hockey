@@ -1,3 +1,4 @@
+# AI attribution: generated with AI coding assistance (OpenAI Codex) and reviewed by the team. See ATTRIBUTION.md.
 """Matched transfer campaign for standard and scripted-refire return drills."""
 import argparse
 import copy

@@ -1,3 +1,4 @@
+# AI attribution: generated with AI coding assistance (OpenAI Codex) and reviewed by the team. See ATTRIBUTION.md.
 """Scoring, sensing and the matched campaign graph, including real tiny PPO jobs."""
 import copy
 import json

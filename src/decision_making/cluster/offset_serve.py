@@ -1,3 +1,4 @@
+# AI attribution: generated with AI coding assistance (OpenAI Codex) and reviewed by the team. See ATTRIBUTION.md.
 """Frozen matched serve geometry study. Coordinates and displacements are in metres."""
 import argparse
 from concurrent.futures import ProcessPoolExecutor

@@ -1,3 +1,4 @@
+# AI attribution: generated with AI coding assistance (OpenAI Codex) and reviewed by the team. See ATTRIBUTION.md.
 """Matched A/B/C/D workflows. Generate in a new checkout; no jobs are submitted."""
 from __future__ import annotations
 import argparse

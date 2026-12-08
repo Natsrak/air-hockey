@@ -1,3 +1,4 @@
+# AI attribution: generated with AI coding assistance (OpenAI Codex) and reviewed by the team. See ATTRIBUTION.md.
 """Exercise 5: evaluate checkpoints without modifying their training state."""
 from __future__ import annotations
 

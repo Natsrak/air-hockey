@@ -1,3 +1,4 @@
+# AI attribution: generated with AI coding assistance (OpenAI Codex) and reviewed by the team. See ATTRIBUTION.md.
 """Matched fine-tuning of return actors with a goal-mouth aim bonus."""
 import argparse
 from contextlib import closing

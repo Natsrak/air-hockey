@@ -1,3 +1,4 @@
+# AI attribution: generated with AI coding assistance (OpenAI Codex) and reviewed by the team. See ATTRIBUTION.md.
 """Measure first-rally end-wall misses before deciding whether to train."""
 from __future__ import annotations
 

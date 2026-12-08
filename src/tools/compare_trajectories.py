@@ -1,3 +1,4 @@
+# AI attribution: generated with AI coding assistance (OpenAI Codex) and reviewed by the team. See ATTRIBUTION.md.
 """Compare model decisions, dispatched MOVE packets, and committed Pico plans."""
 import argparse
 from collections import Counter

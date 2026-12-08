@@ -1,3 +1,4 @@
+# AI attribution: generated with AI coding assistance (OpenAI Codex) and reviewed by the team. See ATTRIBUTION.md.
 """Campaign 4 self-play rewards and screening measurements."""
 from collections import Counter
 

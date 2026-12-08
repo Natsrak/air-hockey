@@ -1,3 +1,4 @@
+# AI attribution: generated with AI coding assistance (OpenAI Codex) and reviewed by the team. See ATTRIBUTION.md.
 """Check and clamp a policy's trained workspace against the firmware's travel limits.
 
 These helpers came from the November single-shot Jetson runner (run_policy.py),

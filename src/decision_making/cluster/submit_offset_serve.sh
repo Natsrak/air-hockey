@@ -1,4 +1,5 @@
 #!/bin/bash
+# AI attribution: generated with AI coding assistance (OpenAI Codex) and reviewed by the team. See ATTRIBUTION.md.
 # Run from the isolated evaluation checkout after the source report job finishes.
 set -euo pipefail
 source_root=$(realpath "$1")

@@ -1,3 +1,4 @@
+# Attribution: hand-written by Karstan Bock, with guidance from AI assistants. See ATTRIBUTION.md.
 """Exercise 3: PPOAgent, analogous to your LunarLanderAgent.
 
 Sampling and storing happen during collection; optimization happens only after

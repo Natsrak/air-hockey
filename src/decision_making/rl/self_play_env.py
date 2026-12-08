@@ -1,3 +1,4 @@
+# AI attribution: generated with AI coding assistance (OpenAI Codex) and reviewed by the team. See ATTRIBUTION.md.
 """Full rallies with one external learner action and one frozen PPO opponent."""
 import gymnasium as gym
 import numpy as np

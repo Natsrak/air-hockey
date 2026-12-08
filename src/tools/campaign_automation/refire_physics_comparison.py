@@ -1,3 +1,4 @@
+# AI attribution: generated with AI coding assistance (OpenAI Codex) and reviewed by the team. See ATTRIBUTION.md.
 """Verify a matched refire campaign and report paired changes across physics."""
 from __future__ import annotations
 

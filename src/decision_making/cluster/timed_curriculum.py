@@ -1,3 +1,4 @@
+# AI attribution: generated with AI coding assistance (OpenAI Codex) and reviewed by the team. See ATTRIBUTION.md.
 """Generate matched v2 four-output and learned-arrival-time campaigns."""
 import argparse
 import copy

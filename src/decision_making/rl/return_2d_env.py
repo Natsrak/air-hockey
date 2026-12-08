@@ -1,3 +1,4 @@
+# AI attribution: generated with AI coding assistance (OpenAI Codex) and reviewed by the team. See ATTRIBUTION.md.
 """Single-mallet return drill: play each incoming puck until a goal or horizon."""
 import gymnasium as gym
 import numpy as np

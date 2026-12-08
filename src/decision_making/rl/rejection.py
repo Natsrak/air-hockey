@@ -1,3 +1,4 @@
+# AI attribution: generated with AI coding assistance (OpenAI Codex) and reviewed by the team. See ATTRIBUTION.md.
 """Shared training-only rejected-policy-command cost (simulated seconds)."""
 import functools
 import numpy as np

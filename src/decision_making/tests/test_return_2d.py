@@ -1,3 +1,4 @@
+# AI attribution: generated with AI coding assistance (OpenAI Codex) and reviewed by the team. See ATTRIBUTION.md.
 """Return rewards follow puck outcomes, rather than ending on first contact."""
 import numpy as np
 import pytest

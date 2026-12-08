@@ -1,3 +1,4 @@
+# AI attribution: generated with AI coding assistance (OpenAI Codex) and reviewed by the team. See ATTRIBUTION.md.
 """Full-rail opening selection and calibration for the Task 533 campaign."""
 
 from dataclasses import replace

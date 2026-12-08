@@ -1,3 +1,4 @@
+# AI attribution: generated with AI coding assistance (OpenAI Codex) and reviewed by the team. See ATTRIBUTION.md.
 from collections import Counter
 
 import numpy as np
@@ -8,7 +9,7 @@ from decision_making.rl.evaluate import load_agent
 from decision_making.rl.offense_curriculum import (
     ARMS, GoalForecast, OffenseCurriculumEnv, OffensivePossession, training_start,
 )
-from decision_making.rl.train_self_play import GOOD_PT
+from decision_making.rl.train_self_play import TASK133_PATH
 from decision_making.rl.two_mallet_table import TableSide
 
 
@@ -65,7 +66,7 @@ def test_goal_forecast_classifies_mirrored_direct_single_bank_and_miss(opposite)
 
 
 def test_matched_possession_starts_and_control_reward_use_same_physics():
-    model = GOOD_PT / 'CAMPAIGN_3.2/xy_selfplay185_task133_step000262144.pt'
+    model = TASK133_PATH
     agent, config = load_agent(model)
     catalog = [{'direct': {side: [dict(stroke=dict(speed=.35, acceleration=5., backswing=.05),
                                       opening=[.32, .32], goal_x=.3282)]
@@ -101,7 +102,7 @@ def test_forward_speed_caps_keep_original_timing_and_direction(far):
     from decision_making.rl.scripted_curriculum import Stroke
     from decision_making.rl.train_task533_speed_caps import CAPS
 
-    model = GOOD_PT / 'CAMPAIGN_3.2/xy_selfplay185_task133_step000262144.pt'
+    model = TASK133_PATH
     agent, config = load_agent(model)
     env = OffenseCurriculumEnv(agent, config, None, training_steps=128)
     try:
@@ -155,7 +156,7 @@ def test_speed_cap_sweep_matches_seeds_and_ranks_with_both_defense_limits():
 def test_all_speed_caps_reuse_control_starts_and_base_reward():
     from decision_making.rl.train_task533_speed_caps import CAPS
 
-    model = GOOD_PT / 'CAMPAIGN_3.2/xy_selfplay185_task133_step000262144.pt'
+    model = TASK133_PATH
     agent, config = load_agent(model)
     catalog = [{'direct': {side: [dict(stroke=dict(speed=.35, acceleration=5., backswing=.05),
                                       opening=[.32, .32], goal_x=.3282)]

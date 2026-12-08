@@ -1,3 +1,4 @@
+# AI attribution: generated with AI coding assistance (OpenAI Codex) and reviewed by the team. See ATTRIBUTION.md.
 """Fine-tune Campaign 2 placement policies for better shots on goal."""
 
 from argparse import ArgumentParser
@@ -9,8 +10,8 @@ from .experiments import REPO, MODELS, checksum, code_fingerprint, initializatio
 
 
 WORKFLOW = 'goal-speed-fine-tune'
-PARENT_DIRECTORY = MODELS / 'good/good_pt/CAMPAIGN_2'
-PARENT_TEMPLATE = 'xy_campaign2_ppo00_original_reward_seed{seed}.pt'
+PARENT_PATHS = {401: MODELS / 'other_runs/campaign_2/xy_campaign2_ppo00_original_reward_seed401.pt',
+                402: MODELS / 'campaign_2/xy_campaign2_ppo00_original_reward_seed402.pt'}
 PARENT_HASHES = {
     401: 'f7c0618fdfddc075ff839d6bdd2cf68768efb59542c162bf2f4f023b655161cb',
     402: '6ec49d7df31579b2ac44e4f7bb140dd8ceb1ec3792fba9e3d370aef2473fd237',
@@ -53,7 +54,7 @@ def resolve(campaign):
     speed_curve = [[speed, bonus / 2.] for speed, bonus in SPEED_CURVE] if aim_focused else SPEED_CURVE
     tasks = []
     for seed in seeds:
-        parent = initialization(PARENT_DIRECTORY / PARENT_TEMPLATE.format(seed=seed))
+        parent = initialization(PARENT_PATHS[seed])
         if parent['source_sha256'] != PARENT_HASHES[seed]:
             raise ValueError(f'Unexpected Campaign 2 checkpoint for seed {seed}')
         parent['diagnostic_seed_start'] = 92_055_000

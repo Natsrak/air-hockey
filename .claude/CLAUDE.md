@@ -11,7 +11,7 @@ This is Patrick's senior design project (Duke ECE 459 Embedded Systems) and his 
 | **Patrick** | Gantry, CAD, electrical, firmware, benchmarks, touchscreen home screen | `src/refactor/refactor-movement/gantry/`, `src/benchmarking/`, `docs/` |
 | **Jack** | Vision and the Jetson runtime | `src/refactor/` (vision, intercept, homing) |
 | **Karstan** | MuJoCo sim, RL training, cluster, deterministic controller | `src/decision_making/`, `src/tools/` |
-| **Jonah** | Interactive/self-play simulators, Campaigns 3–5 | `src/decision_making/` |
+| **Jonah** | Interactive/self-play simulators, Campaigns 1–5 | `src/decision_making/` |
 
 **Only change Patrick's code** unless asked. Teammates' code may be read, e.g. to match the serial protocol, but don't edit it. Suggest changes to them instead.
 

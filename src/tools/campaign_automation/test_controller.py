@@ -1,3 +1,4 @@
+# AI attribution: generated with AI coding assistance (OpenAI Codex) and reviewed by the team. See ATTRIBUTION.md.
 """Controller behavior tests; no Slurm commands or email are sent."""
 import importlib.util
 import json

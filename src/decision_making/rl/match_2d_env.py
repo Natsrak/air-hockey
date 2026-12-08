@@ -1,3 +1,4 @@
+# AI attribution: generated with AI coding assistance (OpenAI Codex) and reviewed by the team. See ATTRIBUTION.md.
 """Single-agent timed matches against a deterministic scripted opponent."""
 import math
 import numpy as np

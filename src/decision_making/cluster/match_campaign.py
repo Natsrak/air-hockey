@@ -1,3 +1,4 @@
+# AI attribution: generated with AI coding assistance (OpenAI Codex) and reviewed by the team. See ATTRIBUTION.md.
 """Optional scripted-match campaign stages and branch comparison reports."""
 import copy
 from pathlib import Path

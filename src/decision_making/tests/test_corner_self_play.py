@@ -1,3 +1,4 @@
+# AI attribution: generated with AI coding assistance (OpenAI Codex) and reviewed by the team. See ATTRIBUTION.md.
 """Task 185 starts, stall attribution, and shared viewer/reinforcement learning rules."""
 from collections import Counter
 from itertools import product

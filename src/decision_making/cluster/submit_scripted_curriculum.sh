@@ -1,4 +1,5 @@
 #!/bin/bash
+# AI attribution: generated with AI coding assistance (OpenAI Codex) and reviewed by the team. See ATTRIBUTION.md.
 # Submit the full dependency chain from an isolated source snapshot.
 set -euo pipefail
 output=$(realpath -m "${1:?Usage: bash submit_scripted_curriculum.sh NEW_OUTPUT_DIRECTORY}")

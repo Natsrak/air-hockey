@@ -1,3 +1,4 @@
+# AI attribution: generated with AI coding assistance (OpenAI Codex) and reviewed by the team. See ATTRIBUTION.md.
 """Use the existing Duke controller with preflight and report hooks for this rerun."""
 import argparse
 import importlib.util

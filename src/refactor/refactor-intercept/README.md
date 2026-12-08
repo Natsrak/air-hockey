@@ -164,7 +164,7 @@ feeds against the deterministic controller and one or more exported models
 (same on macOS and Windows).
 
 ```sh
-python -m decision_making.rl.benchmark_deterministic --model ../models/good/good_npz/CAMPAIGN_1/xy_i05_seed202.npz --seeds 10 --output comparison.json
+python -m decision_making.rl.benchmark_deterministic --model ../models/campaign_0/xy_i05_seed202.npz --seeds 10 --output comparison.json
 ```
 
 The report includes the initial state and per-feed outcomes. It uses common

@@ -1,3 +1,4 @@
+# AI attribution: generated with AI coding assistance (OpenAI Codex) and reviewed by the team. See ATTRIBUTION.md.
 """NumPy-only sensor observation contract, usable on the Jetson (Python 3.6)."""
 import numpy as np
 

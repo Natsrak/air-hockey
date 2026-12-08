@@ -1,3 +1,4 @@
+# AI attribution: generated with AI coding assistance (OpenAI Codex) and reviewed by the team. See ATTRIBUTION.md.
 """Full-rally rules and the reproducible seed 402 sweep."""
 from collections import Counter
 

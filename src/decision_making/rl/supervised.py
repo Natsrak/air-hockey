@@ -1,3 +1,4 @@
+# AI attribution: generated with AI coding assistance (OpenAI Codex) and reviewed by the team. See ATTRIBUTION.md.
 """Qualified-teacher actor initialization; critic/optimizer/PPO state stay fresh.
 
 The production entry point verifies qualification and dataset hashes before any

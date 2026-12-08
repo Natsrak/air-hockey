@@ -1,3 +1,4 @@
+# AI attribution: generated with AI coding assistance (OpenAI Codex) and reviewed by the team. See ATTRIBUTION.md.
 """Recover only a matched no_solution; retain fatal safety/transport handling."""
 import unittest
 from types import SimpleNamespace

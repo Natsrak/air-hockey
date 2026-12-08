@@ -6,12 +6,14 @@ The team used AI coding agents heavily, as the course allows. The team set the g
 
 | Tool | Used by | Main use |
 |---|---|---|
-| OpenAI Codex (chat and agent modes) | Karstan Bock, Jonah | Simulation, RL training and evaluation, cluster campaigns, benchmarks |
+| OpenAI Codex (chat and agent modes) | Karstan Bock, Jonah Wolf | Simulation, RL training and evaluation, cluster campaigns, benchmarks |
 | Claude Code (Claude Opus) | Patrick Zheng | Pico firmware, hardware benchmarks, touchscreen, Jetson runtime fixes, this repository's reorganization |
 
 ### Codex: simulation, RL and the cluster (Karstan, Jonah)
 
-**What was generated.** Codex wrote much of the Python in `src/decision_making/` and `src/tools/` from the team's plans. Karstan's folder notes describe the cluster scripts and the test suite as Codex-written. The commit history records further examples:
+**What was hand-written.** Karstan wrote these by hand, with guidance from AI assistants: [rl/networks.py](src/decision_making/rl/networks.py), [rl/ppo_agent.py](src/decision_making/rl/ppo_agent.py), [rl/rollout_buffer.py](src/decision_making/rl/rollout_buffer.py) and the first version of [rl/train_ppo.py](src/decision_making/rl/train_ppo.py).
+
+**What was generated.** Everything else in `src/decision_making/` and `src/tools/` was generated with Codex from the team's plans, including later revisions of `train_ppo.py`. The commit history records examples:
 - environments and physics updates (`cfb1b55`, Nov 11);
 - the PPO training and evaluation scripts (`aaaf3f6`, Nov 12: "Codex implemented the train and evaluate files as well as helped work through PPO challenges");
 - the Slurm upload and job code for the Duke cluster (`16b8524`, Nov 13);
@@ -60,7 +62,7 @@ Patrick specified each change, flashed and ran it on the table, and decided pass
 
 Those files say so in their headers.
 
-**Code comments.** The files written for this reorganization carry an "AI attribution" line in their module docstring. *Open item:* the Codex-generated modules don't yet have file-level attribution comments. Karstan and Jonah are best placed to mark which files are mostly generated.
+**Code comments.** Every code file in `src/decision_making/` and `src/tools/` starts with an attribution comment: "AI attribution: generated with AI coding assistance (OpenAI Codex)…", or "hand-written by Karstan Bock…" for the four files above. The files written for this reorganization say so in their module docstring.
 
 ## Libraries
 

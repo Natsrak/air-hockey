@@ -1,3 +1,4 @@
+# AI attribution: generated with AI coding assistance (OpenAI Codex) and reviewed by the team. See ATTRIBUTION.md.
 """Rollout transport for existing table environments and batched physics."""
 from concurrent.futures import ThreadPoolExecutor
 from functools import partial

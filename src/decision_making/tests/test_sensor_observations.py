@@ -1,3 +1,4 @@
+# AI attribution: generated with AI coding assistance (OpenAI Codex) and reviewed by the team. See ATTRIBUTION.md.
 """Regression checks for deployable inputs and simulator-information leakage."""
 import numpy as np
 import pytest

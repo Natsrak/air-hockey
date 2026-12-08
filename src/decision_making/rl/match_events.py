@@ -1,3 +1,4 @@
+# AI attribution: generated with AI coding assistance (OpenAI Codex) and reviewed by the team. See ATTRIBUTION.md.
 """Physics-step events shared by timed match diagnostics and exploration rewards."""
 from collections import Counter, deque
 import math

@@ -1,3 +1,4 @@
+# AI attribution: generated with AI coding assistance (OpenAI Codex) and reviewed by the team. See ATTRIBUTION.md.
 """Prepare immutable campaign stages, run indexed tasks, collect, and inspect status.
 
 All relative configuration paths are relative to the repository root. Preparation

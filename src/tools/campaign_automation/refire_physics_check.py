@@ -1,3 +1,4 @@
+# AI attribution: generated with AI coding assistance (OpenAI Codex) and reviewed by the team. See ATTRIBUTION.md.
 """Check Duke runtime parity, planar separation, restitution and contact replay."""
 import argparse
 from contextlib import closing

@@ -1,3 +1,4 @@
+# AI attribution: generated with AI coding assistance (OpenAI Codex) and reviewed by the team. See ATTRIBUTION.md.
 """Frozen timing replays, paired serve curriculum training, and held-out comparison."""
 import argparse
 from collections import Counter

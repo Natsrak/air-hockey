@@ -1,3 +1,4 @@
+# AI attribution: generated with AI coding assistance (OpenAI Codex) and reviewed by the team. See ATTRIBUTION.md.
 """Sensor-driven single-paddle teacher with an exact, read-only feasibility oracle.
 
 Geometry, workspace, contact radius, defense line and limits are documented

@@ -1,3 +1,4 @@
+# AI attribution: generated with AI coding assistance (OpenAI Codex) and reviewed by the team. See ATTRIBUTION.md.
 """Campaign contracts and an actual small CPU transfer campaign."""
 import copy
 from pathlib import Path

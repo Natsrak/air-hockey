@@ -1,3 +1,4 @@
+# AI attribution: generated with AI coding assistance (OpenAI Codex) and reviewed by the team. See ATTRIBUTION.md.
 """Normalize existing campaign artifacts without importing training code."""
 import csv
 from collections import Counter

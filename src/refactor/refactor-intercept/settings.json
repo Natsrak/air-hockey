@@ -1,5 +1,5 @@
 {
-  "model": "../../../models/good/good_npz/CAMPAIGN_1/xy_i05_seed202.npz",
+  "model": "../../../models/campaign_0/xy_i05_seed202.npz",
   "execute": false,
   "preview": false,
   "continuous": true,

@@ -1,3 +1,4 @@
+# AI attribution: generated with AI coding assistance (OpenAI Codex) and reviewed by the team. See ATTRIBUTION.md.
 """Continuous two-mallet physics with checkpoint controllers in their own frames."""
 
 import numpy as np

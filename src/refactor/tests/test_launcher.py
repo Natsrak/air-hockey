@@ -9,7 +9,7 @@ import pytest
 
 
 SOURCE = Path(__file__).resolve().parents[1] / 'run_continuous.sh'
-MODEL = SOURCE.parents[2] / 'models/good/good_npz/CAMPAIGN_1/xy_i05_seed202.npz'
+MODEL = SOURCE.parents[2] / 'models/campaign_0/xy_i05_seed202.npz'
 
 
 @pytest.mark.parametrize(('script', 'controller', 'options', 'mode'), [

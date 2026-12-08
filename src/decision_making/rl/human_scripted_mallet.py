@@ -1,3 +1,4 @@
+# AI attribution: generated with AI coding assistance (OpenAI Codex) and reviewed by the team. See ATTRIBUTION.md.
 """A delayed, force-driven scripted mallet for a repeatable human-style opponent."""
 
 from collections import deque

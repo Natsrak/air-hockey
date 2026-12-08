@@ -1,3 +1,5 @@
+# Attribution: the first version was hand-written by Karstan Bock, with guidance from AI assistants;
+# later revisions were generated with AI coding assistance (OpenAI Codex). See ATTRIBUTION.md.
 """Exercise 4: training orchestration, analogous to your homework train().
 
 Example invocation:

@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# AI attribution: generated with AI coding assistance (OpenAI Codex) and reviewed by the team. See ATTRIBUTION.md.
 """External, fail-closed Slurm campaign controller (standard library only)."""
 from __future__ import annotations
 

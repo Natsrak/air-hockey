@@ -1,3 +1,4 @@
+# AI attribution: generated with AI coding assistance (OpenAI Codex) and reviewed by the team. See ATTRIBUTION.md.
 """SI-unit, coordinated-axis approximation of gantry/trajectory.cpp's zero-speed MOVE.
 
 Preemption starts from the planned state, as step-count firmware does. No serial

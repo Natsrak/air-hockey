@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# AI attribution: generated with AI coding assistance (OpenAI Codex) and reviewed by the team. See ATTRIBUTION.md.
 """Create an isolated two-stage Slurm smoke fixture; never trains a policy."""
 import argparse
 import json

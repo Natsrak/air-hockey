@@ -1,3 +1,4 @@
+# AI attribution: generated with AI coding assistance (OpenAI Codex) and reviewed by the team. See ATTRIBUTION.md.
 """Reproducible match traces and model playback checks; never trains policies."""
 from __future__ import annotations
 import argparse

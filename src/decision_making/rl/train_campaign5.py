@@ -1,3 +1,4 @@
+# AI attribution: generated with AI coding assistance (OpenAI Codex) and reviewed by the team. See ATTRIBUTION.md.
 """Run the Campaign 5 cycle or the separate defense drill. Never submits jobs."""
 import argparse
 from collections import Counter
@@ -23,8 +24,7 @@ from .self_play_env import Campaign5SelfPlayEnv
 from .table_rollouts import TableRollouts
 from .train_ppo import collect_rollout, save_checkpoint, validate_device
 
-STARTER = (MODELS / 'good/good_pt/CAMPAIGN_4/self_play'
-           / 'xy_campaign4_selfplay_task533_step000196608.pt')
+STARTER = MODELS / 'campaign_4/xy_campaign4_selfplay_task533_step000196608.pt'
 STARTER_SHA256 = 'd06eb5a4df8e295eed11ae1d733c60099f2be23f4c895072a5f706526c323d35'
 SCREEN_MARGIN = 10
 CONFIRM_MARGIN = 6

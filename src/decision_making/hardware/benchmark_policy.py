@@ -1,3 +1,4 @@
+# AI attribution: generated with AI coding assistance (OpenAI Codex) and reviewed by the team. See ATTRIBUTION.md.
 """Motion-free NumPy actor benchmark. Compatible with Python 3.6 on Jetson."""
 import os
 

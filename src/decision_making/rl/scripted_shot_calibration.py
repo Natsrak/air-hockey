@@ -1,3 +1,4 @@
+# AI attribution: generated with AI coding assistance (OpenAI Codex) and reviewed by the team. See ATTRIBUTION.md.
 """Calibrate physical strokes and build disjoint, physics-verified shot suites."""
 
 from dataclasses import replace

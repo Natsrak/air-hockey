@@ -34,10 +34,10 @@ Then, from `src/` (same commands on macOS and Windows):
 
 ```sh
 # Watch two trained self-play policies play each other (drag the puck with the mouse; N = new rally)
-python -m decision_making.visualization.view_policy ../models/good/good_pt/CAMPAIGN_3/xy_selfplay_seed402_task185_step000262144.pt --self_play
+python -m decision_making.visualization.view_policy ../models/campaign_3/xy_selfplay185_task185_step000262144.pt --self_play
 
 # Grab and throw the puck at a trained policy with the mouse
-python -m decision_making.visualization.view_policy ../models/good/good_pt/CAMPAIGN_3/xy_selfplay_seed402_task185_step000262144.pt --interactive
+python -m decision_making.visualization.view_policy ../models/campaign_3/xy_selfplay185_task185_step000262144.pt --interactive
 
 # Train a small PPO interception policy from scratch, then evaluate it (run folder is printed at the start)
 python -m decision_making.rl.train_ppo --config decision_making/rl/configs/interception_1d_banks.json --device cpu
@@ -94,8 +94,8 @@ The project was evaluated at three levels: the learned policy in simulation, the
 
 | Person | Contributions |
 |---|---|
-| **Karstan Bock** | MuJoCo simulator and table model; RL environments, rewards and curricula; custom PPO actor-critic training; Duke cluster pipeline with Optuna sweeps; NumPy export and Jetson inference; deterministic controller; scoreboard firmware; stall rules and camera-loss recovery; the switch to uncompressed YUYV video; homing and limit-switch recovery (with Jack). |
-| **Jonah** | Interactive and self-play simulators; self-play and scripted-opponent training campaigns (Campaigns 1–5); the bank-shot model the deployed policy descends from. |
+| **Karstan Bock** | MuJoCo simulator and table model; RL environments, rewards and curricula; custom PPO actor-critic training; Duke cluster pipeline with Optuna sweeps; NumPy export and Jetson inference; deterministic controller; scoreboard firmware; stall rules and camera-loss recovery; the switch to uncompressed YUYV video; homing and limit-switch recovery (with Jack); fine-tuned the deployed policy (`rank01_task533_…_ft524000`) from Campaign 4's best model. |
+| **Jonah Wolf** | Interactive and self-play simulators; created training Campaigns 1–5, including Campaign 4's self-play model (task 533) that the deployed policy was fine-tuned from. |
 | **Patrick Zheng** | Gantry mechanics, CAD, electronics and PCB; original Pico firmware (dual-core step generation, JSON protocol, trajectory planner); motion tests and EMI diagnosis; co-designed the 8-input environment; touchscreen home screen; scoreboard state handling; lost-puck recovery loop; this repository's final organization. |
 | **Jack Kugler** | Vision pipeline and Jetson runtime; homing and limit-switch recovery (with Karstan); goal-mouth sweep; touchscreen re-home. |
 | **Chris Bingham** | Milled the backup PCB. |
@@ -109,8 +109,8 @@ The project was evaluated at three levels: the learned policy in simulation, the
 | [src/touchscreen/](src/touchscreen/) | Touchscreen app: model picker, score, benchmarks |
 | [src/benchmarking/](src/benchmarking/) | Hardware benchmarks K1–K6 |
 | [src/tools/](src/tools/) | Campaign automation and the training dashboard |
-| [models/](models/) | Trained policies (`.pt` checkpoints and `.npz` exports) |
+| [models/](models/) | Trained policies (`.pt` checkpoints and `.npz` exports): the best of each campaign in `campaign_0/`–`campaign_5/`, the rest in `other_runs/` |
 | [data/](data/) | Benchmark results, training campaign records, wall-bounce measurements |
-| [notebooks/](notebooks/) | Notebooks (see its README) |
+| [notebooks/](notebooks/) | Campaign 0 training-curve notebook |
 | [videos/](videos/) | Demo, walkthrough and hardware recordings |
 | [docs/](docs/) | Hardware, firmware and protocol references; [what was removed in the cleanup](docs/ARCHIVE.md) |

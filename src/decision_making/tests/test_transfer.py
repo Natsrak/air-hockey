@@ -1,3 +1,4 @@
+# AI attribution: generated with AI coding assistance (OpenAI Codex) and reviewed by the team. See ATTRIBUTION.md.
 """Semantic actor transfer, fresh training state and provenance across resumes."""
 import csv
 import hashlib

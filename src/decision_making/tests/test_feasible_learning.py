@@ -1,3 +1,4 @@
+# AI attribution: generated with AI coding assistance (OpenAI Codex) and reviewed by the team. See ATTRIBUTION.md.
 """Physical/accounting contracts and fail-closed supervised workflow tests."""
 import copy
 import pickle

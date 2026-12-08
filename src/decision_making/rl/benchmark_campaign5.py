@@ -1,3 +1,4 @@
+# AI attribution: generated with AI coding assistance (OpenAI Codex) and reviewed by the team. See ATTRIBUTION.md.
 """Compare physics backends on bounded Task 533 training phases."""
 import argparse
 from pathlib import Path

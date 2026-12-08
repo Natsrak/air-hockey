@@ -1,3 +1,4 @@
+# AI attribution: generated with AI coding assistance (OpenAI Codex) and reviewed by the team. See ATTRIBUTION.md.
 """Goal-bound releases and setup-to-shot rewards for Task 533 transfer."""
 
 import math

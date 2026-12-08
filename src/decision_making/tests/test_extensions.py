@@ -1,3 +1,4 @@
+# AI attribution: generated with AI coding assistance (OpenAI Codex) and reviewed by the team. See ATTRIBUTION.md.
 """Real resume, standalone import, and frozen pool handoff workflows."""
 import copy
 from pathlib import Path

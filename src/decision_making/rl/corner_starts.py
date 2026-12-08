@@ -1,3 +1,4 @@
+# AI attribution: generated with AI coding assistance (OpenAI Codex) and reviewed by the team. See ATTRIBUTION.md.
 """Task 185 starts in learner-relative coordinates, shared by PPO and the viewer."""
 import mujoco
 import numpy as np

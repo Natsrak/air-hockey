@@ -1,3 +1,4 @@
+# AI attribution: generated with AI coding assistance (OpenAI Codex) and reviewed by the team. See ATTRIBUTION.md.
 """NumPy-only interception policy and observation contract; Python 3.6 compatible."""
 import json
 import math

@@ -1,3 +1,4 @@
+# AI attribution: generated with AI coding assistance (OpenAI Codex) and reviewed by the team. See ATTRIBUTION.md.
 from copy import deepcopy
 import pytest
 from decision_making.cluster.serve_retention import changes, verify_final

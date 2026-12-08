@@ -1,3 +1,4 @@
+# AI attribution: generated with AI coding assistance (OpenAI Codex) and reviewed by the team. See ATTRIBUTION.md.
 """Paired PPO sweep for slow-feed first-contact return speed."""
 from argparse import ArgumentParser
 from copy import deepcopy
@@ -9,7 +10,7 @@ from .experiments import REPO, MODELS, checksum, code_fingerprint, initializatio
 
 
 WORKFLOW = 'first-contact-speed-sweep'
-PARENT = MODELS / 'good/good_pt/CAMPAIGN_1/xy_first_contact_placement_seed103.pt'
+PARENT = MODELS / 'campaign_1/xy_first_contact_placement_seed103.pt'
 PARENT_SHA256 = 'cdd182e70eafdfc293247035d081af79e464c985e421282a17283812e4fb1b2e'
 CONDITIONS = ('placement', 'placement_plus_speed')
 MIXTURE = dict(very_slow=.35, slow=.25, ordinary=.23, fast=.17)

@@ -1,34 +1,43 @@
 # Trained models
 
-Every policy here was trained by the team in the MuJoCo simulator (see [ATTRIBUTION.md](../ATTRIBUTION.md)). Each model comes in two formats:
+Every policy here was trained by the team in the MuJoCo simulator (see [ATTRIBUTION.md](../ATTRIBUTION.md)). Most models come in two formats, side by side:
 
 - **`.pt`:** a PyTorch checkpoint, with the actor, critic, optimizer state and the training config. Used for viewing, evaluation and further training.
 - **`.npz`:** the actor only, as NumPy arrays plus metadata (observation contract, action scaling, motion limits). The Jetson runs these with NumPy; it has no deep-learning framework. Made with `python -m decision_making.hardware.export_policy`.
 
-## Layout
+## Best model of each campaign
 
-| Folder | Contents |
-|---|---|
-| `good/good_pt/`, `good/good_npz/` | Selected candidates, grouped by training campaign |
-| `good_pt/INITIAL_JONAH/` | `xy_i05_seed202`, the Campaign 1 XY interception actor: the transfer starting point in the 8-input environment and the model used for the K3a timing test (`.npz` is in `good_npz/CAMPAIGN_1/`) |
-| `good/*/CAMPAIGN_1/` | XY interception and first-contact placement |
-| `good/*/CAMPAIGN_2/` | First-contact quality on slower feeds (seeds 401, 402) |
-| `good/*/CAMPAIGN_3/`, `CAMPAIGN_3.2/` | Two-mallet full-rally self-play, and its follow-up against frozen opponents |
-| `good/*/CAMPAIGN_4/self_play/` | Self-play with hit-speed and aim bonuses ([data/training/campaign4](../data/training/campaign4/README.md)) |
-| `good/*/CAMPAIGN_5/` | Self-play and bank-shot drill cycles ([data/training/campaign5](../data/training/campaign5/README.md)) |
-| `bad/` | Earlier and legacy exports (1D interception, return, match and velocity-action actors). Not recommended for play; the tests and guides use some of them as examples of older observation contracts. |
-| `validation.json` | A 100-shot simulated replay of the bundled 1D interception actor (100/100 contacts) |
+Each campaign started from the previous campaign's best model.
+
+| Folder | Campaign | Model |
+|---|---|---|
+| `campaign_0/` | XY vs. XY + velocity action-interface re-sweep (`xy_vs_xy_velocity_resweep_01`). Its result set the action space to an XY target only. | `xy_i05_seed202`: the starting point of every later campaign, and the model used for the K3a timing test |
+| `campaign_1/` | First-contact placement | `xy_first_contact_placement_seed103` |
+| `campaign_2/` | First-contact quality on slower feeds | `xy_campaign2_ppo00_original_reward_seed402` |
+| `campaign_3/` | Two-mallet full-rally self-play (this model is from the 3.2 follow-up against frozen opponents) | `xy_selfplay185_task185_step000262144` |
+| `campaign_4/` | Self-play with hit-speed and aim bonuses ([data/training/campaign4](../data/training/campaign4/README.md)) | `xy_campaign4_selfplay_task533_step000196608` |
+| `campaign_5/` | Self-play and bank-shot drill cycles ([data/training/campaign5](../data/training/campaign5/README.md)) | `xy_campaign5_banks_task386_cycle01_step000016384` |
+
+## Other runs
+
+`other_runs/` holds every other model:
+
+- `other_runs/campaign_N/` (including `campaign_3.2/`) holds that campaign's other candidates, keeping its `self_play/` and `fixed_episode/` arms. Some training scripts load these as parents or frozen opponents (for example Campaign 3.2 task 133).
+- `other_runs/campaign_0/xy_velocity_i25_seed202.npz` is the XY + velocity counterpart from the Campaign 0 comparison.
+- `other_runs/misc/` holds earlier and legacy exports (1D interception, return, match actors). They aren't recommended for play; the tests and guides use some of them as examples of older observation contracts.
+
+`validation.json` is a 100-shot simulated replay of the 1D interception actor `other_runs/misc/interception_1d_banks.npz` (100/100 contacts).
 
 ## Use
 
 From `src/` (same on macOS and Windows):
 
 ```sh
-python -m decision_making.visualization.view_policy ../models/good/good_pt/CAMPAIGN_3/xy_selfplay_seed402_task185_step000262144.pt --self_play
+python -m decision_making.visualization.view_policy ../models/campaign_3/xy_selfplay185_task185_step000262144.pt --self_play
 ```
 
 To put a model on the robot, copy the `.npz` to `~/models` on the Jetson and pick it on the touchscreen ([src/refactor/README.md](../src/refactor/README.md)).
 
 ## Not in this folder
 
-The model last selected for play on the table, `rank01_task533_full_rail_speed_cap6_seed523000_ft524000.npz`, lives on the Jetson and in the training campaign outputs, not here. It descends from Campaign 4 task 533 (`good/*/CAMPAIGN_4/self_play/xy_campaign4_selfplay_task533_step000196608`), through a forward-speed reward-cap sweep and a full-rail bank-defense fine-tune.
+The model last selected for play on the table, `rank01_task533_full_rail_speed_cap6_seed523000_ft524000.npz`, is on the Jetson and in the cluster's campaign outputs, but not yet in this repo. Karstan fine-tuned it from the Campaign 4 best model (`campaign_4/xy_campaign4_selfplay_task533_step000196608`), through a forward-speed reward-cap sweep and a full-rail bank-defense fine-tune. When it's copied in, it belongs in `campaign_4/`.

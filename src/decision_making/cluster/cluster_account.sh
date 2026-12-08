@@ -1,3 +1,4 @@
+# AI attribution: generated with AI coding assistance (OpenAI Codex) and reviewed by the team. See ATTRIBUTION.md.
 # Shared Duke account settings for Bash cluster launchers.
 cluster_account() {
     local netid="${1:-}"

@@ -1,3 +1,4 @@
+# AI attribution: generated with AI coding assistance (OpenAI Codex) and reviewed by the team. See ATTRIBUTION.md.
 """Replay the corrected refire finalists on a frozen suite of mirrored openings."""
 from __future__ import annotations
 

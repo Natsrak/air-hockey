@@ -1,3 +1,4 @@
+# AI attribution: generated with AI coding assistance (OpenAI Codex) and reviewed by the team. See ATTRIBUTION.md.
 """Fixed-feed training rules and the shared Campaign 4 evaluation score."""
 import numpy as np
 import pytest

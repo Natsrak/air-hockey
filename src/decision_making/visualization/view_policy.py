@@ -1,3 +1,4 @@
+# AI attribution: generated with AI coding assistance (OpenAI Codex) and reviewed by the team. See ATTRIBUTION.md.
 """Watch a saved PPO policy in the environment recorded in its checkpoint.
 
 macOS: .venv/bin/mjpython -m decision_making.visualization.view_policy RUN_OR_PT

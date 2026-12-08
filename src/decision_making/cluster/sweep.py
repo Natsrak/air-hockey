@@ -1,3 +1,4 @@
+# AI attribution: generated with AI coding assistance (OpenAI Codex) and reviewed by the team. See ATTRIBUTION.md.
 """Persistent Optuna workers around the existing PPO command; run from repo root."""
 from __future__ import annotations
 

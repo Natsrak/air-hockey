@@ -1,3 +1,4 @@
+# AI attribution: generated with AI coding assistance (OpenAI Codex) and reviewed by the team. See ATTRIBUTION.md.
 """Regenerate only rail/corner/nub geometry; retain all other XML settings.
 
 Run from any directory: python /path/to/decision_making/physics/generate_geometry.py

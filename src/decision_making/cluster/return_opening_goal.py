@@ -1,3 +1,4 @@
+# AI attribution: generated with AI coding assistance (OpenAI Codex) and reviewed by the team. See ATTRIBUTION.md.
 """Matched transfer experiment for scoring before the first refire."""
 from __future__ import annotations
 

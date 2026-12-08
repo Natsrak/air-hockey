@@ -1,3 +1,4 @@
+# AI attribution: generated with AI coding assistance (OpenAI Codex) and reviewed by the team. See ATTRIBUTION.md.
 """Training helper contracts; train() deliberately remains an exercise."""
 import copy
 import json

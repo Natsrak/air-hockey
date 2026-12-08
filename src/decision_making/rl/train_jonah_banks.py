@@ -1,3 +1,4 @@
+# AI attribution: generated with AI coding assistance (OpenAI Codex) and reviewed by the team. See ATTRIBUTION.md.
 """Campaign 4 actor transfer against increasingly fast human-style bank shots."""
 
 import argparse

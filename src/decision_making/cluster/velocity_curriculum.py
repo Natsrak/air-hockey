@@ -1,3 +1,4 @@
+# AI attribution: generated with AI coding assistance (OpenAI Codex) and reviewed by the team. See ATTRIBUTION.md.
 """Generate an independent compact XY/arrival-velocity campaign."""
 import argparse
 import copy

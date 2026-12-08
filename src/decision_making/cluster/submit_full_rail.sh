@@ -1,4 +1,5 @@
 #!/bin/bash
+# AI attribution: generated with AI coding assistance (OpenAI Codex) and reviewed by the team. See ATTRIBUTION.md.
 # Run calibration and a smoke test before dispatching the full training array.
 set -euo pipefail
 action=${1:?Expected pilot or train}

@@ -1,3 +1,4 @@
+# AI attribution: generated with AI coding assistance (OpenAI Codex) and reviewed by the team. See ATTRIBUTION.md.
 from collections import Counter
 
 import numpy as np
@@ -7,12 +8,12 @@ from decision_making.rl.evaluate import load_agent
 from decision_making.rl.full_rail_curriculum import FullRailCurriculumEnv
 from decision_making.rl.scripted_curriculum import SHOTS, ShotFlight, Stroke
 from decision_making.rl.scripted_shot_calibration import simulate_opening
-from decision_making.rl.train_self_play import GOOD_PT
+from decision_making.rl.train_self_play import TASK133_PATH
 
 
 @pytest.fixture
 def policy():
-    return load_agent(GOOD_PT / 'CAMPAIGN_3.2/xy_selfplay185_task133_step000262144.pt')
+    return load_agent(TASK133_PATH)
 
 
 @pytest.mark.parametrize('far', (False, True))

@@ -1,4 +1,5 @@
 #!/bin/bash
+# AI attribution: generated with AI coding assistance (OpenAI Codex) and reviewed by the team. See ATTRIBUTION.md.
 # Run from the isolated checkout after the 300-match diagnosis and prepare.
 set -euo pipefail
 root="${1:?Study directory required}"

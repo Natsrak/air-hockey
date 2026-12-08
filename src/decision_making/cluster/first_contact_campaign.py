@@ -1,3 +1,4 @@
+# AI attribution: generated with AI coding assistance (OpenAI Codex) and reviewed by the team. See ATTRIBUTION.md.
 """Staged first-contact placement fine-tuning from the frozen XY actor."""
 from __future__ import annotations
 

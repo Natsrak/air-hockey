@@ -1,3 +1,4 @@
+# AI attribution: generated with AI coding assistance (OpenAI Codex) and reviewed by the team. See ATTRIBUTION.md.
 """Run the two-parent scripted-opponent campaign, one CLI stage task at a time."""
 
 import argparse
@@ -22,7 +23,8 @@ from .train_self_play import RECIPES
 
 
 PARENT_IDS = (133, 185)
-PARENT_DIR = MODELS / 'good/good_pt/CAMPAIGN_3.2'
+PARENT_PATHS = {133: MODELS / 'other_runs/campaign_3.2/xy_selfplay185_task133_step000262144.pt',
+                185: MODELS / 'campaign_3/xy_selfplay185_task185_step000262144.pt'}
 CELLS = tuple((phase, shot) for phase, mixture in enumerate(MIXTURES)
               for shot, probability in zip(SHOTS, mixture) if probability)
 DRILL_CELLS = tuple(product(('development', 'held_out'), (False, True), SHOTS[1:]))
@@ -36,7 +38,7 @@ STAGES = ('prepare', 'pilot', 'feeds', 'freeze', 'baseline', 'screen', 'select',
 
 
 def parent_path(parent):
-    return PARENT_DIR / f'xy_selfplay185_task{parent}_step000262144.pt'
+    return PARENT_PATHS[parent]
 
 
 def report_path(root, stage, task):

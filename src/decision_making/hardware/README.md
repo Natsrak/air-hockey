@@ -19,7 +19,7 @@ Powered telemetry is checked against the running firmware's workspace with
 the trained target rectangle alone no longer aborts physical execution.
 Full planned paths, including braking, must remain inside the firmware workspace.
 
-`models/bad/new_d3w128_interception.npz` has explicit deployment overrides of
+`models/other_runs/misc/new_d3w128_interception.npz` has explicit deployment overrides of
 11 m/s² per motor and X, and 7 m/s² Y. Its actor weights and trained target
 bounds are unchanged. The artifact records original training accelerations
 (7/7/7) in `deployment_override_provenance`; these overrides change execution
@@ -32,7 +32,7 @@ To run a policy on the robot, use the Jetson runtime in [src/refactor/README.md]
 
 ## Bundled legacy model
 
-**The bundled `models/bad/interception_1d_banks.npz` is a legacy version-1 actor and
+**The bundled `models/other_runs/misc/interception_1d_banks.npz` is a legacy version-1 actor and
 is rejected by the current runner. Retrain with the version-3 configs and export
 a new artifact before running it.** Its historical source was (local run output,
 not in git):

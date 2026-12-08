@@ -1,3 +1,4 @@
+# AI attribution: generated with AI coding assistance (OpenAI Codex) and reviewed by the team. See ATTRIBUTION.md.
 """Single-owner serial loop for repeated targets; no simulation dependencies."""
 import json
 import math

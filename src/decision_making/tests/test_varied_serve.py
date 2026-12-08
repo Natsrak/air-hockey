@@ -1,3 +1,4 @@
+# AI attribution: generated with AI coding assistance (OpenAI Codex) and reviewed by the team. See ATTRIBUTION.md.
 import numpy as np
 
 from decision_making.cluster.varied_serve import contact_delta

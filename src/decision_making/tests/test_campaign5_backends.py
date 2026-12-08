@@ -1,3 +1,4 @@
+# AI attribution: generated with AI coding assistance (OpenAI Codex) and reviewed by the team. See ATTRIBUTION.md.
 """Exercise the shared collector and optional MJX backend using real game states."""
 from functools import partial
 

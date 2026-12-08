@@ -1,3 +1,4 @@
+# AI attribution: generated with AI coding assistance (OpenAI Codex) and reviewed by the team. See ATTRIBUTION.md.
 """Calibrate, train and compare four Task 533 descendants on full-rail banks."""
 
 import argparse

@@ -1,3 +1,4 @@
+# AI attribution: generated with AI coding assistance (OpenAI Codex) and reviewed by the team. See ATTRIBUTION.md.
 """Replay the frozen refire shortlist and rank opening scoring under a rejection limit."""
 from __future__ import annotations
 

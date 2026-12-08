@@ -1,3 +1,4 @@
+# AI attribution: generated with AI coding assistance (OpenAI Codex) and reviewed by the team. See ATTRIBUTION.md.
 import pytest
 from decision_making.cluster.timed_curriculum import generate
 from decision_making.cluster.experiments import read

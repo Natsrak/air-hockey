@@ -1,3 +1,4 @@
+# AI attribution: generated with AI coding assistance (OpenAI Codex) and reviewed by the team. See ATTRIBUTION.md.
 """Paired scratch/transfer and defense-mode campaign for patricks_env."""
 import argparse
 from copy import deepcopy

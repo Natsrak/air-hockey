@@ -1,3 +1,4 @@
+# AI attribution: generated with AI coding assistance (OpenAI Codex) and reviewed by the team. See ATTRIBUTION.md.
 """Training-only reset distributions, indexed by aggregate transition count."""
 import copy
 import math

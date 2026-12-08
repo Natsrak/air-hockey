@@ -1,3 +1,4 @@
+# AI attribution: generated with AI coding assistance (OpenAI Codex) and reviewed by the team. See ATTRIBUTION.md.
 """Immutable extension campaigns and explicit imports of trusted artifacts."""
 from __future__ import annotations
 

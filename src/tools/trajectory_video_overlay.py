@@ -1,3 +1,4 @@
+# AI attribution: generated with AI coding assistance (OpenAI Codex) and reviewed by the team. See ATTRIBUTION.md.
 """Project trajectory comparisons onto the corresponding raw rink frames."""
 from bisect import bisect_right
 from collections import defaultdict, namedtuple

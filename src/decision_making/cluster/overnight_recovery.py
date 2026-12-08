@@ -1,3 +1,4 @@
+# AI attribution: generated with AI coding assistance (OpenAI Codex) and reviewed by the team. See ATTRIBUTION.md.
 """Prepare corrected overnight experiments; submission remains controller-owned."""
 import copy
 from pathlib import Path

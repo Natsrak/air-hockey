@@ -1,3 +1,4 @@
+# AI attribution: generated with AI coding assistance (OpenAI Codex) and reviewed by the team. See ATTRIBUTION.md.
 """Frozen scratch search and paired interception-to-return transfer."""
 import argparse
 from contextlib import ExitStack, closing

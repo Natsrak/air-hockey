@@ -1,3 +1,4 @@
+# AI attribution: generated with AI coding assistance (OpenAI Codex) and reviewed by the team. See ATTRIBUTION.md.
 """Small MuJoCo physics wrapper for the 2-D air-hockey model.
 
 All positions are in metres, velocities in metres/second, and time in seconds.

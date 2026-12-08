@@ -1,3 +1,4 @@
+# AI attribution: generated with AI coding assistance (OpenAI Codex) and reviewed by the team. See ATTRIBUTION.md.
 """Staged human-opponent pilot, transfer sweep, and held-out evaluation."""
 
 import argparse

@@ -1,3 +1,4 @@
+# AI attribution: generated with AI coding assistance (OpenAI Codex) and reviewed by the team. See ATTRIBUTION.md.
 """Hardware-free workspace adaptation checks (unittest, NumPy only)."""
 import unittest
 from decision_making.hardware.workspace import runtime_limits, constrain_target
@@ -36,7 +37,7 @@ class WorkspaceClampTests(unittest.TestCase):
             constrain_target([.3, float('nan')], self.model)
 
     def test_bundled_actor_mapping_preserved(self):
-        path = Path(__file__).resolve().parents[3]/'models/bad/interception_2d_slow.npz'
+        path = Path(__file__).resolve().parents[3]/'models/other_runs/misc/interception_2d_slow.npz'
         policy = Policy(path)
         before = policy.target([0., -1.])
         limits = runtime_limits(policy.meta, self.hardware, True)

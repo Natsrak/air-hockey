@@ -1,3 +1,4 @@
+# AI attribution: generated with AI coding assistance (OpenAI Codex) and reviewed by the team. See ATTRIBUTION.md.
 """Repeat a frozen incoming-shot campaign with one reward term changed."""
 from itertools import product
 from pathlib import Path

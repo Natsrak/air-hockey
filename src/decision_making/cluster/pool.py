@@ -1,3 +1,4 @@
+# AI attribution: generated with AI coding assistance (OpenAI Codex) and reviewed by the team. See ATTRIBUTION.md.
 """Common-suite evaluation and empirical near-optimal policy pool selection."""
 from __future__ import annotations
 

@@ -1,3 +1,4 @@
+# Attribution: hand-written by Karstan Bock, with guidance from AI assistants. See ATTRIBUTION.md.
 """Exercise 2: recent trajectories, replacing the DQN replay buffer.
 
 Preserve collection order until computing GAE. Shuffle only for minibatches.

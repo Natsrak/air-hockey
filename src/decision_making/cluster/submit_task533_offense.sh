@@ -1,4 +1,5 @@
 #!/bin/bash
+# AI attribution: generated with AI coding assistance (OpenAI Codex) and reviewed by the team. See ATTRIBUTION.md.
 # Submit the matched Task 533 offense pilot from the isolated checkout.
 set -euo pipefail
 output=$(realpath -m "${1:?Specify a new run output directory}")

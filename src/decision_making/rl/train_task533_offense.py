@@ -1,3 +1,4 @@
+# AI attribution: generated with AI coding assistance (OpenAI Codex) and reviewed by the team. See ATTRIBUTION.md.
 """Run the matched Task 533 offense pilot and evaluate every trained checkpoint."""
 
 import argparse

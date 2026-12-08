@@ -1,3 +1,4 @@
+# AI attribution: generated with AI coding assistance (OpenAI Codex) and reviewed by the team. See ATTRIBUTION.md.
 """Camera-like opponent observations. Independent RNG avoids changing serve sampling."""
 import copy
 import numpy as np

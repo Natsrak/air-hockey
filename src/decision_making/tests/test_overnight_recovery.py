@@ -1,3 +1,4 @@
+# AI attribution: generated with AI coding assistance (OpenAI Codex) and reviewed by the team. See ATTRIBUTION.md.
 import copy
 import pytest
 from decision_making.cluster.campaign import build_tasks, submission_command

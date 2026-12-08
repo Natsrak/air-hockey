@@ -1,3 +1,4 @@
+# AI attribution: generated with AI coding assistance (OpenAI Codex) and reviewed by the team. See ATTRIBUTION.md.
 """Sweep the original forward-velocity reward cap from Task 533 seed 522002."""
 
 import argparse

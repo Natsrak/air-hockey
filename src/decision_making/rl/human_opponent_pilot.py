@@ -1,3 +1,4 @@
+# AI attribution: generated with AI coding assistance (OpenAI Codex) and reviewed by the team. See ATTRIBUTION.md.
 """Calibrate and verify goal-directed shooting for the human opponent sweep."""
 
 from dataclasses import replace

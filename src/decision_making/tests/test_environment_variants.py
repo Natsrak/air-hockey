@@ -1,3 +1,4 @@
+# AI attribution: generated with AI coding assistance (OpenAI Codex) and reviewed by the team. See ATTRIBUTION.md.
 """Isolation, control, contact and contract checks across the three stages."""
 from pathlib import Path
 import sys

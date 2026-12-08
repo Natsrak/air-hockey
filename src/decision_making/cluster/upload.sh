@@ -1,4 +1,5 @@
 #!/bin/bash
+# AI attribution: generated with AI coding assistance (OpenAI Codex) and reviewed by the team. See ATTRIBUTION.md.
 # Usage: bash decision_making/cluster/upload.sh user@login-host /absolute/remote/ECE459 [--dry-run]
 set -euo pipefail
 [[ $# -ge 2 && $# -le 3 ]] || { echo "Usage: $0 USER@HOST /absolute/remote/ECE459 [--dry-run]" >&2; exit 2; }

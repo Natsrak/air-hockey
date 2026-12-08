@@ -1,3 +1,4 @@
+# AI attribution: generated with AI coding assistance (OpenAI Codex) and reviewed by the team. See ATTRIBUTION.md.
 """Coupled motor limits, preemption, and firmware parity for robot XY motion."""
 from pathlib import Path
 import shutil

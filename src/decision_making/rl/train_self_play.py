@@ -1,3 +1,4 @@
+# AI attribution: generated with AI coding assistance (OpenAI Codex) and reviewed by the team. See ATTRIBUTION.md.
 """Train and rank full-rally PPO sweeps without submitting jobs."""
 import argparse
 from collections.abc import Sequence
@@ -42,11 +43,13 @@ SLOW_BANDS = ('very_slow', 'slow')
 GUARDRAIL = .95
 
 
-GOOD_PT = MODELS / 'good/good_pt'
+# Each campaign's best model is in models/campaign_N/; the rest are in models/other_runs/campaign_N/.
+CAMPAIGN2_PATHS = {401: MODELS / 'other_runs/campaign_2/xy_campaign2_ppo00_original_reward_seed401.pt',
+                   402: MODELS / 'campaign_2/xy_campaign2_ppo00_original_reward_seed402.pt'}
 TASK185_SHA256 = '905c7d1ed9ba7507e558d20c2726aa54e676ef965ca16d7d45c597ab63d53e0c'
-TASK185_PATH = GOOD_PT / 'CAMPAIGN_3/xy_selfplay_seed402_task185_step000262144.pt'
+TASK185_PATH = MODELS / 'other_runs/campaign_3/xy_selfplay_seed402_task185_step000262144.pt'
 TASK133_SHA256 = '9b3138029645dba7712eded46ceb76741aa3f83e2b747c9d9bd0addd084f7fc1'
-TASK133_PATH = GOOD_PT / 'CAMPAIGN_3.2/xy_selfplay185_task133_step000262144.pt'
+TASK133_PATH = MODELS / 'other_runs/campaign_3.2/xy_selfplay185_task133_step000262144.pt'
 TASK185_TASKS = tuple(dict(task=i, opponent=185, recipe=recipe, seed=seed)
                       for i, (recipe, seed) in enumerate(product(range(len(RECIPES)), range(460_001, 460_025))))
 
@@ -109,7 +112,7 @@ def parent_path(seed):
     elif seed == 185:
         path, expected = TASK185_PATH, TASK185_SHA256
     else:
-        path = GOOD_PT / f'CAMPAIGN_2/xy_campaign2_ppo00_original_reward_seed{seed}.pt'
+        path = CAMPAIGN2_PATHS[seed]
         expected = PARENTS[seed]
     if checksum(path) != expected:
         raise ValueError(f'Parent {seed} checkpoint checksum changed')

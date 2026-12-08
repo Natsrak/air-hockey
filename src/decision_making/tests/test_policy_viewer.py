@@ -1,3 +1,4 @@
+# AI attribution: generated with AI coding assistance (OpenAI Codex) and reviewed by the team. See ATTRIBUTION.md.
 """Checkpoint/environment compatibility and playback without opening a GUI."""
 from pathlib import Path
 from queue import SimpleQueue

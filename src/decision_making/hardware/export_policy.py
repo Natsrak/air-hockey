@@ -1,3 +1,4 @@
+# AI attribution: generated with AI coding assistance (OpenAI Codex) and reviewed by the team. See ATTRIBUTION.md.
 """Export a trusted project checkpoint to a NumPy-only hardware artifact."""
 import argparse
 import hashlib

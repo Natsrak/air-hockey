@@ -1,3 +1,4 @@
+# AI attribution: generated with AI coding assistance (OpenAI Codex) and reviewed by the team. See ATTRIBUTION.md.
 """Spawned rollout workers; inference and optimizer remain in the parent."""
 import multiprocessing as mp
 import traceback

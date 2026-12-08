@@ -1,3 +1,4 @@
+# Attribution: hand-written by Karstan Bock, with guidance from AI assistants. See ATTRIBUTION.md.
 """Exercise 1: neural networks (the equivalent of your homework's NeuralNet).
 
 This module defines computation only: no environment creation or training loop.

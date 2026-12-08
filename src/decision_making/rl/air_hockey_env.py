@@ -1,3 +1,4 @@
+# AI attribution: generated with AI coding assistance (OpenAI Codex) and reviewed by the team. See ATTRIBUTION.md.
 """Two-mallet match with simultaneous world-frame position-target actions.
 
 Joint action order: robot x,y, opponent x,y. Scalar reward is robot-perspective;

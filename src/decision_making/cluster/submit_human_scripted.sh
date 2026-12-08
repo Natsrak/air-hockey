@@ -1,4 +1,5 @@
 #!/bin/bash
+# AI attribution: generated with AI coding assistance (OpenAI Codex) and reviewed by the team. See ATTRIBUTION.md.
 # Submit the pilot first. Submit training only after the frozen pilot passes.
 set -euo pipefail
 stage=${1:?Usage: submit_human_scripted.sh pilot OUTPUT INPUTS, dispatch OUTPUT, or train OUTPUT}

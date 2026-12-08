@@ -75,7 +75,7 @@ Windows-specific limits are listed in [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.m
 From `src/` (same command on macOS and Windows):
 
 ```sh
-python -m decision_making.visualization.view_policy ../models/good/good_pt/CAMPAIGN_3/xy_selfplay_seed402_task185_step000262144.pt --self_play
+python -m decision_making.visualization.view_policy ../models/campaign_3/xy_selfplay185_task185_step000262144.pt --self_play
 ```
 
 A window opens with two frozen policies playing each other. Drag the puck with the mouse; press **N** for a new rally.

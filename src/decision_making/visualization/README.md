@@ -40,7 +40,7 @@ only the variable assignment differs.
 macOS:
 
 ```sh
-MODEL=../models/good/good_pt/CAMPAIGN_3/xy_selfplay_seed402_task185_step000262144.pt
+MODEL=../models/campaign_3/xy_selfplay185_task185_step000262144.pt
 python -m decision_making.visualization.view_policy "$MODEL" --interactive_mallet
 python -m decision_making.visualization.view_policy "$MODEL" --self_play
 python -m decision_making.visualization.view_policy "$MODEL" --self_play --opponent OTHER_CHECKPOINT
@@ -50,7 +50,7 @@ python -m decision_making.visualization.view_policy --self_play_opponent "$MODEL
 Windows (PowerShell):
 
 ```powershell
-$MODEL = '../models/good/good_pt/CAMPAIGN_3/xy_selfplay_seed402_task185_step000262144.pt'
+$MODEL = '../models/campaign_3/xy_selfplay185_task185_step000262144.pt'
 python -m decision_making.visualization.view_policy "$MODEL" --interactive_mallet
 python -m decision_making.visualization.view_policy "$MODEL" --self_play
 python -m decision_making.visualization.view_policy "$MODEL" --self_play --opponent OTHER_CHECKPOINT

@@ -1,4 +1,5 @@
 #!/bin/bash
+# AI attribution: generated with AI coding assistance (OpenAI Codex) and reviewed by the team. See ATTRIBUTION.md.
 # Prepare a NEW remote checkout and all four workflows; never submits jobs.
 set -euo pipefail
 usage() {

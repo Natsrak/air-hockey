@@ -1,3 +1,4 @@
+# AI attribution: generated with AI coding assistance (OpenAI Codex) and reviewed by the team. See ATTRIBUTION.md.
 """Local-first, gated teacher qualification and demonstration collection.
 
 No SSH, Slurm, uploads, or hardware operations. Outputs are immutable directories.

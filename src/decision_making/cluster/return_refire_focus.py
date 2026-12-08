@@ -1,3 +1,4 @@
+# AI attribution: generated with AI coding assistance (OpenAI Codex) and reviewed by the team. See ATTRIBUTION.md.
 """Matched refire fine-tuning on weak opening shots for the corrected :27 actor."""
 from __future__ import annotations
 

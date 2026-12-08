@@ -1,3 +1,4 @@
+# AI attribution: generated with AI coding assistance (OpenAI Codex) and reviewed by the team. See ATTRIBUTION.md.
 """Tiny real PPO sweeps: persistence, isolation, export, and invalid results."""
 import csv
 import json

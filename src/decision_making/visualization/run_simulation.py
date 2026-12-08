@@ -1,3 +1,4 @@
+# AI attribution: generated with AI coding assistance (OpenAI Codex) and reviewed by the team. See ATTRIBUTION.md.
 """Watch the raw table physics (no policy) in the shared viewer theme.
 
 Run from src/:

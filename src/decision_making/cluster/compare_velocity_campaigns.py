@@ -1,3 +1,4 @@
+# AI attribution: generated with AI coding assistance (OpenAI Codex) and reviewed by the team. See ATTRIBUTION.md.
 """Evaluate frozen velocity-v2 campaign pools on a fresh common suite."""
 import argparse
 import copy

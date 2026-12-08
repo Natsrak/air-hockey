@@ -1,3 +1,4 @@
+# AI attribution: generated with AI coding assistance (OpenAI Codex) and reviewed by the team. See ATTRIBUTION.md.
 """Matched defender-speed evaluation and paired PPO continuations."""
 import argparse
 from concurrent.futures import ProcessPoolExecutor

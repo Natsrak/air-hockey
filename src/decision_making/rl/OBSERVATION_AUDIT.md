@@ -97,7 +97,7 @@ Interception configs retain `interface_version: 3` with eight inputs. Return
 requires `interface_version: 4` with twelve inputs. Legacy version-1/version-2
 checkpoints and version-3 return checkpoints are rejected; retrain rather than
 relabeling versions. Hardware artifacts still require `interception_1d_v3`.
-The bundled `models/bad/interception_1d_banks.npz` (top-level `models/`) and its validation results
+The bundled `models/other_runs/misc/interception_1d_banks.npz` (top-level `models/`) and its validation results
 remain untouched historical artifacts and cannot run under the sensor contract.
 XY interception-to-return transfer maps the eight common inputs and initializes
 the four additional goal-input columns to zero, preserving initial actor outputs.

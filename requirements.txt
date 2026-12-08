@@ -12,3 +12,4 @@ opencv-python>=4.8   # benchmark capture and vision tests
 pyserial>=3.5        # USB serial to the Pico
 pytest>=7
 plotly>=5,<7         # optional: campaign dashboard (src/tools/campaign_dashboard)
+notebook>=7          # optional: opens notebooks/

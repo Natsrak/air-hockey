@@ -1,3 +1,4 @@
+# AI attribution: generated with AI coding assistance (OpenAI Codex) and reviewed by the team. See ATTRIBUTION.md.
 """Gated, paired rejection-penalty comparison in a fresh isolated checkout."""
 from __future__ import annotations
 import argparse

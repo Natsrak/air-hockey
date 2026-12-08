@@ -1,4 +1,5 @@
 #!/bin/bash
+# AI attribution: generated with AI coding assistance (OpenAI Codex) and reviewed by the team. See ATTRIBUTION.md.
 #SBATCH --job-name=hockey-campaign
 #SBATCH --partition=compsci
 #SBATCH --output=campaign_%A_%a.out

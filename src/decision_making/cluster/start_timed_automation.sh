@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# AI attribution: generated with AI coding assistance (OpenAI Codex) and reviewed by the team. See ATTRIBUTION.md.
 # Run on the cluster after setup_hardware.sh ... --reuse-resources.
 set -euo pipefail
 repo="$(cd "$(dirname "$0")/../.." && pwd)"

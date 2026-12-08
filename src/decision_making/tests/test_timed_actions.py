@@ -1,3 +1,4 @@
+# AI attribution: generated with AI coding assistance (OpenAI Codex) and reviewed by the team. See ATTRIBUTION.md.
 """Version-6 motion, full training/export path, and matched campaign contracts."""
 import copy
 import json

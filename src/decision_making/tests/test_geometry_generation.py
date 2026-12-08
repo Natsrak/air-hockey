@@ -1,3 +1,4 @@
+# AI attribution: generated with AI coding assistance (OpenAI Codex) and reviewed by the team. See ATTRIBUTION.md.
 """Check regeneration, measurement changes, and preservation of physics settings."""
 import json
 from pathlib import Path

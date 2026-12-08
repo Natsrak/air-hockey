@@ -1,3 +1,4 @@
+# AI attribution: generated with AI coding assistance (OpenAI Codex) and reviewed by the team. See ATTRIBUTION.md.
 """Physics-only smoke tests; no Gymnasium or RL imports required."""
 from pathlib import Path
 import sys

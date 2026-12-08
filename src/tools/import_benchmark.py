@@ -1,3 +1,4 @@
+# AI attribution: generated with AI coding assistance (OpenAI Codex) and reviewed by the team. See ATTRIBUTION.md.
 """Download a Jetson benchmark and export a QuickTime video and PPO episodes."""
 import argparse
 from bisect import bisect_right

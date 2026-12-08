@@ -1,3 +1,4 @@
+# AI attribution: generated with AI coding assistance (OpenAI Codex) and reviewed by the team. See ATTRIBUTION.md.
 """Exercise shared physics, mirrored observations, and both pointer targets."""
 
 import numpy as np

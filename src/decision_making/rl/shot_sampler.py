@@ -1,3 +1,4 @@
+# AI attribution: generated with AI coding assistance (OpenAI Codex) and reviewed by the team. See ATTRIBUTION.md.
 """Seeded shot proposals, classified by an isolated rollout of actual rail physics."""
 import mujoco
 import numpy as np

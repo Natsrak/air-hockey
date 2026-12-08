@@ -70,14 +70,14 @@ macOS (Terminal):
 cd "$HOME/Documents/Cool Projects/ECE459/src" &&
 export PYTHONPYCACHEPREFIX=/private/tmp/ece459-fresh-viewer-cache &&
 PYTHON="$HOME/Library/Application Support/ECE459/viewer-venv/bin/python" &&
-MODEL="../models/good/good_pt/CAMPAIGN_4/self_play/xy_campaign4_selfplay_task533_step000196608.pt" &&
+MODEL="../models/campaign_4/xy_campaign4_selfplay_task533_step000196608.pt" &&
 "$PYTHON" -u -m decision_making.visualization.view_policy "$MODEL" --campaign5-feed banks
 ```
 
 Windows (PowerShell, with the virtual environment from [SETUP.md](../../../SETUP.md) active):
 
 ```powershell
-$MODEL = "../models/good/good_pt/CAMPAIGN_4/self_play/xy_campaign4_selfplay_task533_step000196608.pt"
+$MODEL = "../models/campaign_4/xy_campaign4_selfplay_task533_step000196608.pt"
 python -u -m decision_making.visualization.view_policy $MODEL --campaign5-feed banks
 ```
 
@@ -273,22 +273,20 @@ Task 10134 (recipe 6) led that snapshot on goal differential, task 533 (recipe 5
 
 ## Checkpoint paths and simulator
 
-Under `models/good/`, the two format folders are `good_pt/` and `good_npz/`. Use the PT files in MuJoCo. The NPZ files are equivalent actor exports for hardware. The Campaign 4 exports were checksum-verified and passed action parity checks.
+Each campaign's best model is in `models/campaign_N/`; the rest are in `models/other_runs/campaign_N/` (see [models/README.md](../../../models/README.md)). Both formats sit side by side. Use the PT files in MuJoCo. The NPZ files are equivalent actor exports for hardware. The Campaign 4 exports were checksum-verified and passed action parity checks.
 
-| Model | Path relative to `good_pt/` |
+| Model | Path relative to `models/` |
 | --- | --- |
-| Campaign 2 seed 401 | `CAMPAIGN_2/xy_campaign2_ppo00_original_reward_seed401.pt` |
-| Campaign 2 seed 402 | `CAMPAIGN_2/xy_campaign2_ppo00_original_reward_seed402.pt` |
-| Campaign 3 task 047 | `CAMPAIGN_3/xy_selfplay_seed402_task047_step000196608.pt` |
-| Campaign 3 task 134 | `CAMPAIGN_3/xy_selfplay_seed402_task134_step000065536.pt` |
-| Campaign 3 task 185 | `CAMPAIGN_3/xy_selfplay_seed402_task185_step000262144.pt` |
-| Frozen Campaign 3.2 task 133 | `CAMPAIGN_3.2/xy_selfplay185_task133_step000262144.pt` |
-| Campaign 3.2 task 185 | `CAMPAIGN_3.2/xy_selfplay185_task185_step000262144.pt` |
-| Campaign 4 self-play task 10134 | `CAMPAIGN_4/self_play/xy_campaign4_selfplay_task10134_step000262144.pt` |
-| Campaign 4 self-play task 533 | `CAMPAIGN_4/self_play/xy_campaign4_selfplay_task533_step000196608.pt` |
-| Campaign 4 self-play task 6909 | `CAMPAIGN_4/self_play/xy_campaign4_selfplay_task6909_step000262144.pt` |
-
-There are `CAMPAIGN_4/fixed_episode/` folders under both formats. They were empty at the handoff. Verify their contents and both arrays’ results before finalizing an entrant list.
+| Campaign 2 seed 401 | `other_runs/campaign_2/xy_campaign2_ppo00_original_reward_seed401.pt` |
+| Campaign 2 seed 402 | `campaign_2/xy_campaign2_ppo00_original_reward_seed402.pt` |
+| Campaign 3 task 047 | `other_runs/campaign_3/xy_selfplay_seed402_task047_step000196608.pt` |
+| Campaign 3 task 134 | `other_runs/campaign_3/xy_selfplay_seed402_task134_step000065536.pt` |
+| Campaign 3 task 185 | `other_runs/campaign_3/xy_selfplay_seed402_task185_step000262144.pt` |
+| Frozen Campaign 3.2 task 133 | `other_runs/campaign_3.2/xy_selfplay185_task133_step000262144.pt` |
+| Campaign 3.2 task 185 | `campaign_3/xy_selfplay185_task185_step000262144.pt` |
+| Campaign 4 self-play task 10134 | `other_runs/campaign_4/self_play/xy_campaign4_selfplay_task10134_step000262144.pt` |
+| Campaign 4 self-play task 533 | `campaign_4/xy_campaign4_selfplay_task533_step000196608.pt` |
+| Campaign 4 self-play task 6909 | `other_runs/campaign_4/self_play/xy_campaign4_selfplay_task6909_step000262144.pt` |
 
 The existing two-mallet MuJoCo table gives each policy the puck `x, y, vx, vy` and its own mallet `x, y, vx, vy`. The far side uses a 180° rotation around the table center, reversing both position axes and both velocity components. The same rotation maps that policy’s XY position targets back into world coordinates. Preserve this interface and mapping in the training loop and match evaluator.
 
@@ -301,17 +299,17 @@ The original repo-local `.venv` hung because macOS had offloaded dependencies to
 
 ```bash
 cd "$HOME/Documents/Cool Projects/ECE459/src" && \
-GOOD="../models/good/good_pt" && \
+M="../models" && \
 "$HOME/Library/Application Support/ECE459/viewer-venv/bin/python" -u \
   -m decision_making.visualization.view_policy --self_play_opponent \
-  "$GOOD/CAMPAIGN_4/self_play/xy_campaign4_selfplay_task10134_step000262144.pt" \
-  "$GOOD/CAMPAIGN_3.2/xy_selfplay185_task133_step000262144.pt"
+  "$M/other_runs/campaign_4/self_play/xy_campaign4_selfplay_task10134_step000262144.pt" \
+  "$M/other_runs/campaign_3.2/xy_selfplay185_task133_step000262144.pt"
 ```
 
 On Windows (PowerShell), from `src/` with the project virtual environment active:
 
 ```powershell
-python -u -m decision_making.visualization.view_policy --self_play_opponent ../models/good/good_pt/CAMPAIGN_4/self_play/xy_campaign4_selfplay_task10134_step000262144.pt ../models/good/good_pt/CAMPAIGN_3.2/xy_selfplay185_task133_step000262144.pt
+python -u -m decision_making.visualization.view_policy --self_play_opponent ../models/other_runs/campaign_4/self_play/xy_campaign4_selfplay_task10134_step000262144.pt ../models/other_runs/campaign_3.2/xy_selfplay185_task133_step000262144.pt
 ```
 
 ## Duke Slurm and last verified status
