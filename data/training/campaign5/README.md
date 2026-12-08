@@ -1,5 +1,22 @@
 # Campaign 5 handoff prompt
 
+## Progress at submission (Dec 8, 2026)
+
+Training was still running when the project was submitted. The model in
+`models/campaign_5/`, `xy_campaign5_banks_task386_cycle01_step000016384`, is the
+cycle 1 post-bank checkpoint of task 14130688_386.
+
+| Phase | Result |
+|---|---|
+| Cycle 1 screening against task 533 | +13 goal differential over 80 rallies at 65,536 learner steps |
+| Cycle 1 fresh-seed confirmation | +13 over 80 rallies with the same snapshot |
+| Cycle 1 post-bank test | +11 over 80 rallies after the 16,384-step bank-shot retry, which earned promotion |
+| Cycle 2 screening against its own promoted model | Best +2 at 393,216 steps; −8 at the 1,048,576-step cap |
+
+Cycle 2 stopped at its self-play gate without triggering confirmation. The
+post-bank test used a different rally set from the screening and confirmation
+tests.
+
 ## Implemented workflow
 
 Campaign 5 starts from Campaign 4 self-play task 533 at step 196,608. The runner

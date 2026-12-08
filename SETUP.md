@@ -76,13 +76,13 @@ Windows-specific limits are listed in [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.m
 macOS:
 
 ```sh
-PYTHONPATH=src .venv/bin/python -m decision_making.visualization.view_policy models/campaign_3/xy_selfplay185_task185_step000262144.pt --self_play
+PYTHONPATH=src .venv/bin/python -m decision_making.visualization.view_policy models/campaign_4/rank01_task533_full_rail_speed_cap6_seed523000_ft524000.pt --self_play
 ```
 
 Windows:
 
 ```powershell
-$env:PYTHONPATH = "src"; .venv\Scripts\python.exe -m decision_making.visualization.view_policy models/campaign_3/xy_selfplay185_task185_step000262144.pt --self_play
+$env:PYTHONPATH = "src"; .venv\Scripts\python.exe -m decision_making.visualization.view_policy models/campaign_4/rank01_task533_full_rail_speed_cap6_seed523000_ft524000.pt --self_play
 ```
 
 A window opens with two frozen policies playing each other. Drag the puck with the mouse; press **N** for a new rally.

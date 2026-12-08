@@ -20,10 +20,10 @@ python3 -m venv .venv
 .venv/bin/python -m pip install -r requirements.txt
 
 # Watch two trained self-play policies play each other (drag the puck with the mouse; N = new rally)
-PYTHONPATH=src .venv/bin/python -m decision_making.visualization.view_policy models/campaign_3/xy_selfplay185_task185_step000262144.pt --self_play
+PYTHONPATH=src .venv/bin/python -m decision_making.visualization.view_policy models/campaign_4/rank01_task533_full_rail_speed_cap6_seed523000_ft524000.pt --self_play
 
 # Grab and throw the puck at a trained policy with the mouse
-PYTHONPATH=src .venv/bin/python -m decision_making.visualization.view_policy models/campaign_3/xy_selfplay185_task185_step000262144.pt --interactive
+PYTHONPATH=src .venv/bin/python -m decision_making.visualization.view_policy models/campaign_4/rank01_task533_full_rail_speed_cap6_seed523000_ft524000.pt --interactive
 
 # Train a small PPO interception policy from scratch (the run folder is printed at the start), then evaluate it
 PYTHONPATH=src .venv/bin/python -m decision_making.rl.train_ppo --config src/decision_making/rl/configs/interception_1d_banks.json --device cpu
@@ -41,10 +41,10 @@ py -3.12 -m venv .venv
 .venv\Scripts\python.exe -m pip install -r requirements.txt
 
 # Watch two trained self-play policies play each other (drag the puck with the mouse; N = new rally)
-$env:PYTHONPATH = "src"; .venv\Scripts\python.exe -m decision_making.visualization.view_policy models/campaign_3/xy_selfplay185_task185_step000262144.pt --self_play
+$env:PYTHONPATH = "src"; .venv\Scripts\python.exe -m decision_making.visualization.view_policy models/campaign_4/rank01_task533_full_rail_speed_cap6_seed523000_ft524000.pt --self_play
 
 # Grab and throw the puck at a trained policy with the mouse
-$env:PYTHONPATH = "src"; .venv\Scripts\python.exe -m decision_making.visualization.view_policy models/campaign_3/xy_selfplay185_task185_step000262144.pt --interactive
+$env:PYTHONPATH = "src"; .venv\Scripts\python.exe -m decision_making.visualization.view_policy models/campaign_4/rank01_task533_full_rail_speed_cap6_seed523000_ft524000.pt --interactive
 
 # Train a small PPO interception policy from scratch (the run folder is printed at the start), then evaluate it
 $env:PYTHONPATH = "src"; .venv\Scripts\python.exe -m decision_making.rl.train_ppo --config src/decision_making/rl/configs/interception_1d_banks.json --device cpu
@@ -72,13 +72,13 @@ Each campaign started from the previous campaign's best model; every best model 
 
 | Campaign | What it trained | Best model | Recorded result |
 |---|---|---|---|
-| **0** | Action interface: XY target vs. XY target + arrival velocity, interception stage, 144 runs each (48 configurations × seeds 201–203) | `xy_i05_seed202` | Final evaluation success of the best run 98% (XY) vs. 96% (XY + velocity); median run 39% vs. 29% ([notebook](notebooks/campaign0_training_curves.ipynb)). XY was kept for every later campaign. |
+| **0** | Action interface: XY target vs. XY target + arrival velocity, interception stage, 144 runs each (48 configurations × seeds 201–203) | `xy_i05_seed202` | Final evaluation success of the best run 98% (XY) vs. 96% (XY + velocity); median run 39% vs. 29% ([notebook](notebooks/campaign0_training_curves.ipynb)). The top recipe (i25), averaged over the three tuning seeds on a separate 300-episode suite: 94.9% contact with XY vs. 91.8% with XY + velocity, and 1.6% vs. 5.0% of commands rejected. XY was kept for every later campaign. |
 | **1** | First-contact placement | `xy_first_contact_placement_seed103` | Supplied the hardware and transfer baselines ([history](src/decision_making/EXPERIMENT_HISTORY.md)) |
 | **2** | First-contact quality on slower feeds | `xy_campaign2_ppo00_original_reward_seed402` | 98.5% and 98.0% contact (seeds 401 and 402) on the 600-feed suite. Seed 402: 588/600 contacts, 60/600 returns at or above 1.5 m/s ([record](data/training/campaign5/README.md#project-history-and-why-we-are-here)) |
 | **3** | Two-mallet full-rally self-play against frozen opponents (192-task screen); 3.2 added corner recovery | `xy_selfplay185_task185_step000262144` (from 3.2) | Shortlisted tasks 047, 134 and 185; the first round did not show reliable improvement over frozen seed 402, so task 185 seeded 3.2 |
 | **4** | Self-play with hit-speed and aim bonuses against frozen Campaign 3.2 task 133 | `xy_campaign4_selfplay_task533_step000196608` | Screening, 80 rallies vs. frozen 133: 25 scored, 3 conceded (net +22), 13/80 hard returns; the frozen 133 baseline was 9–9 with 5/80 ([record](data/training/campaign5/README.md#provisional-campaign-4-screening-models-saved-on-the-mac)) |
-| **4 (fine-tuned)** | Karstan's forward-speed reward-cap sweep and full-rail bank-defense fine-tune of the Campaign 4 best | `rank01_task533_full_rail_speed_cap6_seed523000_ft524000` (NumPy export only) | The model selected for play on the real table. No simulation evaluation of it is recorded in this repo. |
-| **5** | Alternating self-play and bank-shot drill cycles, from the Campaign 4 best | `xy_campaign5_banks_task386_cycle01_step000016384` | Training was still running at the submission deadline, so there are no final results ([method](data/training/campaign5/README.md)) |
+| **4 (fine-tuned)** | Karstan's forward-speed reward-cap sweep and full-rail bank-defense fine-tune of the Campaign 4 best | `rank01_task533_full_rail_speed_cap6_seed523000_ft524000` (selected for play on the table) | 768 held-out rallies against an aggressive human-like scripted mallet: 41 scored, 240 conceded (−199), best of 12 fine-tunes; tied its parent's differential with 4 fewer goals conceded, and conceded 14/144 corner doubles vs. the parent's 18/144. It did not meet every promotion gate ([record](data/training/campaign4/README.md#fine-tune-of-the-campaign-4-best-model)) |
+| **5** | Alternating self-play and bank-shot drill cycles, from the Campaign 4 best | `xy_campaign5_banks_task386_cycle01_step000016384` | Training still in progress at submission. Cycle 1 vs. frozen task 533: +13 goal differential over 80 rallies at 65,536 learner steps, repeated on fresh seeds; +11 over 80 rallies after the 16,384-step bank-shot fine-tune, which promoted it (this model). Cycle 2 peaked at +2 and ended at −8 at its 1,048,576-step cap, so it stopped at the self-play gate ([method](data/training/campaign5/README.md)) |
 
 ### Other experiments (simulation)
 

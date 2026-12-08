@@ -7,6 +7,14 @@ Campaign 0 is the cluster campaign `xy_vs_xy_velocity_resweep_01`, launched Nove
 
 The XY interface performed better, so every later campaign outputs XY only. Its best actor, `xy_i05_seed202`, is in [models/campaign_0/](../../../models/campaign_0/) and is the starting point of Campaigns 1–5. The setup (configurations, seeds, limits, job IDs) is in [ACTION_SPACE_COMPARISONS.md](../../../src/decision_making/cluster/ACTION_SPACE_COMPARISONS.md#stage-wise-re-sweep-xy_vs_xy_velocity_resweep_01).
 
+## Results
+
+The campaign's saved dashboard records all 288 interception trials and their ranking evaluations. Recipes were ranked by mean contact success over the three tuning seeds on a separate 300-episode suite. The top recipe, i25, averaged 94.9% contact with XY against 91.8% with XY + velocity, and the gantry planner rejected 1.6% of its commands against 5.0%. Later campaigns used the separate `xy_i05_seed202` checkpoint as their ancestor.
+
+In the notebook, the best final XY + velocity run (96% evaluation success) has a command rejection rate of 1.0 for its whole run: the planner rejected every command it sent. Karstan checked that this is what the simulation does. The simulated planner mirrors the real gantry's, but it wasn't checked on the table.
+
+The return and confirmation stages were designed (see [ACTION_SPACE_COMPARISONS.md](../../../src/decision_making/cluster/ACTION_SPACE_COMPARISONS.md#stage-wise-re-sweep-xy_vs_xy_velocity_resweep_01)), but their completion couldn't be verified from the saved records.
+
 ## Training curves
 
 [notebooks/campaign0_training_curves.ipynb](../../../notebooks/campaign0_training_curves.ipynb) plots them from `runs/` in this folder; the notebook is saved with its plots, so GitHub shows them without running anything.

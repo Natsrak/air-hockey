@@ -31,5 +31,4 @@ Running the suite under WSL avoids all of these. The dashboard tests also need `
 ## Outside this repository
 
 - **Training outputs aren't in git.** Every run writes to `src/decision_making/runs/`, and the cluster dashboard caches to `.campaign-dashboard/` in the working directory. Both are git-ignored because of their size. Experiment reports that cite them (`EXPERIMENT_HISTORY.md`, `EXPERIMENT_INVENTORY.md`) give the paths as plain text.
-- **The model last selected for play** (`models/campaign_4/rank01_task533_full_rail_speed_cap6_seed523000_ft524000.npz`) is in the repo only as its NumPy export. Its `.pt` checkpoint is on the cluster, so the simulation viewer can't open it (see [models/README.md](../models/README.md)).
 - **The Jetson's copies** of `refactor/`, `touchscreen/` and the vision settings may carry edits that aren't in this repository.

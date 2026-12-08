@@ -68,3 +68,50 @@ The local smoke path accepts the same stages as the self-play arm: `manifest`,
 `baseline`, `screen`, `select`, `continue`, `final`, and `rank`. Use
 `--smoke --task-count 8 --output /path/to/scratch` with each stage and screen
 task IDs 0 and 1. Smoke results validate plumbing on tiny budgets and suites.
+
+## Fine-tune of the Campaign 4 best model
+
+`models/campaign_4/rank01_task533_full_rail_speed_cap6_seed523000_ft524000` is
+the model selected for play on the real table. It descends from Campaign 4
+self-play task 533 through four more training stages, all on the cluster:
+
+| Stage | Checkpoint | Training |
+|---|---|---|
+| Campaign 4 self-play | task 533, step 196,608 | Started from Campaign 3.2 task 133 and played full rallies against a frozen copy of 133. Every rally opened with a 0.16 m/s wide serve, with learner and serving ends balanced. |
+| Fast-bank fine-tune | seed 519002 | 1,048,576 more steps against a human-like scripted mallet. Openings were 75% banks and 25% direct shots. Banks bounced before midfield, and arrival speed rose over four phases from 1.5–2.0 to 3.5–4.25 m/s. |
+| Offense pilot, control arm | seed 522002 | 262,144 steps with the same bank curriculum and the original +3 speed cap. 25% of starts were learner possession, half with a stationary puck and half with a moving one; the rest kept the 75/25 bank-to-direct mix. |
+| Speed-cap sweep | +6 cap, seed 523000 | 262,144 steps from 522002 with the same openings and possession practice, with the forward-speed bonus cap raised from +3 to +6. |
+| Full-rail fine-tune | +6 cap, seed 524000 | 262,144 steps from 523000 in four equal phases. The human-like mallet struck every opening: 75% banks and 25% direct shots, with bank targets balanced across both rails and four segments per rail. Late bounces were allowed, and alternating two-rail banks targeted the last quarter of the opposite rail. The final phase used 3.5–4.25 m/s incoming singles and 2.55–3.10 m/s incoming corner doubles, measured at the defensive line. |
+
+**Final reward.** +10 for scoring and −10 for conceding, with rallies capped at
+15 seconds. Each hit can earn up to +2 for aim (a straight-line projection of
+the outgoing puck toward the opponent's goal mouth) and up to +6 for forward
+speed: zero through 1.5 m/s of outgoing forward velocity, rising linearly to +6
+at 4.0 m/s and capped above that. Flat contact rewards, corner-stall penalties
+and positioning penalties were off.
+
+**Results.** Held-out evaluation against the aggressive human-like scripted
+mallet, 768 live rallies per model ([full_rail_report.json](full_rail_report.json)):
+
+- The fine-tune scored 41 and conceded 240, a goal differential of −199. That
+  led all 12 full-rail fine-tunes.
+- It tied its parent (speed-cap +6, seed 523000: 45 scored, 244 conceded, −199)
+  and conceded four fewer live goals.
+- On corner doubles (two-rail banks) it conceded 14 of 144, down from the
+  parent's 18 of 144.
+- No fine-tune met all of the campaign's promotion gates, this one included.
+
+The parent came from the speed-cap sweep ([speed_cap_sweep_report.json](speed_cap_sweep_report.json)):
+12 runs (caps +3 to +6 × seeds 523000–523002) evaluated on 600 live rallies
+and 400 bank drills each. Cap +6, seed 523000 was the only run with a positive
+live goal differential (48 scored, 43 conceded, +5), against the frozen
+522002 control's 57 scored and 70 conceded (−13). It conceded 3 of the 100
+fastest bank drills, so it did not pass the sweep's defense gate.
+
+### Files
+
+| File | Contents |
+|---|---|
+| `speed_cap_sweep_report.json` | Speed-cap sweep: every run's live-rally and bank-drill results, with the frozen control |
+| `full_rail_manifest.json` | Full-rail fine-tune specification: parents, reward caps, curriculum phases and held-out openings |
+| `full_rail_report.json` | Full-rail fine-tune results: the frozen parents and all 12 candidates, by opening |
