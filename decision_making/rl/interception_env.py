@@ -261,7 +261,9 @@ class InterceptionEnv(gym.Env):
         if self.render_mode == 'human':
             import mujoco.viewer
             if self._viewer is None:
+                from decision_making.visualization.theme import style_passive_viewer
                 self._viewer = mujoco.viewer.launch_passive(self.physics.model, self.physics.data)
+                style_passive_viewer(self._viewer, self.physics.model)
             self._viewer.sync()
 
     def close(self):

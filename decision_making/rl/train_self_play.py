@@ -3,7 +3,7 @@ import argparse
 from collections.abc import Sequence
 from copy import deepcopy
 from dataclasses import dataclass
-import fcntl
+from decision_making import portable_lock as fcntl
 from itertools import product
 import math
 import os

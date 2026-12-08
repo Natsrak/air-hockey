@@ -364,11 +364,8 @@ def main(argv=None):
             # macOS requires this entry point to be launched with mjpython.
             with mujoco.viewer.launch_passive(env.physics.model, env.physics.data,
                                               key_callback=commands.put) as viewer:
-                with viewer.lock():
-                    viewer.cam.lookat[:] = env.physics.model.geom('table').pos
-                    viewer.cam.distance = 1.8
-                    viewer.cam.azimuth = 90
-                    viewer.cam.elevation = -90
+                from decision_making.visualization.theme import style_passive_viewer
+                style_passive_viewer(viewer, env.physics.model)
                 play(agent, env, environment, viewer=viewer, commands=commands, **kwargs)
     except KeyboardInterrupt:
         pass

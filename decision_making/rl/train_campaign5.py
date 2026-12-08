@@ -4,7 +4,7 @@ from collections import Counter
 from contextlib import ExitStack
 from copy import deepcopy
 from dataclasses import asdict, dataclass, replace
-import fcntl
+from decision_making import portable_lock as fcntl
 from functools import partial
 from itertools import count
 from pathlib import Path

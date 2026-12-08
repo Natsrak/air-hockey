@@ -4,7 +4,7 @@ from __future__ import annotations
 import argparse
 from collections import Counter
 from contextlib import closing
-import fcntl
+from decision_making import portable_lock as fcntl
 from itertools import product
 import json
 import os

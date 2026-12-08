@@ -6,7 +6,7 @@ import argparse
 from contextlib import contextmanager
 from datetime import datetime, timezone
 import time
-import fcntl
+from decision_making import portable_lock as fcntl
 import getpass
 import hashlib
 import json

@@ -1,7 +1,7 @@
 """Sweep the original forward-velocity reward cap from Task 533 seed 522002."""
 
 import argparse
-import fcntl
+from decision_making import portable_lock as fcntl
 from itertools import product
 import os
 from pathlib import Path

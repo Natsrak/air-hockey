@@ -203,7 +203,7 @@ def collect(c, root, stage, outputs):
 
 
 def compare(output):
-    import fcntl
+    from decision_making import portable_lock as fcntl
     with (Path(output)/'.comparison.lock').open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         return _compare(output)

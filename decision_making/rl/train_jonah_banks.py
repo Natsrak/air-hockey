@@ -2,7 +2,7 @@
 
 import argparse
 from contextlib import contextmanager
-import fcntl
+from decision_making import portable_lock as fcntl
 from itertools import product
 import os
 from pathlib import Path

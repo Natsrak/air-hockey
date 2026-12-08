@@ -14,6 +14,7 @@ from decision_making.rl.return_2d_env import Return2DEnv
 from decision_making.rl.corner_starts import START_TYPES
 from decision_making.rl.self_play_env import AttackSelfPlayEnv, Campaign5SelfPlayEnv, CornerSelfPlayEnv
 from decision_making.rl.two_mallet_table import TwoMalletTable, puck_spawn_position, slow_serve
+from decision_making.visualization import theme
 
 
 class LiveTable:
@@ -50,6 +51,12 @@ class LiveTable:
             self.physics.reset(puck_position=table_center, mallet_position=(x, env.defense_y))
 
         self.puck = PuckDrag(self.physics)
+
+    header_lines = 2
+
+    def display(self):
+        return ('Robot (teal)\nOpponent (coral)',
+                f"{self.score['robot']}\n{self.score['opponent']}")
 
     def step(self):
         env = self.env
@@ -276,6 +283,12 @@ class LiveTwoMalletTable:
             self.serve()
         self.drag = self.mallet if self.mallet is not None else self.puck
 
+    header_lines = 2
+
+    def display(self):
+        return ('Robot (teal)\nOpponent (coral)',
+                f"{self.score['robot']}\n{self.score['opponent']}")
+
     def toggle_drag(self):
         if self.mallet is not None:
             self.drag.cancel()
@@ -313,8 +326,8 @@ class LiveTwoMalletTable:
 class LiveTrainingTable:
     """Play frozen checkpoints through the selected sweep's rally rules."""
 
-    learner_color = (.12, .85, .75, 1.)
-    opponent_color = (.96, .38, .27, 1.)
+    learner_color = theme.ROBOT_COLOR
+    opponent_color = theme.OPPONENT_COLOR
 
     def __init__(self, agent, env, seed, opponent_agent, opponent_env, *, campaign4=False,
                  campaign5=False):
@@ -325,17 +338,11 @@ class LiveTrainingTable:
         self.env = env_class(agent, env.training_config, opponent_agent,
                              opponent_env.training_config, **options)
         self.start_types = ('serve',) if campaign4 else START_TYPES
+        self.header_lines = 6 if self.show_hit_rewards else 4
         self.drags = [PuckDrag(table.physics) for table in self.env.tables]
         for far, table in enumerate(self.env.tables):
-            model = table.physics.model
-            model.geom('table').rgba[:] = (.09, .18, .24, 1.)
-            model.geom('puck_visual').rgba[:] = (.98, .81, .38, 1.)
-            colors = (self.opponent_color, self.learner_color) if far else (self.learner_color, self.opponent_color)
-            for name, color in zip(('mallet_geom', 'opponent_geom'), colors):
-                model.geom(name).rgba[:] = color
-            for geom in range(model.ngeom):
-                if model.geom(geom).name.startswith(('rail_', 'corner_', 'nub_')):
-                    model.geom_rgba[geom] = (.29, .40, .48, 1.)
+            near_color, far_color = self.end_colors(far)
+            theme.apply_theme(table.physics.model, near_color=near_color, far_color=far_color)
         self.score = dict(learner=0, opponent=0)
         self.previous = ''
         self.far = False
@@ -386,27 +393,15 @@ class LiveTrainingTable:
                 values += f'\n{vy:+.2f} m/s forward | Aim {aim:+.2f} | Speed {speed:+.2f}'
         return labels, values
 
+    def end_colors(self, far):
+        """(near-end, far-end) mallet colors when the learner plays the given end."""
+        return ((self.opponent_color, self.learner_color) if far else
+                (self.learner_color, self.opponent_color))
+
     def paint_rink(self, scene):
         """Draw the backdrop and rink markings in the render scene only."""
-        table = self.physics.model.geom('table')
-        x, y = table.pos[:2]
-        half_width, half_length = table.size[:2]
-        backdrop = scene.geoms[scene.ngeom]
-        axes = np.eye(3).ravel()
-        mujoco.mjv_initGeom(backdrop, mujoco.mjtGeom.mjGEOM_BOX, np.array([20., 20., .01]),
-                            np.array([x, y, -.065]), axes, np.array([.045, .068, .085, 1.], dtype=np.float32))
-        backdrop.specular = 0.
-        scene.ngeom += 1
-        near, far = ((self.opponent_color, self.learner_color) if self.far else
-                     (self.learner_color, self.opponent_color))
-        marks = ((half_width - .02, y, (.34, .48, .54, 1.)),
-                 (.075, y - half_length + .018, near),
-                 (.075, y + half_length - .018, far))
-        for width, center_y, color in marks:
-            mujoco.mjv_initGeom(scene.geoms[scene.ngeom], mujoco.mjtGeom.mjGEOM_BOX,
-                                np.array([width, .002, .0001]), np.array([x, center_y, .0002]),
-                                axes, np.asarray(color, dtype=np.float32))
-            scene.ngeom += 1
+        near, far = self.end_colors(self.far)
+        theme.paint_rink(scene, self.physics.model, near_color=near, far_color=far)
 
 
 class TableView:
@@ -441,15 +436,10 @@ class TableView:
         return self.camera.lookat[:2] + relative * self.extent
 
 
-def self_play_viewports(framebuffer, window_size, *, show_hit_rewards=False):
-    width, height = framebuffer
-    scale = height / max(1, window_size[1])
-    gutter = min(width // 8, height // 10, max(1, round(12 * scale)))
-    header = min(height // 3, round((142 if show_hit_rewards else 98) * scale))
-    footer = min(height // 4, round(72 * scale))
-    return (mujoco.MjrRect(gutter, footer, width - 2 * gutter, height - header - footer),
-            mujoco.MjrRect(gutter, height - header, width - 2 * gutter, header),
-            mujoco.MjrRect(gutter, 0, width - 2 * gutter, footer))
+def self_play_viewports(framebuffer, window_size, *, show_hit_rewards=False, header_lines=None):
+    if header_lines is None:
+        header_lines = 6 if show_hit_rewards else 4
+    return theme.viewports(framebuffer, window_size, header_lines=header_lines)
 
 
 def rink_pointer(view, cursor, window_size, framebuffer, viewport):
@@ -464,6 +454,7 @@ class LiveCampaign5Feed:
     """Pause at the exact training reset and run the shared feed environment."""
 
     start_types = (None, 'left_bank', 'right_bank', 'direct')
+    header_lines = 5
 
     def __init__(self, agent, env, seed):
         self.agent, self.env, self.seed = agent, env, seed
@@ -494,7 +485,7 @@ class LiveCampaign5Feed:
         state = self.info['state']
         state_label = self.info['outcome'] or ('Paused' if self.paused else 'Running')
         records = self.info['shot_results']
-        labels = '0 Mix   1 Left bank   2 Right bank   3 Direct\nSpace Play/pause   N Next seed   R Replay\nDrag and release the puck'
+        labels = 'Shot | seed\nLaunch\nState'
         values = (f"{shot['shot_type']} | seed {self.seed}\n"
                   f"{shot['launch_speed']:.2f} m/s | {shot['launch_angle_deg']:+.0f} deg"
                   f" | start depth {self.start_depth:.3f} m\n"
@@ -554,16 +545,15 @@ def run_interactive(agent, env, *, seed, speed, interactive_mallet=False,
         window = glfw.create_window(width, height, f'MuJoCo | {title}', None, None)
         if not window:
             raise RuntimeError('Could not create the interactive MuJoCo window')
-        if self_play:
-            glfw.set_window_size_limits(window, 420, 520, glfw.DONT_CARE, glfw.DONT_CARE)
+        glfw.set_window_size_limits(window, 420, 520, glfw.DONT_CARE, glfw.DONT_CARE)
         glfw.make_context_current(window)
         glfw.swap_interval(1)
         puck = live.puck
         model, data = live.physics.model, live.physics.data
         dt = live.step_seconds if campaign5_feed else float(model.opt.timestep)
-        # Keep the puck visible against both the table and the dark goal runout.
         if not self_play:
-            model.geom('puck_visual').rgba[:3] = (.96, .40, .06)
+            # Same palette as self-play; LiveTrainingTable themes its own tables.
+            theme.apply_theme(model)
         view = TableView(model, puck)
         scene = mujoco.MjvScene(model, maxgeom=1000)
         options = mujoco.MjvOption()
@@ -572,13 +562,10 @@ def run_interactive(agent, env, *, seed, speed, interactive_mallet=False,
         def pointer(cursor):
             framebuffer = glfw.get_framebuffer_size(window)
             window_size = glfw.get_window_size(window)
-            if self_play:
-                viewport, _, _ = self_play_viewports(framebuffer, window_size,
-                                                      show_hit_rewards=live.show_hit_rewards)
-                view.fit((viewport.width, viewport.height))
-                return rink_pointer(view, cursor, window_size, framebuffer, viewport)
-            view.fit(framebuffer)
-            return view.pointer(cursor, window_size)
+            viewport, _, _ = self_play_viewports(framebuffer, window_size,
+                                                  header_lines=live.header_lines)
+            view.fit((viewport.width, viewport.height))
+            return rink_pointer(view, cursor, window_size, framebuffer, viewport)
 
         def button(_window, button, action, _mods):
             if button != glfw.MOUSE_BUTTON_LEFT:
@@ -602,7 +589,6 @@ def run_interactive(agent, env, *, seed, speed, interactive_mallet=False,
 
         def framebuffer_size(_window, width, height):
             active_drag().cancel()
-            view.fit((width, height))
 
         def focus(_window, focused):
             if not focused:
@@ -656,37 +642,35 @@ def run_interactive(agent, env, *, seed, speed, interactive_mallet=False,
                 time.sleep(1 / 60)
                 continue
 
-            viewport = mujoco.MjrRect(0, 0, width, height)
-            if self_play:
-                mujoco.mjr_rectangle(viewport, .055, .083, .107, 1.)
-                viewport, header, footer = self_play_viewports(
-                    (width, height), glfw.get_window_size(window), show_hit_rewards=live.show_hit_rewards)
+            mujoco.mjr_rectangle(mujoco.MjrRect(0, 0, width, height), *theme.WINDOW_RGB, 1.)
+            viewport, header, footer = self_play_viewports(
+                (width, height), glfw.get_window_size(window), header_lines=live.header_lines)
             view.fit((viewport.width, viewport.height))
             model, data = live.physics.model, live.physics.data
             mujoco.mjv_updateScene(model, data, options, None, view.camera,
-                                    mujoco.mjtCatBit.mjCAT_ALL.value, scene)
+                                   mujoco.mjtCatBit.mjCAT_ALL.value, scene)
             if self_play:
                 live.paint_rink(scene)
+            else:
+                theme.paint_rink(scene, model)
             mujoco.mjr_render(viewport, scene, context)
+            mujoco.mjr_rectangle(header, *theme.HEADER_RGB, 1.)
+            font, position = mujoco.mjtFont.mjFONT_NORMAL, mujoco.mjtGridPos.mjGRID_TOPLEFT
+            mujoco.mjr_overlay(font, position, header, *live.display(), context)
             if self_play:
-                mujoco.mjr_rectangle(header, .09, .135, .17, 1.)
-                font, position = mujoco.mjtFont.mjFONT_NORMAL, mujoco.mjtGridPos.mjGRID_TOPLEFT
-                mujoco.mjr_overlay(font, position, header, *live.display(), context)
                 previous_rally = f'Previous: {live.previous}' if live.previous else 'Drag and release the puck'
                 starts = ('1 Wide serve' if campaign4 else
                           '1 Wide serve   2 Side rail   3 End rail   4 Stationary')
                 controls = f'{previous_rally}\n{starts}\nN Next rally   Tab Switch ends'
-                mujoco.mjr_overlay(font, position, footer, controls, '', context)
             elif campaign5_feed:
-                mujoco.mjr_overlay(mujoco.mjtFont.mjFONT_NORMAL, mujoco.mjtGridPos.mjGRID_TOPLEFT,
-                                   viewport, *live.display(), context)
+                controls = ('0 Mix   1 Left bank   2 Right bank   3 Direct\n'
+                            'Space Play/pause   N Next seed   R Replay\nDrag and release the puck')
             else:
                 controls = ('Press and drag the puck\nRelease to throw' if not interactive_mallet or drag is puck else
-                            'Press and drag the blue mallet to strike\nRelease to flick')
+                            'Press and drag the coral mallet to strike\nRelease to flick')
                 if interactive_mallet:
                     controls += '\nM switches between puck and mallet'
-                mujoco.mjr_overlay(mujoco.mjtFont.mjFONT_NORMAL, mujoco.mjtGridPos.mjGRID_TOPLEFT,
-                                   viewport, controls, f"Robot {live.score['robot']} | Opponent {live.score['opponent']}", context)
+            mujoco.mjr_overlay(font, position, footer, controls, '', context)
             glfw.swap_buffers(window)
     finally:
         if context is not None:

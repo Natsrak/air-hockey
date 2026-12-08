@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import argparse
 import copy
-import fcntl
+from decision_making import portable_lock as fcntl
 import os
 from pathlib import Path
 import shlex

@@ -3,7 +3,7 @@
 import argparse
 from collections import Counter, defaultdict
 from contextlib import closing
-import fcntl
+from decision_making import portable_lock as fcntl
 from itertools import product
 import os
 from pathlib import Path

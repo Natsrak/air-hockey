@@ -9,7 +9,10 @@ import argparse
 import hashlib
 import json
 import platform
-import resource
+try:
+    import resource
+except ImportError:  # Windows: peak RSS is not reported there
+    resource = None
 import time
 from pathlib import Path
 import numpy as np
@@ -35,8 +38,11 @@ def benchmark(policy_path, observations_path, iterations=10000, warmup=1000, lab
         policy.predict(observation)
         timings[i] = (time.perf_counter() - start) * 1000
     p50, p95, p99 = np.percentile(timings, [50, 95, 99]).tolist()
-    rss = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
-    rss_bytes = rss if platform.system() == 'Darwin' else rss * 1024
+    if resource is None:
+        rss_bytes = None
+    else:
+        rss = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+        rss_bytes = rss if platform.system() == 'Darwin' else rss * 1024
     budget = policy.meta['control_period'] * 1000 * .25
     return dict(label=label, platform=platform.platform(), machine=platform.machine(),
                 python=platform.python_version(), numpy=np.__version__,

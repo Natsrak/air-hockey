@@ -1,45 +1,30 @@
-# run_simulation.py
-from pathlib import Path
-import sys
+"""Watch the raw table physics (no policy) in the shared viewer theme.
 
+Run from the repository root:
+    python -m decision_making.visualization.run_simulation     (Windows / Linux)
+    mjpython -m decision_making.visualization.run_simulation   (macOS)
+"""
 import time
 
-import mujoco
 import mujoco.viewer
 
-PROJECT_ROOT = Path(__file__).resolve().parents[1]
-if str(PROJECT_ROOT) not in sys.path:
-    sys.path.insert(0, str(PROJECT_ROOT))
+from decision_making.physics.air_hockey_physics import AirHockeyPhysics
+from decision_making.visualization.theme import style_passive_viewer
 
-from physics.air_hockey_physics import AirHockeyPhysics
-
-
-physics = AirHockeyPhysics()
 
 def main():
-    # Initialize your physics wrapper
     physics = AirHockeyPhysics()
-    
-    # Set an initial position and a high velocity toward the right wall
-    # physics.reset(puck_position=(0.1, 1), puck_velocity=(0, -0.05))
+    # Launch the puck toward the right rail so it banks around the table.
     physics.reset(puck_position=(0.3282, 0.679), puck_velocity=(1, 0.5))
-
-    # Launch the passive interactive viewer
     with mujoco.viewer.launch_passive(physics.model, physics.data) as viewer:
+        style_passive_viewer(viewer, physics.model)
+        frame = physics.model.opt.timestep * 5
         while viewer.is_running():
-            step_start = time.time()
-
-            # Step the simulation forward a few substeps per frame for smooth rendering
-            physics.step(n_steps=100)
-            
-            # Sync the viewer with the latest MuJoCo data state
+            started = time.time()
+            physics.step(n_steps=5)
             viewer.sync()
+            time.sleep(max(0., frame - (time.time() - started)))
 
-            # Throttle loop to match real-time physics speed
-            elapsed = time.time() - step_start
-            expected_time = physics.model.opt.timestep * 5
-            if elapsed < expected_time:
-                time.sleep(expected_time - elapsed)
 
-if __name__ == "__main__":
+if __name__ == '__main__':
     main()
