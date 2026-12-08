@@ -339,14 +339,20 @@ class RunnerStatus(PickerRunnerStatus):
         if kind == "score_reset_available":
             self.can_reset_score = True
         elif kind == "scoreboard_auto_reset":
-            # The runner is zeroing a scoreboard that came back on: show it like a tap.
+            # The runner is zeroing the scoreboard on its own: show it like a tap.
             self.score_resetting, self.score_reset_failed = True, False
-        elif kind == "score_reset_failed" or (
-                kind == "scoreboard" and self.score_resetting and event.get("state") in ("offline", "fault")):
+        elif self.score_resetting and (kind in ("score_reset_failed", "scoreboard_read_failed") or (
+                kind == "scoreboard" and event.get("state") in ("offline", "fault"))):
             self.score_resetting = False
             self.score_reset_failed = True
-        elif kind == "scoreboard" and event.get("kind") == "reset":
-            # The Pico pressed RESET and saw the display come back: it now shows 0-0.
+        elif kind == "score_reset_failed":
+            self.score_reset_failed = True
+        elif kind == "scoreboard" and (event.get("kind") == "reset" or (
+                event.get("kind") == "snapshot" and event.get("state") == "playing"
+                and event.get("robot") == 0 and event.get("opponent") == 0)):
+            # Done: the Pico reported its RESET press (a tap, or power coming back), or a
+            # direct read shows 0-0 (the runner confirms a game-start reset that way, and
+            # its reset event is then dropped as older than the read).
             self.score_resetting = self.score_reset_failed = False
         elif kind == "manual_rehome_available":
             self.can_rehome = True
@@ -1276,7 +1282,8 @@ class App:
         if view != self.shown.get("running_model"):
             box = RUN_MODEL
             if warning:
-                self.paint.button(box, "Camera feed lost", GOLD, BG)
+                # Two lines, so a wider font wraps instead of cutting it off.
+                self.paint.button(box, "Camera feed lost", GOLD, BG, lines=2)
             else:
                 self.paint.card(*box, CARD)
                 self.paint.box_text(box, self.running_name, DIM, CARD, lines=2, inset=10)

@@ -222,7 +222,10 @@ def test_camera_warning_keeps_gameplay_controls_and_clears_on_return(tmp_path, m
     update("scoreboard", state="playing", robot=3, opponent=2)
     update("camera_warning", active=True)
     assert app.page == "running"
-    assert any('"Camera feed lost"' in command for command in panel.commands)
+    # The box is narrower beside Reset score: the whole message shows, on two lines if needed.
+    rows = [command.rsplit(",", 1)[1].strip('"') for command in panel.commands if command.startswith("xstr ")]
+    warning = [row for row in rows if row in ("Camera feed lost", "Camera feed", "lost")]
+    assert " ".join(warning) == "Camera feed lost"
     assert app.shown["score"] == ("Live score", (3, 2))
     app.tap(*center(dict(home.music_buttons(home.RUN_MUSIC_Y))["up"]))
     assert player.calls[-1] == ("volume", 5)
@@ -345,6 +348,38 @@ def test_scoreboard_power_loss_shows_off_then_the_runner_zeroes_it(tmp_path, mon
     update("scoreboard", kind="button_fault", state="fault")
     assert app.shown["score"] == ("Scoreboard error", (0, 0))
     child.send_signal.assert_not_called()  # the runner resets by itself; no tap involved
+
+
+def test_game_start_reset_of_a_won_board_is_not_reported_as_failed(tmp_path, monkeypatch):
+    # The 12/7 19:09 log: the runner zeroes last game's win and confirms it with a direct
+    # read (kind "snapshot"); no streamed "reset" line follows.
+    child = Mock()
+    child.poll.return_value = None
+    clock = [100.0]
+    monkeypatch.setattr(home, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(home, "launch", Mock(return_value=child))
+    monkeypatch.setattr(home, "Thread", Mock())
+    app, _, _ = make_app(tmp_path, monkeypatch, [])
+    app.selected = Selection(tmp_path / "net_a.npz")
+    app.start_run()
+
+    def update(event, **fields):
+        app.messages.put(json.dumps(dict(event=event, **fields)))
+        app.service_runner()
+
+    update("scoreboard_auto_reset", state="won")
+    update("scoreboard", kind="snapshot", state="playing", robot=0, opponent=0, seq=27)
+    clock[0] += home.RESET_WAIT_S + 6  # calibration and homing before the runner is ready
+    update("ready", trigger_mode="continuous")
+    update("score_reset_available")
+    assert app.shown["score"] == ("Live score", (0, 0))
+    assert app.shown["reset_score"][0] == "Reset score"
+
+    # A game-start reset that really fails is still reported.
+    app.status = home.RunnerStatus({})
+    for event in ("scoreboard_auto_reset", "scoreboard_read_failed"):
+        app.status.consume(json.dumps(dict(event=event, reason="Physical scoreboard did not confirm a reset")))
+    assert (app.status.score_resetting, app.status.score_reset_failed) == (False, True)
 
 
 def test_now_playing_shows_the_artist_only_on_the_music_page(tmp_path, monkeypatch):

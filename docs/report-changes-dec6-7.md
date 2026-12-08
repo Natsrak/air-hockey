@@ -230,7 +230,7 @@ Compared with the briefing's tags, [tested on hardware] matches its [tested]/[me
 **Evidence.**
 
 - [deployed on Jetson].
-- [unit tests] in `67eb17b`, which pass on an export of `origin/main` and on the merged checkout: `test_game_sweeps_at_the_goal_while_the_camera_reopens`, `test_camera_goal_sweep_uses_faster_speeds_and_respects_axis_acceleration`. The touchscreen test `test_camera_warning_keeps_gameplay_controls_and_clears_on_return` fails on Windows on `origin/main` (no `SIGUSR1`). On the merged checkout it fails earlier, because the warning text is cut in the narrower box at the test's `char_width=13` (§4.1).
+- [unit tests] in `67eb17b`, which pass on an export of `origin/main` and on the merged checkout: `test_game_sweeps_at_the_goal_while_the_camera_reopens`, `test_camera_goal_sweep_uses_faster_speeds_and_respects_axis_acceleration`. The touchscreen test `test_camera_warning_keeps_gameplay_controls_and_clears_on_return` fails on Windows on `origin/main` (no `SIGUSR1`). On the merged checkout (`30cd791`) it failed earlier, because the warning text was cut in the narrower box at the test's `char_width=13` (§4.1). **Fixed after `30cd791` (Patrick's session, 12/7 19:21, uncommitted):** the warning box may now wrap to two lines, and the test checks that the whole message is drawn. On the panel's 9 px font it still fits on one line.
 - No hardware log of a camera loss. The session report doesn't know whether it has been seen working.
 
 **Gaps:** never seen on hardware.
@@ -274,6 +274,11 @@ The values are in `homing_settings.json` → `measured_safe_workspace_mm` and `h
   - The flashed Pico reported 5000 µs before and after the 18:55 flash. Session report: it was kept on purpose, by building with the Jetson's `movement_config_generated.h`.
   - **Building from the repo's `settings.json` would flash 2000 µs and drop the scoreboard calibration.**
 - **Flashing tip** (Jack's summary): a flash that fails with a USB I/O error worked on retry from BOOTSEL with `--port auto`, with motor power off.
+  - **The 18:55 flash repeated this** (Patrick's session):
+    - Over SSH, `movement.py flash` needs sudo to mount the BOOTSEL drive (UDisks refuses), so it was run in a terminal where Patrick typed the password.
+    - The first run wrote the image. The new firmware enumerated, then dropped back to BOOTSEL 0.44 s later (kernel log), and the script ended with a raw `(5, 'Input/output error')`.
+    - The second run, starting from BOOTSEL, verified: CONFIG showed `dae03f6e3d105e0b`, x_max 598.076, y_max 624.55 and motor pull-downs on.
+    - Suspected cause, not confirmed: the 1200-baud BOOTSEL touch leaves `ttyACM0` at 1200 baud, and the first reopen looks like another touch to the Arduino-Pico core.
 
 ### 2.7 Scoreboard state faults (`30cd791`; deployed)
 
@@ -305,7 +310,21 @@ Patrick's session did this, in `intercept.py`, `worker.py`, `home_screen.py`, th
 - **[deployed on Jetson]**, cleaned-up version: deployed at 18:48–18:51. `model-picker.service` became active at 18:54:28 (my check), after that deploy, so the cleaned-up version is the one loaded.
 - **Not yet run on the table:** resume, new game after a win, display power cycle, Pico reboot.
 
-**Gap:** those four table checks.
+**False "Reset failed" after a game start (found and fixed 12/7 evening, Patrick's session; after `30cd791`, uncommitted).**
+
+- **Symptom:** Patrick saw "Reset failed" on the panel now and then.
+- **Logs** (the `model-picker` journal, which holds the runner's JSON lines, 18:54–19:16):
+  - Zero `score_reset_failed` events all day.
+  - Every Reset score tap (18:56, 18:59, 19:09:53) was accepted, and the Pico's `reset` event (0–0) followed about 0.2 s later.
+  - The two false failures followed game starts that zeroed a board still showing the last win: 19:09:24 (2–9) and 19:15:13. Each time the runner logged `scoreboard_auto_reset`, then a direct read showing `playing` 0–0.
+- **Cause:** the panel marked "Resetting..." on `scoreboard_auto_reset` and cleared it only on a streamed `"kind": "reset"` event. A game-start reset is confirmed by a direct read (`"kind": "snapshot"`), and the Pico's reset event is then dropped as older than that read. So the panel waited its 8 s and showed "Reset failed" next to a correct 0–0.
+- **Fix** (`touchscreen/home_screen.py`):
+  - "Resetting..." also clears on a snapshot showing `playing` 0–0.
+  - While resetting, `scoreboard_read_failed` (which is how a failed game-start reset is reported) now shows "Reset failed".
+  - Test: `test_game_start_reset_of_a_won_board_is_not_reported_as_failed`, which replays the 19:09 sequence.
+- **Evidence:** [unit tests] (46 touchscreen tests pass on Windows with `SIGUSR1`/`SIGUSR2` stubbed). **Copied to the Jetson at 19:21, but not loaded:** `model-picker.service` has run since 18:54:28 and needs a restart (sudo) between games.
+
+**Gap:** those four table checks, and the restart that loads the fix.
 
 ### 2.8 Touchscreen, runner and audio process faults
 
@@ -430,6 +449,8 @@ Dates are 2026. "WT + Jetson" means the change was in the working tree only, unc
 | 12/7 ~17:27 | another agent | Homing | Seek/backoff 40/20 mm/s; timeouts 25/26 s; validator cap 40 | flashed 18:55 | WT + Jetson |
 | 12/7 ~17:27 | another agent | Goal sweep | Sweep Y 57 → 56 mm | deployed 18:41 | WT + Jetson |
 | before 12/7 | unknown | Config | Jetson `settings.json`: debounce 5000 µs, scoreboard cutoffs 3400/1500, `usb_reconnect_timeout_s` 30 | flashed (5000 µs in CONFIG) | Jetson |
+| 12/7 19:21 | Patrick's session | Touchscreen | No false "Reset failed" after a game-start reset; a failed game-start reset is reported | unit tests; copied to the Jetson, loads on the next `model-picker` restart | WT + Jetson |
+| 12/7 19:21 | Patrick's session | Touchscreen | "Camera feed lost" wraps to two lines instead of being cut; Karstan's camera-warning test fixed | unit tests; copied to the Jetson, loads on the next restart | WT + Jetson |
 
 ### 4.1 Test runs (12/7, this PC: Windows, Python 3.13)
 
@@ -439,7 +460,7 @@ Dates are 2026. "WT + Jetson" means the change was in the working tree only, unc
 |---|---|---|---|
 | `pytest refactor/tests` | 15 failed, 78 passed, 7 skipped | 16 failed, 82 passed, 7 skipped | 15 on both are `test_launcher.py`: bash's `python3` on this PC has no `cv2` (environment). The extra WT failure is `test_match_v4_maps_two_actions_to_xy_motion`. |
 | `refactor/tests` without the launcher tests | 1 failed, 77 passed | 1 failed, 82 passed | The failure is `test_match_v4…` ("Policy/camera watchdog expired"). It passes alone on HEAD and WT (3/3 each). In full-suite runs it failed 1 of 2 times on HEAD and 3 of 3 on WT. It's timing-sensitive, so the WT changes can't be blamed for it. **origin/main:** 1 failed (the same test), 84 passed. `test_pipeline.py` alone: 70/70. The 13 stall and camera tests: 13/13. **Merged:** 1 failed (the same test), 89 passed, 7 skipped. `test_pipeline.py` alone: 75/75. |
-| `pytest touchscreen` | 2 failed, 40 passed | 4 failed, 41 passed | origin/main: 3 failed, 40 passed (adds `test_camera_warning_keeps_gameplay_controls_and_clears_on_return`, which fails for the same reason). All failures are Windows-only: `signal.SIGUSR1`/`SIGUSR2` don't exist, plus the pre-existing `test_controller_picker` bash failure (briefing §11). Not run on Linux. **Merged:** 5 failed, 41 passed. Four are Windows-only: the `test_controller_picker` bash failure, and the Re-home and both Reset score tests, which fail for lack of `SIGUSR1`/`SIGUSR2`. The fifth, `test_camera_warning_keeps_gameplay_controls_and_clears_on_return`, now fails earlier, at its `"Camera feed lost"` text check. The merge moved the warning into the narrower `RUN_MODEL` box (164 px of text width). The test fixture uses `char_width=13`, at which the text estimates to about 199 px and is cut to "Camera feed...". At the default `--char-width 9`, which is what the Jetson's `model-picker.service` runs (no flag), it estimates to about 138 px and fits. The test hasn't been adjusted; it's Karstan's. |
+| `pytest touchscreen` | 2 failed, 40 passed | 4 failed, 41 passed | origin/main: 3 failed, 40 passed (adds `test_camera_warning_keeps_gameplay_controls_and_clears_on_return`, which fails for the same reason). All failures are Windows-only: `signal.SIGUSR1`/`SIGUSR2` don't exist, plus the pre-existing `test_controller_picker` bash failure (briefing §11). Not run on Linux. **Merged:** 5 failed, 41 passed. Four are Windows-only: the `test_controller_picker` bash failure, and the Re-home and both Reset score tests, which fail for lack of `SIGUSR1`/`SIGUSR2`. The fifth, `test_camera_warning_keeps_gameplay_controls_and_clears_on_return`, now fails earlier, at its `"Camera feed lost"` text check. The merge moved the warning into the narrower `RUN_MODEL` box (164 px of text width). The test fixture uses `char_width=13`, at which the text estimates to about 199 px and is cut to "Camera feed...". At the default `--char-width 9`, which is what the Jetson's `model-picker.service` runs (no flag), it estimates to about 138 px and fits. **After the 19:21 fix** (Windows, `SIGUSR1`/`SIGUSR2` stubbed, the `test_controller_picker` bash test deselected): 46 passed, 0 failed, including the camera-warning test and the new false-"Reset failed" test. |
 | `decision_making/tests/test_full_rail_curriculum.py` | not run | not run | `mujoco` isn't installed |
 | `tools/campaign_dashboard/test_dashboard.py` | 9 failed, 16 passed | same | Needs `--import-mode=importlib`. Failures include a Windows symlink-privilege error. Not diagnosed. |
 | C++ (`test_home_motion.cpp`, etc.) | not run | not run | no compiler on this PC |
@@ -480,6 +501,6 @@ Dates are 2026. "WT + Jetson" means the change was in the working tree only, unc
 4. **Other agent:** who ran the "other agent" that changed the homing speeds and sweep Y? (The camera recovery and `stationary_puck` code is Karstan's, `67eb17b`.)
 5. **Seen working?** Have the goal sweep, the camera-loss sweep, `stationary_puck` recovery or Re-home been seen working on the table?
 6. **Table checks:** will the four score checks be run before the demo?
-7. **Repo state:** the scoreboard and Reset score changes, the X bound, homing 40/20 and sweep Y 56 mm are committed and pushed as `30cd791`, on top of Karstan's `66b992b`. The stash `pre-pull uncommitted work 2026-12-07` is kept as a backup. Karstan's camera-warning test needs his fix for the narrower box (§4.1).
+7. **Repo state:** the scoreboard and Reset score changes, the X bound, homing 40/20 and sweep Y 56 mm are committed and pushed as `30cd791`, on top of Karstan's `66b992b`. The stash `pre-pull uncommitted work 2026-12-07` is kept as a backup. The 19:21 touchscreen fixes (false "Reset failed", camera warning wrap and its test) are uncommitted and not yet loaded on the panel (§2.7).
 8. **Pico flash history:** who flashed the Pico between Jack's 12/6 image (`94bbaeb6…`) and the 12/7 sweep image (`142f63a4…`)?
 9. **RL:** will any model from the speed-cap or full-rail campaigns be on the Jetson for the demo?
