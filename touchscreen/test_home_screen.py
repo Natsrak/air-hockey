@@ -91,10 +91,10 @@ def test_home_to_models_launch_and_stop(tmp_path, monkeypatch):
     start = Mock(return_value=child)
     monkeypatch.setattr(home, "launch", start)
     monkeypatch.setattr(home, "Thread", Mock())
-    second_row = (100, home.MODEL_TOP + home.MODEL_STEP + 10)
+    first_row = (100, home.MODEL_TOP + 10)
     stop = center(home.STOP)
     app, panel, _ = make_app(tmp_path, monkeypatch,
-                             [center(home.HOME_PLAY), second_row, center(home.LAUNCH), stop])
+                             [center(home.HOME_PLAY), first_row, center(home.LAUNCH), stop])
     app.run()
     start.assert_called_once_with(tmp_path / "launch.sh", Selection(tmp_path / "net_a.npz"), False,
                                   scoreboard_game=True)

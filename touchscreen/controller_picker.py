@@ -220,15 +220,13 @@ class RunnerStatus:
 
 
 def load_choices(directory):
-    choices = [Selection(None)]
     try:
         paths = sorted((p for p in directory.iterdir() if p.suffix == ".npz" and p.is_file()),
-                       key=lambda p: (p.name.casefold(), p.name))
+                       key=lambda p: (p.stem.replace("_", " ").casefold(), p.name), reverse=True)
     except OSError as error:
         print(f"Cannot list models: {error}", file=sys.stderr)
-    else:
-        choices.extend(Selection(path) for path in paths)
-    return choices
+        return []
+    return [Selection(path) for path in paths]
 
 
 def run_picker(connection, args, stopping=None):

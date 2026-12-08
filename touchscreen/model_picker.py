@@ -151,7 +151,7 @@ class RunnerStatus:
 def load_models(directory):
     try:
         return sorted((p for p in directory.iterdir() if p.suffix == ".npz" and p.is_file()),
-                      key=lambda p: (p.name.casefold(), p.name))
+                      key=lambda p: (p.stem.replace("_", " ").casefold(), p.name), reverse=True)
     except OSError as error:
         print(f"Cannot list models: {error}", file=sys.stderr)
         return []

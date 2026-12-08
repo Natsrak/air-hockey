@@ -578,8 +578,6 @@ class App:
 
     def open_models(self):
         self.choices = load_choices(self.args.models)
-        if self.benchmark and self.benchmark.pick_model:
-            self.choices = [choice for choice in self.choices if choice.model is not None]
         self.model_page, self.selected = 0, None
         self.show("models")
 
@@ -1095,7 +1093,7 @@ class App:
         pages = pages_of(self.choices, MODEL_ROWS)
         self.header("Models", f"{self.model_page + 1}/{pages}" if pages > 1 else "")
         self.draw_model_list(clear=False)
-        if self.benchmark and not self.choices:
+        if not self.choices:
             self.paint.text(16, 72, 240, "No RL models found", DIM, BG)
 
     def draw_model_list(self, clear=True):
@@ -1129,12 +1127,9 @@ class App:
         paint.card(x, y, w, h, color)
         if chosen:
             paint.fill(14, y + 14, 4, h - 28, PINK)
-        if choice.model is None:
-            paint.text(24, y + 13, 228, "Deterministic", TEXT, color)
-            paint.text(24, y + 33, 228, "No model file", DIM, color)
-        else:
-            rows = len(paint.wrap(model_label(choice), 228, 3))
-            paint.text(24, y + (h - rows * LINE_H) // 2, 228, model_label(choice), TEXT, color, lines=3)
+        label = model_label(choice)
+        rows = len(paint.wrap(label, 228, 3))
+        paint.text(24, y + (h - rows * LINE_H) // 2, 228, label, TEXT, color, lines=3)
 
     def draw_launch(self):
         if self.selected is None:

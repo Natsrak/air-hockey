@@ -6,15 +6,13 @@ from unittest.mock import Mock
 from touchscreen import controller_picker as picker
 
 
-def test_builtin_available_with_empty_or_missing_model_folder(tmp_path):
-    assert picker.load_choices(tmp_path) == [picker.Selection(None)]
-    assert picker.load_choices(tmp_path / 'missing') == [picker.Selection(None)]
-    for name in ('z.npz', 'Deterministic.npz', 'a.npz', 'other.txt'):
+def test_picker_lists_only_model_files_in_descending_order(tmp_path):
+    assert picker.load_choices(tmp_path) == []
+    assert picker.load_choices(tmp_path / 'missing') == []
+    for name in ('level_0.npz', 'Level_6.npz', 'level_3.npz', 'other.txt'):
         (tmp_path / name).touch()
     choices = picker.load_choices(tmp_path)
-    assert [entry.name for entry in choices] == ['Deterministic', 'a.npz', 'Deterministic.npz', 'z.npz']
-    assert choices[0].model is None
-    assert choices[2].model == tmp_path / 'Deterministic.npz'
+    assert [entry.name for entry in choices] == ['Level_6.npz', 'level_3.npz', 'level_0.npz']
 
 
 def test_launch_uses_default_play_modes_for_both_controllers(tmp_path, monkeypatch):
@@ -32,7 +30,7 @@ def test_launch_uses_default_play_modes_for_both_controllers(tmp_path, monkeypat
         assert process.returncode == 0
 
 
-def test_starting_deterministic_shows_running_and_cancel_signals_same_child(tmp_path, monkeypatch):
+def test_starting_model_shows_running_and_cancel_signals_same_child(tmp_path, monkeypatch):
     def tap(x, y):
         return b'\x67' + x.to_bytes(2, 'big') + y.to_bytes(2, 'big') + b'\x01'
 
@@ -48,11 +46,13 @@ def test_starting_deterministic_shows_running_and_cancel_signals_same_child(tmp_
                         iter((tap(100, 80), tap(100, 450), tap(100, 440))))
     connection = Mock()
     launcher = tmp_path / 'launch.sh'
+    model = tmp_path / 'level_6.npz'
+    model.touch()
     args = SimpleNamespace(launcher=launcher, models=tmp_path, font=0, demo=False)
     picker.run_picker(connection, args)
-    start.assert_called_once_with(launcher, picker.Selection(None), False)
+    start.assert_called_once_with(launcher, picker.Selection(model), False)
     child.send_signal.assert_called_once_with(signal.SIGINT)
-    status.assert_any_call('Running', 'Deterministic', 'Cancel')
+    status.assert_any_call('Running', model.name, 'Cancel')
     status.assert_any_call('Stopping', 'Waiting for runner cleanup', None)
 
 
@@ -104,6 +104,7 @@ def test_motion_fault_returns_from_music_to_game(tmp_path, monkeypatch):
         draw_status.assert_called_with('Motion paused', 'Limit switch', 'Tap to acknowledge')
 
     monkeypatch.setattr(picker, 'touch_messages', frames)
+    (tmp_path / 'model.npz').touch()
     args = SimpleNamespace(launcher=tmp_path / 'launch.sh', models=tmp_path, font=0, demo=False)
     picker.run_picker(Mock(), args)
     child.send_signal.assert_called_once_with(signal.SIGINT)
