@@ -30,10 +30,18 @@ Each campaign started from the previous campaign's best model.
 
 ## Use
 
-From `src/` (same on macOS and Windows):
+From the repository root:
+
+macOS:
 
 ```sh
-python -m decision_making.visualization.view_policy ../models/campaign_3/xy_selfplay185_task185_step000262144.pt --self_play
+PYTHONPATH=src .venv/bin/python -m decision_making.visualization.view_policy models/campaign_3/xy_selfplay185_task185_step000262144.pt --self_play
+```
+
+Windows (PowerShell):
+
+```powershell
+$env:PYTHONPATH = "src"; .venv\Scripts\python.exe -m decision_making.visualization.view_policy models/campaign_3/xy_selfplay185_task185_step000262144.pt --self_play
 ```
 
 To put a model on the robot, copy the `.npz` to `~/models` on the Jetson and pick it on the touchscreen ([src/refactor/README.md](../src/refactor/README.md)).

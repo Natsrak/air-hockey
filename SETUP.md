@@ -19,9 +19,8 @@ macOS (Terminal):
 git clone <repository-url> air-hockey-autonomously
 cd air-hockey-autonomously
 python3 -m venv .venv
-source .venv/bin/activate
-python -m pip install --upgrade pip
-python -m pip install -r requirements.txt
+.venv/bin/python -m pip install --upgrade pip
+.venv/bin/python -m pip install -r requirements.txt
 ```
 
 Windows (PowerShell):
@@ -30,36 +29,38 @@ Windows (PowerShell):
 git clone <repository-url> air-hockey-autonomously
 cd air-hockey-autonomously
 py -3.12 -m venv .venv
-.\.venv\Scripts\Activate.ps1
-python -m pip install --upgrade pip
-python -m pip install -r requirements.txt
+.venv\Scripts\python.exe -m pip install --upgrade pip
+.venv\Scripts\python.exe -m pip install -r requirements.txt
 ```
-
-If PowerShell refuses to run `Activate.ps1`, run `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned` once.
 
 `torch` installs the CPU build by default. For an NVIDIA GPU, install the matching CUDA wheel from [pytorch.org](https://pytorch.org/get-started/locally/) before installing the requirements.
 
 ## 3. Conventions used in every guide
 
-- **Run Python from `src/` with the virtual environment active.** The packages (`decision_making`, `refactor`, `tools`, `touchscreen`, `benchmarking`) import each other by those names, so `src/` must be the working directory:
-
-  ```sh
-  cd src
-  ```
-
-  Commands written as `python -m ...` are identical on macOS and Windows. Forward slashes in paths work in PowerShell too.
-- **Trained models** are in the top-level `models/` folder, so from `src/` they are `../models/...`.
-- **macOS MuJoCo viewer:** a passive viewer window (seeded playback, `view_policy` without `--interactive`/`--self_play`) must be started with `mjpython` instead of `python`. `mjpython` is installed with `mujoco` into the venv. The interactive and self-play viewers use plain `python` everywhere.
+- **Run commands from the repository root.** Each command calls the virtual environment's Python directly (`.venv/bin/python` on macOS, `.venv\Scripts\python.exe` on Windows), so the environment never needs to be activated.
+- **`PYTHONPATH=src`.** The packages (`decision_making`, `refactor`, `tools`, `touchscreen`, `benchmarking`) live in `src/` and import each other by those names, so each command puts `src/` on Python's path:
+  - macOS: prefix the command with `PYTHONPATH=src`.
+  - Windows: start the line with `$env:PYTHONPATH = "src";` (it then stays set for that PowerShell window).
+- **Paths** are relative to the repository root, e.g. `models/...` and `src/decision_making/...`. Forward slashes work in PowerShell too.
+- **Guides inside `src/`** (for example `src/decision_making/rl/README.md`) were written to run from `src/`, as `python -m ...` with `../models/...` paths. Either run them from `src/` with the environment activated (`source ../.venv/bin/activate` on macOS, `..\.venv\Scripts\Activate.ps1` on Windows; if PowerShell refuses, run `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned` once), or run them from the root as above, changing `../models/` to `models/`.
+- **macOS MuJoCo viewer:** a passive viewer window (seeded playback, `view_policy` without `--interactive`/`--self_play`) must be started with `.venv/bin/mjpython` instead of `.venv/bin/python`. `mjpython` is installed with `mujoco`. The interactive and self-play viewers use plain `python` everywhere.
 - **Shell scripts** (`*.sh`, `*.sbatch`) run on macOS, Linux, the Jetson and the Duke cluster. On Windows, run them from Git Bash or WSL.
-- **Long commands** are written on one line, so they paste into both shells.
+- **Long commands** are written on one line, so they paste as one command.
 
 ## 4. Check the install
 
-From `src/`, on either OS:
+macOS:
 
 ```sh
-python -m pytest decision_making/tests -q
-python decision_making/physics/generate_geometry.py --check
+PYTHONPATH=src .venv/bin/python -m pytest src/decision_making/tests -q
+PYTHONPATH=src .venv/bin/python src/decision_making/physics/generate_geometry.py --check
+```
+
+Windows:
+
+```powershell
+$env:PYTHONPATH = "src"; .venv\Scripts\python.exe -m pytest src/decision_making/tests -q
+$env:PYTHONPATH = "src"; .venv\Scripts\python.exe src/decision_making/physics/generate_geometry.py --check
 ```
 
 Some tests are skipped automatically:
@@ -72,15 +73,55 @@ Windows-specific limits are listed in [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.m
 
 ## 5. Watch a trained policy (smoke test)
 
-From `src/` (same command on macOS and Windows):
+macOS:
 
 ```sh
-python -m decision_making.visualization.view_policy ../models/campaign_3/xy_selfplay185_task185_step000262144.pt --self_play
+PYTHONPATH=src .venv/bin/python -m decision_making.visualization.view_policy models/campaign_3/xy_selfplay185_task185_step000262144.pt --self_play
+```
+
+Windows:
+
+```powershell
+$env:PYTHONPATH = "src"; .venv\Scripts\python.exe -m decision_making.visualization.view_policy models/campaign_3/xy_selfplay185_task185_step000262144.pt --self_play
 ```
 
 A window opens with two frozen policies playing each other. Drag the puck with the mouse; press **N** for a new rally.
 
-## 6. Hardware (optional)
+## 6. Watch a recorded video
+
+The recordings are in [videos/](videos/). To open one in QuickTime Player (macOS) or the default video player (Windows):
+
+macOS:
+
+```sh
+open -a "QuickTime Player" videos/hardware_runs/trajectory-overlay-self_play_first_goal.mp4
+```
+
+Windows:
+
+```powershell
+Start-Process videos\hardware_runs\trajectory-overlay-self_play_first_goal.mp4
+```
+
+## 7. Open the notebook
+
+[notebooks/campaign0_training_curves.ipynb](notebooks/campaign0_training_curves.ipynb) is saved with its plots, so GitHub shows them. To rerun it, install Jupyter once and open it:
+
+macOS:
+
+```sh
+.venv/bin/python -m pip install notebook
+.venv/bin/python -m jupyter notebook notebooks/campaign0_training_curves.ipynb
+```
+
+Windows:
+
+```powershell
+.venv\Scripts\python.exe -m pip install notebook
+.venv\Scripts\python.exe -m jupyter notebook notebooks/campaign0_training_curves.ipynb
+```
+
+## 8. Hardware (optional)
 
 The robot side is documented beside its code:
 
@@ -106,6 +147,6 @@ arduino-cli core install rp2040:rp2040
 arduino-cli lib install ArduinoJson
 ```
 
-## 7. Duke cluster (optional)
+## 9. Duke cluster (optional)
 
 Large training campaigns ran on the Duke Computer Science cluster under Slurm. Setup and submission are in [src/decision_making/cluster/README.md](src/decision_making/cluster/README.md). Cluster jobs run on Linux. From a laptop you only need `ssh` and `rsync`; on Windows, use WSL.

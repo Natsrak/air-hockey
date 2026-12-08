@@ -5,7 +5,7 @@ All data here was collected or produced by the team. Policies learn in simulatio
 | Folder | Contents | Made by |
 |---|---|---|
 | [benchmark_results/](benchmark_results/) | Hardware benchmark runs K1–K6, by date and spec. Each run has its raw capture, `summary.json` and plots. Runs marked FINAL are the official results quoted in the top-level README. | `src/benchmarking/` ([README](../src/benchmarking/README.md)) |
-| [training/](training/) | Training-campaign manifests and evaluation reports (Campaigns 2–5: stages, seeds, gates and held-out suite results), and how to fetch Campaign 0's learning curves | `src/decision_making/rl/train_*.py` and `src/decision_making/cluster/` |
+| [training/](training/) | Training-campaign manifests and evaluation reports (Campaigns 2–5: stages, seeds, gates and held-out suite results), and Campaign 0's run metrics (the notebook's data) | `src/decision_making/rl/train_*.py` and `src/decision_making/cluster/` |
 | [physics_study/](physics_study/) | Measured puck–wall bounces (restitution targets for the simulated table) | see [physics_study/README.md](physics_study/README.md) |
 
 Full per-run training outputs (`metrics.csv` learning curves, checkpoints, logs) are written to `src/decision_making/runs/`. That folder is not in git because of its size. Selected models are in [models/](../models/).

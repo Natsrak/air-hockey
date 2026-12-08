@@ -9,14 +9,16 @@ The XY interface performed better, so every later campaign outputs XY only. Its 
 
 ## Training curves
 
-[notebooks/campaign0_training_curves.ipynb](../../../notebooks/campaign0_training_curves.ipynb) plots them from `runs/` in this folder. The runs are on the cluster, not in git. To copy only the files the notebook reads (`metrics.csv`, `config.json`, `metadata.json`), run this from the repository root:
+[notebooks/campaign0_training_curves.ipynb](../../../notebooks/campaign0_training_curves.ipynb) plots them from `runs/` in this folder; the notebook is saved with its plots, so GitHub shows them without running anything.
+
+`runs/` holds each run's `metrics.csv`, `config.json` and `metadata.json` (about 50 MB, no checkpoints) for the interception stage: 144 XY runs and 144 XY + velocity runs (48 configurations × seeds 201–203 each). Karstan copied them from the cluster on Dec 8, 2026. The return-stage runs are not included.
+
+To copy them again, run this from the repository root:
 
 macOS / Linux:
 
 ```bash
-rsync -am --include='*/' --include='metrics.csv' --include='config.json' --include='metadata.json' --exclude='*' \
-  kdb98@login.cs.duke.edu:/usr/project/xtmp/kdb98/ECE459/action_space_comparisons/xy_vs_xy_velocity_resweep_01/decision_making/runs/xy_vs_xy_velocity_resweep_01/ \
-  data/training/campaign0/runs/
+rsync -am --include='*/' --include='metrics.csv' --include='config.json' --include='metadata.json' --exclude='*'   kdb98@login.cs.duke.edu:/usr/project/xtmp/kdb98/ECE459/action_space_comparisons/xy_vs_xy_velocity_resweep_01/decision_making/runs/xy_vs_xy_velocity_resweep_01/   data/training/campaign0/runs/
 ```
 
 Windows (PowerShell, through WSL's `rsync`):
@@ -24,5 +26,3 @@ Windows (PowerShell, through WSL's `rsync`):
 ```powershell
 wsl rsync -am --include='*/' --include='metrics.csv' --include='config.json' --include='metadata.json' --exclude='*' kdb98@login.cs.duke.edu:/usr/project/xtmp/kdb98/ECE459/action_space_comparisons/xy_vs_xy_velocity_resweep_01/decision_making/runs/xy_vs_xy_velocity_resweep_01/ data/training/campaign0/runs/
 ```
-
-Check the copied size before committing it (`du -sh data/training/campaign0/runs` on macOS/Linux, `wsl du -sh data/training/campaign0/runs` on Windows). If it's too large for git, commit the notebook with its plots saved instead of the runs.

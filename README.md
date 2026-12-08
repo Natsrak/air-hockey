@@ -10,44 +10,51 @@ A global-shutter camera above the table feeds a Jetson Nano, which finds the red
 
 ## Quick Start
 
-Install once (details, GPU notes and troubleshooting in [SETUP.md](SETUP.md)).
+Every command below runs from the repository root and calls the virtual environment's Python directly, so nothing needs to be activated. `PYTHONPATH=src` lets Python find the project's packages in `src/`. Install details, GPU notes and troubleshooting are in [SETUP.md](SETUP.md).
 
-macOS:
+**macOS** (Terminal):
 
 ```sh
+# Install once
 python3 -m venv .venv
-source .venv/bin/activate
-python -m pip install -r requirements.txt
-cd src
-```
+.venv/bin/python -m pip install -r requirements.txt
 
-Windows (PowerShell):
-
-```powershell
-py -3.12 -m venv .venv
-.\.venv\Scripts\Activate.ps1
-python -m pip install -r requirements.txt
-cd src
-```
-
-Then, from `src/` (same commands on macOS and Windows):
-
-```sh
 # Watch two trained self-play policies play each other (drag the puck with the mouse; N = new rally)
-python -m decision_making.visualization.view_policy ../models/campaign_3/xy_selfplay185_task185_step000262144.pt --self_play
+PYTHONPATH=src .venv/bin/python -m decision_making.visualization.view_policy models/campaign_3/xy_selfplay185_task185_step000262144.pt --self_play
 
 # Grab and throw the puck at a trained policy with the mouse
-python -m decision_making.visualization.view_policy ../models/campaign_3/xy_selfplay185_task185_step000262144.pt --interactive
+PYTHONPATH=src .venv/bin/python -m decision_making.visualization.view_policy models/campaign_3/xy_selfplay185_task185_step000262144.pt --interactive
 
-# Train a small PPO interception policy from scratch, then evaluate it (run folder is printed at the start)
-python -m decision_making.rl.train_ppo --config decision_making/rl/configs/interception_1d_banks.json --device cpu
-python -m decision_making.rl.evaluate decision_making/runs/<run-folder>/checkpoints/best.pt --episodes 100
+# Train a small PPO interception policy from scratch (the run folder is printed at the start), then evaluate it
+PYTHONPATH=src .venv/bin/python -m decision_making.rl.train_ppo --config src/decision_making/rl/configs/interception_1d_banks.json --device cpu
+PYTHONPATH=src .venv/bin/python -m decision_making.rl.evaluate src/decision_making/runs/<run-folder>/checkpoints/best.pt --episodes 100
 
 # Run the test suite
-python -m pytest decision_making/tests -q
+PYTHONPATH=src .venv/bin/python -m pytest src/decision_making/tests -q
 ```
 
-Running on the physical robot (Jetson runtime, Pico firmware, touchscreen) is covered in [src/refactor/README.md](src/refactor/README.md).
+**Windows** (PowerShell):
+
+```powershell
+# Install once
+py -3.12 -m venv .venv
+.venv\Scripts\python.exe -m pip install -r requirements.txt
+
+# Watch two trained self-play policies play each other (drag the puck with the mouse; N = new rally)
+$env:PYTHONPATH = "src"; .venv\Scripts\python.exe -m decision_making.visualization.view_policy models/campaign_3/xy_selfplay185_task185_step000262144.pt --self_play
+
+# Grab and throw the puck at a trained policy with the mouse
+$env:PYTHONPATH = "src"; .venv\Scripts\python.exe -m decision_making.visualization.view_policy models/campaign_3/xy_selfplay185_task185_step000262144.pt --interactive
+
+# Train a small PPO interception policy from scratch (the run folder is printed at the start), then evaluate it
+$env:PYTHONPATH = "src"; .venv\Scripts\python.exe -m decision_making.rl.train_ppo --config src/decision_making/rl/configs/interception_1d_banks.json --device cpu
+$env:PYTHONPATH = "src"; .venv\Scripts\python.exe -m decision_making.rl.evaluate src/decision_making/runs/<run-folder>/checkpoints/best.pt --episodes 100
+
+# Run the test suite
+$env:PYTHONPATH = "src"; .venv\Scripts\python.exe -m pytest src/decision_making/tests -q
+```
+
+Campaign 0's training curves are in [notebooks/campaign0_training_curves.ipynb](notebooks/campaign0_training_curves.ipynb), saved with its plots. Running on the physical robot (Jetson runtime, Pico firmware, touchscreen) is covered in [src/refactor/README.md](src/refactor/README.md).
 
 ## Video Links
 
@@ -59,7 +66,21 @@ Running on the physical robot (Jetson runtime, Pico firmware, touchscreen) is co
 
 The project was evaluated at three levels: the learned policy in simulation, the deployed system's timing and accuracy on the hardware, and play on the real table. Simulation results are on held-out feeds unless noted; full experiment records are in [src/decision_making/EXPERIMENT_HISTORY.md](src/decision_making/EXPERIMENT_HISTORY.md).
 
-### Learned policy (simulation)
+### Training campaigns (Campaign 0 → Campaign 5)
+
+Each campaign started from the previous campaign's best model; every best model is in [models/campaign_N/](models/README.md). All results are simulation results.
+
+| Campaign | What it trained | Best model | Recorded result |
+|---|---|---|---|
+| **0** | Action interface: XY target vs. XY target + arrival velocity, interception stage, 144 runs each (48 configurations × seeds 201–203) | `xy_i05_seed202` | Final evaluation success of the best run 98% (XY) vs. 96% (XY + velocity); median run 39% vs. 29% ([notebook](notebooks/campaign0_training_curves.ipynb)). XY was kept for every later campaign. |
+| **1** | First-contact placement | `xy_first_contact_placement_seed103` | Supplied the hardware and transfer baselines ([history](src/decision_making/EXPERIMENT_HISTORY.md)) |
+| **2** | First-contact quality on slower feeds | `xy_campaign2_ppo00_original_reward_seed402` | 98.5% and 98.0% contact (seeds 401 and 402) on the 600-feed suite. Seed 402: 588/600 contacts, 60/600 returns at or above 1.5 m/s ([record](data/training/campaign5/README.md#project-history-and-why-we-are-here)) |
+| **3** | Two-mallet full-rally self-play against frozen opponents (192-task screen); 3.2 added corner recovery | `xy_selfplay185_task185_step000262144` (from 3.2) | Shortlisted tasks 047, 134 and 185; the first round did not show reliable improvement over frozen seed 402, so task 185 seeded 3.2 |
+| **4** | Self-play with hit-speed and aim bonuses against frozen Campaign 3.2 task 133 | `xy_campaign4_selfplay_task533_step000196608` | Screening, 80 rallies vs. frozen 133: 25 scored, 3 conceded (net +22), 13/80 hard returns; the frozen 133 baseline was 9–9 with 5/80 ([record](data/training/campaign5/README.md#provisional-campaign-4-screening-models-saved-on-the-mac)) |
+| **4 (fine-tuned)** | Karstan's forward-speed reward-cap sweep and full-rail bank-defense fine-tune of the Campaign 4 best | `rank01_task533_…_ft524000` (deployed; not yet in the repo) | *To be added* |
+| **5** | Alternating self-play and bank-shot drill cycles, from the Campaign 4 best | `xy_campaign5_banks_task386_cycle01_step000016384` | *To be added* ([method](data/training/campaign5/README.md)) |
+
+### Other experiments (simulation)
 
 | Experiment | Result |
 |---|---|

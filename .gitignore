@@ -35,6 +35,9 @@ src/decision_making/hardware/testable_ready/
 /data/training/**/collected.json
 /data/training/**/.prepare.lock
 /data/training/**/.collect.lock
+# Campaign 0's run metrics are tracked: the notebook plots them (about 50 MB of CSV/JSON).
+!/data/training/campaign0/runs/
+!/data/training/campaign0/runs/**
 
 # Slurm logs
 campaign_[0-9]*.out

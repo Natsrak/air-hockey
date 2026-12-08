@@ -2,13 +2,22 @@
 
 | Notebook | What it shows |
 |---|---|
-| [campaign0_training_curves.ipynb](campaign0_training_curves.ipynb) | Campaign 0's training curves (success rate and command rejection rate over training), XY vs. XY + velocity actions. This comparison chose the XY-only action space used by every later campaign. It needs the run data copied from the cluster first: see [data/training/campaign0/README.md](../data/training/campaign0/README.md). |
+| [campaign0_training_curves.ipynb](campaign0_training_curves.ipynb) | Campaign 0's training curves (success rate and command rejection rate over training), XY vs. XY + velocity actions. This comparison chose the XY-only action space used by every later campaign. It reads the run data in [data/training/campaign0/runs/](../data/training/campaign0/README.md) and is saved with its plots. |
 
-Open it with Jupyter, from the repository root with the virtual environment from [SETUP.md](../SETUP.md) active (same on macOS and Windows):
+To rerun it, from the repository root:
+
+macOS:
 
 ```sh
-pip install notebook
-jupyter notebook notebooks/campaign0_training_curves.ipynb
+.venv/bin/python -m pip install notebook
+.venv/bin/python -m jupyter notebook notebooks/campaign0_training_curves.ipynb
+```
+
+Windows (PowerShell):
+
+```powershell
+.venv\Scripts\python.exe -m pip install notebook
+.venv\Scripts\python.exe -m jupyter notebook notebooks/campaign0_training_curves.ipynb
 ```
 
 Other analysis was done with scripts so it could also run on the Duke cluster and the Jetson:
