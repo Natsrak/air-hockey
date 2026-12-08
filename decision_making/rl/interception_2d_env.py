@@ -35,10 +35,16 @@ class Interception2DEnv(InterceptionEnv):
     def __init__(self, *, workspace=None, scenario_mixture=None, action_mode="xy",
                  arrival_time_range_s=None, possession_stationary_probability=.5,
                  rejection_penalty_per_second=0., first_contact_shaping=None, slow_feed_seconds=None,
-                 contact_reward=1., **kwargs):
+                 contact_reward=1., miss_reward=-1., honor_feed_timeout=False, **kwargs):
         if type(contact_reward) not in (int, float) or not np.isfinite(contact_reward) or contact_reward < 0.:
             raise ValueError('contact_reward must be a finite nonnegative number')
         self.contact_reward = float(contact_reward)
+        if type(miss_reward) not in (int, float) or not np.isfinite(miss_reward) or miss_reward > 0.:
+            raise ValueError('miss_reward must be a finite nonpositive number')
+        if type(honor_feed_timeout) is not bool or (honor_feed_timeout and slow_feed_seconds is None):
+            raise ValueError('honor_feed_timeout requires slow feeds')
+        self.miss_reward = float(miss_reward)
+        self.honor_feed_timeout = honor_feed_timeout
         self.rejection_penalty_per_second = validate_rate(rejection_penalty_per_second)
         self._reset_accounting()
         from dataclasses import replace
@@ -144,6 +150,11 @@ class Interception2DEnv(InterceptionEnv):
     def _observation(self):
         return encode_observation(*self._sensor_values())
 
+    def _episode_limit(self):
+        if self.honor_feed_timeout:
+            return self.shot_metadata.get('episode_seconds', self.episode_seconds)
+        return super()._episode_limit()
+
     def _contact_bonus(self, shot_result):
         if self.first_contact_shaping is None:
             return 0.
@@ -151,10 +162,11 @@ class Interception2DEnv(InterceptionEnv):
                            projected_goal_x_m=None, first_contact_bonus=0.,
                            outgoing_vx=None, outgoing_vy=None, forward_speed_bonus=0.,
                            first_contact_seconds=float(self.physics.data.time))
-        contacts = self.physics.data.contact
-        if any(contact.dist <= 0 and self.puck_geom in (contact.geom1, contact.geom2)
-               and (contact.geom1 in self.wall_geoms or contact.geom2 in self.wall_geoms)
-               for contact in contacts):
+        contacts = self.physics.puck_contacts
+        if not self.first_contact_shaping.get('measure_wall_contacts', False) and any(
+                contact.dist <= 0 and self.puck_geom in (contact.geom1, contact.geom2)
+                and (contact.geom1 in self.wall_geoms or contact.geom2 in self.wall_geoms)
+                for contact in contacts):
             return 0.
         # Contact detection follows mj_forward. Integrate its impulse using
         # the current command, with no additional policy action.

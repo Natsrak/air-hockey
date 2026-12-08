@@ -23,6 +23,9 @@ class AirHockeyPhysics:
     def __init__(self, model_path: str | Path = DEFAULT_MODEL_PATH, *, two_mallets=False,
                  opponent_mode='scripted'):
         self.model_path = Path(model_path).expanduser().resolve()
+        self.step_backend = None
+        self.puck_probe = None
+        self.accelerated_contacts = None
         self.two_mallets = two_mallets
         self.stationary_opponent = two_mallets and opponent_mode == 'stationary'
         if two_mallets and not self.stationary_opponent:
@@ -103,6 +106,7 @@ class AirHockeyPhysics:
         configured ranges, and actuator targets are synchronized to the mallet.
         """
         mujoco.mj_resetData(self.model, self.data)
+        self.accelerated_contacts = None
         self._set_joint("puck_x", puck_position[0])
         self._set_joint("puck_y", puck_position[1])
         self._set_joint("mallet_x", mallet_position[0])
@@ -148,10 +152,14 @@ class AirHockeyPhysics:
                 actuator = self._actuator[f'{body}_{axis}_target']
                 lo, hi = self.model.actuator_ctrlrange[actuator]
                 self.data.ctrl[actuator] = np.clip(value, lo, hi)
-        for _ in range(n_steps):
-            mujoco.mj_step(self.model, self.data)
-        # Refresh derived positions/velocities after integration, before observation.
-        mujoco.mj_forward(self.model, self.data)
+        if self.step_backend is None:
+            for _ in range(n_steps):
+                mujoco.mj_step(self.model, self.data)
+            # Refresh derived positions/velocities after integration, before observation.
+            mujoco.mj_forward(self.model, self.data)
+        else:
+            for _ in range(n_steps):
+                self.step_backend(self)
         return self.get_state()
 
     def set_puck_state(self, position, velocity=(0., 0.)) -> None:
@@ -165,6 +173,14 @@ class AirHockeyPhysics:
             self._set_velocity(name, speed)
             self.data.qacc_warmstart[self._dof[name]] = 0.
         mujoco.mj_forward(self.model, self.data)
+        self.accelerated_contacts = None
+
+    @property
+    def puck_contacts(self):
+        """Contact records used by puck-based reward and termination logic."""
+        if self.accelerated_contacts is not None:
+            return self.accelerated_contacts
+        return self.data.contact
 
     def get_state(self) -> dict[str, float]:
         """Return planar positions, velocities, and simulation time."""
@@ -173,13 +189,17 @@ class AirHockeyPhysics:
             state[f"{body_name}_x"] = float(self.data.xpos[body_id, 0])
             state[f"{body_name}_y"] = float(self.data.xpos[body_id, 1])
             # Body planar velocity, expressed in world coordinates.
-            velocity = np.zeros(6)
-            mujoco.mj_objectVelocity(
-                self.model, self.data, mujoco.mjtObj.mjOBJ_BODY,
-                body_id, velocity, 0
-            )
-            state[f"{body_name}_vx"] = float(velocity[3])
-            state[f"{body_name}_vy"] = float(velocity[4])
+            if self.accelerated_contacts is None:
+                velocity = np.zeros(6)
+                mujoco.mj_objectVelocity(
+                    self.model, self.data, mujoco.mjtObj.mjOBJ_BODY,
+                    body_id, velocity, 0
+                )
+                vx, vy = velocity[3:5]
+            else:
+                vx, vy = (self.data.qvel[self._dof[f'{body_name}_{axis}']] for axis in ('x', 'y'))
+            state[f"{body_name}_vx"] = float(vx)
+            state[f"{body_name}_vy"] = float(vy)
         return state
 
     def close(self) -> None:

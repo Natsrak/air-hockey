@@ -6,16 +6,19 @@ import torch
 from .rollout_buffer import Transition
 
 
-def _worker(connection, config, seed, completed_steps):
+def _worker(connection, config, seed, completed_steps, env_factory=None):
     env = None
     try:
         torch.set_num_threads(1)
-        from .train_ppo import make_env
-        env = make_env(config)
-        track_modes = 'serve_curriculum' in config['environment_kwargs']
+        use_default_env = env_factory is None
+        if use_default_env:
+            from .train_ppo import make_env
+            env_factory = make_env
+        env = env_factory(config)
+        track_modes = use_default_env and 'serve_curriculum' in config['environment_kwargs']
         if track_modes:
             env.training_step = completed_steps
-        if 'curriculum' in config:
+        if use_default_env and 'curriculum' in config:
             from .curriculum import apply
             apply(env, config['curriculum'], completed_steps)
         connection.send(('ok', env.reset(seed=seed)[0]))
@@ -45,49 +48,22 @@ def _worker(connection, config, seed, completed_steps):
         connection.close()
 
 
-class RolloutWorkers:
-    def __init__(self, config, count, completed_steps=0):
-        context = mp.get_context('spawn')
-        self.connections, self.processes = [], []
+class BatchedRollouts:
+    """Shared policy inference and PPO records for independent simulation lanes."""
+
+    def __init__(self, count, completed_steps=0, *, track_modes=False):
         self.completed_steps = completed_steps
-        self.track_modes = 'serve_curriculum' in config['environment_kwargs']
-        self.mode_counts = {mode: dict(attempts=0, transitions=0) for mode in ('practice','live')}
+        self.track_modes = track_modes
+        self.mode_counts = {mode: dict(attempts=0, transitions=0) for mode in ('practice', 'live')}
         self.placement_counts = {}
-        self.late_counts = {k: v.copy() for k,v in self.mode_counts.items()}
+        self.late_counts = {key: value.copy() for key, value in self.mode_counts.items()}
         self.returns = np.zeros(count)
         self.lengths = np.zeros(count, dtype=int)
-        try:
-            for i in range(count):
-                parent, child = context.Pipe()
-                process = context.Process(target=_worker, args=(child, config, (config['seed']+i) % 2**32, completed_steps))
-                process.start()
-                child.close()
-                self.connections.append(parent)
-                self.processes.append(process)
-            self.observations = np.array([self.receive(c) for c in self.connections])
-        except BaseException:
-            self.close()
-            raise
-
-    @staticmethod
-    def receive(connection):
-        if not connection.poll(120):
-            raise RuntimeError('Rollout worker timed out')
-        status, payload = connection.recv()
-        if status != 'ok':
-            raise RuntimeError(payload)
-        return payload
-
-    def set_progress(self, completed_steps):
-        for connection in self.connections:
-            connection.send(dict(completed_steps=completed_steps))
-        for connection in self.connections:
-            self.receive(connection)
 
     def collect(self, agent, steps):
         completed = []
         while steps:
-            count = min(steps, len(self.connections))
+            count = min(steps, len(self.observations))
             obs = self.observations[:count].copy()
             with torch.no_grad():
                 distribution, values = agent.network(torch.as_tensor(obs, dtype=torch.float32, device=agent.device))
@@ -97,9 +73,7 @@ class RolloutWorkers:
                 raw = raw.cpu().numpy()
                 values = values.cpu().numpy()
             self.completed_steps += count
-            for connection, action in zip(self.connections, actions):
-                connection.send((action, self.completed_steps) if self.track_modes else action)
-            results = [self.receive(c) for c in self.connections[:count]]
+            results = self.step_batch(actions)
             with torch.no_grad():
                 _, next_values = agent.network(torch.as_tensor(np.array([r[1] for r in results]), dtype=torch.float32, device=agent.device))
                 next_values = next_values.cpu().numpy()
@@ -129,6 +103,7 @@ class RolloutWorkers:
                 if terminated or truncated:
                     completed.append(dict(return_=self.returns[i], length=int(self.lengths[i]),
                                           success=bool(info.get('is_success', False)),
+                                          outcome=info.get('outcome'),
                                           curriculum_phase=info.get('curriculum_phase'),
                                           opponent_speed=info.get('opponent_speed'), opponent_acceleration=info.get('opponent_acceleration'),
                                           contacted=bool(info.get('contacted',info.get('is_success',False))),
@@ -139,6 +114,48 @@ class RolloutWorkers:
                     self.returns[i] = self.lengths[i] = 0
             steps -= count
         return completed
+
+class RolloutWorkers(BatchedRollouts):
+    def __init__(self, config, count, completed_steps=0, *, env_factory=None):
+        context = mp.get_context('spawn')
+        self.connections, self.processes = [], []
+        track_modes = env_factory is None and 'serve_curriculum' in config['environment_kwargs']
+        super().__init__(count, completed_steps, track_modes=track_modes)
+        try:
+            for i in range(count):
+                parent, child = context.Pipe()
+                process = context.Process(
+                    target=_worker,
+                    args=(child, config, (config['seed']+i) % 2**32, completed_steps, env_factory),
+                )
+                process.start()
+                child.close()
+                self.connections.append(parent)
+                self.processes.append(process)
+            self.observations = np.array([self.receive(c) for c in self.connections])
+        except BaseException:
+            self.close()
+            raise
+
+    @staticmethod
+    def receive(connection):
+        if not connection.poll(120):
+            raise RuntimeError('Rollout worker timed out')
+        status, payload = connection.recv()
+        if status != 'ok':
+            raise RuntimeError(payload)
+        return payload
+
+    def set_progress(self, completed_steps):
+        for connection in self.connections:
+            connection.send(dict(completed_steps=completed_steps))
+        for connection in self.connections:
+            self.receive(connection)
+
+    def step_batch(self, actions):
+        for connection, action in zip(self.connections, actions):
+            connection.send((action, self.completed_steps) if self.track_modes else action)
+        return [self.receive(c) for c in self.connections[:len(actions)]]
 
     def close(self):
         for c in self.connections:

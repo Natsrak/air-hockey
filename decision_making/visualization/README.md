@@ -37,6 +37,7 @@ MODEL=decision_making/hardware/models/good/good_pt/CAMPAIGN_3/xy_selfplay_seed40
 .venv/bin/python -m decision_making.visualization.view_policy "$MODEL" --interactive_mallet
 .venv/bin/python -m decision_making.visualization.view_policy "$MODEL" --self_play
 .venv/bin/python -m decision_making.visualization.view_policy "$MODEL" --self_play --opponent OTHER_CHECKPOINT
+.venv/bin/python -m decision_making.visualization.view_policy --self_play_opponent "$MODEL" OTHER_CHECKPOINT
 ```
 
 In `--interactive_mallet`, click and drag the blue mallet through the puck to
@@ -55,7 +56,14 @@ alternates sides. The scoreboard shows the current reward and previous ending.
 Press **1** for a regular serve, **2** for a side-rail feed, **3** for an end-rail
 feed, or **4** for a stationary corner puck. **N** starts another sampled rally
 and **Tab** switches the learner's end. Dragging the puck pauses the rally until
-release. Without `--opponent`, both sides use the same checkpoint.
+release. By default, `--self_play` uses the same checkpoint for both sides.
+
+`--self_play_opponent MODEL_A.pt MODEL_B.pt` puts the first checkpoint on the
+teal side and the second on the coral side. It defaults to Campaign 4 rules
+with slow wide serves and a 15-second rally cap. Add
+`--self-play-rules campaign3.2` for the corner-start and stall rules above.
+Mouse puck control, **N** for a new rally and **Tab** to switch ends work in
+both modes.
 
 ## Watch a scripted opponent
 

@@ -1,5 +1,6 @@
 """Train and rank full-rally PPO sweeps without submitting jobs."""
 import argparse
+from collections.abc import Sequence
 from copy import deepcopy
 from dataclasses import dataclass
 import fcntl
@@ -12,12 +13,13 @@ import numpy as np
 import torch
 
 from decision_making.cluster.experiments import REPO, checksum, read, write
-from decision_making.cluster.first_contact_speed_campaign import SUITES
+from decision_making.cluster.first_contact_speed_campaign import MIXTURE, SUITES
 from decision_making.cluster.pool import schedule
 from .corner_starts import START_TYPES, START_WEIGHTS
 from .evaluate import load_agent
 from .ppo_agent import PPOAgent
-from .self_play_env import CornerSelfPlayEnv, SelfPlayEnv
+from .self_play_env import (AttackSelfPlayEnv, CornerSelfPlayEnv, FULL_SPEED_BONUS_AT,
+                            HARD_RETURN_SPEED, SelfPlayEnv)
 from .train_ppo import (_restore_rng_state, collect_rollout, make_env, save_checkpoint,
                         validate_device)
 
@@ -43,6 +45,8 @@ GUARDRAIL = .95
 GOOD_PT = REPO / 'decision_making/hardware/models/good/good_pt'
 TASK185_SHA256 = '905c7d1ed9ba7507e558d20c2726aa54e676ef965ca16d7d45c597ab63d53e0c'
 TASK185_PATH = GOOD_PT / 'CAMPAIGN_3/xy_selfplay_seed402_task185_step000262144.pt'
+TASK133_SHA256 = '9b3138029645dba7712eded46ceb76741aa3f83e2b747c9d9bd0addd084f7fc1'
+TASK133_PATH = GOOD_PT / 'CAMPAIGN_3.2/xy_selfplay185_task133_step000262144.pt'
 TASK185_TASKS = tuple(dict(task=i, opponent=185, recipe=recipe, seed=seed)
                       for i, (recipe, seed) in enumerate(product(range(len(RECIPES)), range(460_001, 460_025))))
 
@@ -52,19 +56,61 @@ class Sweep:
     name: str
     learner: int
     parents: dict
-    tasks: tuple
+    tasks: Sequence
     env_class: type
     finalists_per_opponent: int
 
 
 LEGACY = Sweep('seed402', 402, PARENTS, TASKS, SelfPlayEnv, 4)
 FOLLOWUP = Sweep('task185', 185, {185: TASK185_SHA256}, TASK185_TASKS, CornerSelfPlayEnv, 8)
+ATTACK_CAMPAIGN = 'campaign4-self-play'
+FIXED_CAMPAIGN = 'campaign4-fixed-feed'
+CAMPAIGN4_ARMS = (ATTACK_CAMPAIGN, FIXED_CAMPAIGN)
+
+
+class AttackTasks(Sequence):
+    def __init__(self, count):
+        self.indices = range(count)
+
+    def __len__(self):
+        return len(self.indices)
+
+    def __getitem__(self, index):
+        if isinstance(index, slice):
+            return [self[i] for i in self.indices[index]]
+        task = self.indices[index]
+        recipe, seed = task % len(RECIPES), 470_001 + task // len(RECIPES)
+        return dict(task=task, opponent=133, recipe=recipe, seed=seed)
+
+
+def attack_sweep(task_count, name=ATTACK_CAMPAIGN):
+    # Round-robin allocation differs by at most one seed between PPO settings.
+    return Sweep(name, 133, {133: TASK133_SHA256}, AttackTasks(task_count), AttackSelfPlayEnv, 8)
+
+
+def fixed_feed_config(source_config):
+    """Keep the source observation/interface and use Campaign 2 feed mechanics."""
+    config = deepcopy(source_config)
+    config['environment_kwargs'].update(
+        scenario_mixture=dict(MIXTURE), shot_mixture=dict(direct=.4, left_bank=.3, right_bank=.3),
+        shot_speed_range=[.6, 1.4], launch_y_range=[.75, 1.15], defense_y=.207645,
+        randomize_mallet=True, continuous=False, initial_recovery_seconds=[0., 0.],
+        episode_seconds=3., slow_feed_seconds=5., honor_feed_timeout=True,
+        contact_reward=0., miss_reward=0., rejection_penalty_per_second=0.,
+        first_contact_shaping=dict(direction_bonus=0., placement_bonus=.80,
+                                   forward_speed_curve=[[0., 0.], [HARD_RETURN_SPEED, 0.], [FULL_SPEED_BONUS_AT, 1.50]],
+                                   measure_wall_contacts=True))
+    return config
 
 
 def parent_path(seed):
-    path = (TASK185_PATH if seed == 185 else
-            GOOD_PT / f'CAMPAIGN_2/xy_campaign2_ppo00_original_reward_seed{seed}.pt')
-    expected = TASK185_SHA256 if seed == 185 else PARENTS[seed]
+    if seed == 133:
+        path, expected = TASK133_PATH, TASK133_SHA256
+    elif seed == 185:
+        path, expected = TASK185_PATH, TASK185_SHA256
+    else:
+        path = GOOD_PT / f'CAMPAIGN_2/xy_campaign2_ppo00_original_reward_seed{seed}.pt'
+        expected = PARENTS[seed]
     if checksum(path) != expected:
         raise ValueError(f'Parent {seed} checkpoint checksum changed')
     return path
@@ -78,7 +124,7 @@ def load_parents(device, sweep=LEGACY):
 
 
 def rally_schedule(start, repeats, sweep):
-    if sweep == LEGACY:
+    if sweep != FOLLOWUP:
         for far, serve_far, index in product((False, True), (False, True), range(repeats)):
             yield start + index, dict(learner_far=far, serve_far=serve_far)
         return
@@ -137,38 +183,82 @@ def slow_feed_schedule(config, *, final=False, smoke=False):
             for band, scenario in enumerate(SLOW_BANDS) for i in range(count)]
 
 
-def slow_contacts(agent, config, *, final=False, smoke=False):
+def evaluate_feeds(agent, config, feeds):
+    """Collect terminal measurements from the existing single-contact environment."""
     env = make_env(config)
     try:
-        feeds = slow_feed_schedule(config, final=final, smoke=smoke)
-        counts = {scenario: dict(contacts=0, feeds=0) for scenario in SLOW_BANDS}
         for feed in feeds:
             obs, _ = env.reset(seed=feed['seed'], options={k: v for k, v in feed.items() if k != 'seed'})
             while True:
                 obs, _, ended, truncated, info = env.step(agent.predict(obs))
                 if ended or truncated:
-                    row = counts[feed['scenario']]
-                    row['contacts'] += int(info['is_success'])
-                    row['feeds'] += 1
+                    yield feed, info
                     break
-        for row in counts.values():
-            row['rate'] = row['contacts'] / row['feeds']
-        return counts
     finally:
         env.close()
+
+
+def slow_contact_totals(evaluations):
+    counts = {scenario: dict(contacts=0, feeds=0) for scenario in SLOW_BANDS}
+    for feed, info in evaluations:
+        if feed['scenario'] in counts:
+            row = counts[feed['scenario']]
+            row['contacts'] += int(info['is_success'])
+            row['feeds'] += 1
+    for row in counts.values():
+        row['rate'] = row['contacts'] / row['feeds']
+    return counts
+
+
+def slow_contacts(agent, config, *, final=False, smoke=False):
+    feeds = slow_feed_schedule(config, final=final, smoke=smoke)
+    return slow_contact_totals(evaluate_feeds(agent, config, feeds))
+
+
+def hard_return_totals(evaluations):
+    feeds = hard = 0
+    for _, info in evaluations:
+        feeds += 1
+        shot = next(iter(info.get('shot_results', ())), {})
+        vy = shot.get('outgoing_vy')
+        hard += bool(info['is_success'] and vy is not None and vy > HARD_RETURN_SPEED)
+    return dict(feeds=feeds, hard_returns=hard, rate=hard / feeds, forward_threshold_m_s=HARD_RETURN_SPEED)
+
+
+def fixed_feed_score(goal_difference, hard_return_rate):
+    return .5 * ((goal_difference + 1.) / 2.) + .5 * hard_return_rate
+
+
+def selection_value(metrics):
+    return metrics.get('selection_score', metrics['goal_difference'])
 
 
 def assess(agent, config, parents, *, final=False, smoke=False, sweep=LEGACY, baseline=None):
     if sweep == FOLLOWUP:
         start = 94_090_000 if final else 94_020_000
         repeats = 2 if smoke else 120 if final else 20
+    elif sweep.name in CAMPAIGN4_ARMS:
+        start = 95_090_000 if final else 95_020_000
+        repeats = 2 if smoke else 120 if final else 20
     else:
         start = 93_090_000 if final else 93_020_000
         repeats = 1 if smoke else 64 if final else 8
     metrics = rally_metrics(agent, config, parents, start=start, repeats=repeats, sweep=sweep)
-    metrics['slow_contacts'] = slow_contacts(agent, config, final=final, smoke=smoke)
+    if sweep.name in CAMPAIGN4_ARMS:
+        seed, count = SUITES['test'] if final and not smoke else (
+            95_050_000 if final else 95_010_000, 4 if smoke else 80)
+        feeds = schedule(dict(seed_start=seed, episodes=count), config)
+        evaluations = list(evaluate_feeds(agent, config, feeds))
+        metrics['hard_returns'] = hard_return_totals(evaluations)
+        if final and not smoke:
+            # This is the same 360 slow feeds used by the existing final guardrail.
+            metrics['slow_contacts'] = slow_contact_totals(evaluations)
+    if 'slow_contacts' not in metrics:
+        metrics['slow_contacts'] = slow_contacts(agent, config, final=final, smoke=smoke)
+    if sweep.name == FIXED_CAMPAIGN:
+        metrics['selection_score'] = fixed_feed_score(metrics['goal_difference'], metrics['hard_returns']['rate'])
     metrics['eligible'] = all(row['rate'] > GUARDRAIL for row in metrics['slow_contacts'].values())
-    if baseline is not None:
+    if baseline is not None and sweep == FOLLOWUP:
         reduction = baseline['learner_stall_rate'] - metrics['learner_stall_rate']
         metrics['stall_rate_reduction'] = reduction
         if not smoke:
@@ -181,8 +271,12 @@ def write_baseline(root, parents, sweep, smoke):
     reports = {key: assess(agent, config, parents, final=final, smoke=smoke, sweep=sweep)
                for key, final in (('screen', False), ('final', True))}
     write(root / 'baseline.json', dict(parent=sweep.parents[sweep.learner], smoke=smoke, **reports))
-    print(f"Frozen 185 learner stall rates: screen {reports['screen']['learner_stall_rate']:.3f}, "
-          f"final {reports['final']['learner_stall_rate']:.3f}", flush=True)
+    if sweep == FOLLOWUP:
+        print(f"Frozen 185 learner stall rates: screen {reports['screen']['learner_stall_rate']:.3f}, "
+              f"final {reports['final']['learner_stall_rate']:.3f}", flush=True)
+    else:
+        print(f"Frozen {sweep.learner} goal differential: screen {reports['screen']['goal_difference']:+.3f}, "
+              f"final {reports['final']['goal_difference']:+.3f}", flush=True)
 
 
 def baseline_metrics(root, sweep, smoke, key):
@@ -190,7 +284,7 @@ def baseline_metrics(root, sweep, smoke, key):
         return None
     data = read(root / 'baseline.json')
     if data['parent'] != sweep.parents[sweep.learner] or data['smoke'] != smoke:
-        raise ValueError('Frozen task 185 baseline does not match this sweep')
+        raise ValueError(f'Frozen task {sweep.learner} baseline does not match this sweep')
     return data[key]
 
 
@@ -200,7 +294,8 @@ def train_task(task, root, parents, device, *, stage, smoke=False, selected=None
     latest = folder / 'latest.pt'
     base, source_config = parents[sweep.learner]
     baseline = baseline_metrics(root, sweep, smoke, 'screen')
-    config = deepcopy(source_config)
+    fixed = sweep.name == FIXED_CAMPAIGN
+    config = fixed_feed_config(source_config) if fixed else deepcopy(source_config)
     recipe = RECIPES[task['recipe']].copy()
     std = recipe.pop('exploration_std')
     config['seed'] = task['seed']
@@ -214,10 +309,12 @@ def train_task(task, root, parents, device, *, stage, smoke=False, selected=None
     identity = dict(version=1, task=task, stage=stage, smoke=smoke,
                     parent_sha256=sweep.parents[sweep.learner], opponent_sha256=sweep.parents[task['opponent']],
                     promoted_from=selected)
+    if sweep.name in CAMPAIGN4_ARMS:
+        identity['campaign'] = sweep.name
     torch.manual_seed(task['seed'])
     agent = PPOAgent(8, 2, config, device=device)
     agent.network.actor.load_state_dict(base.network.actor.state_dict())
-    env = sweep.env_class(agent, config, *parents[task['opponent']])
+    env = make_env(config) if fixed else sweep.env_class(agent, config, *parents[task['opponent']])
     state = dict(identity=identity, episode_index=0, best=None, last=None,
                  patience_score=None, stale=0, stop_reason=None)
     steps = updates = 0
@@ -229,10 +326,11 @@ def train_task(task, root, parents, device, *, stage, smoke=False, selected=None
                         early_stopping_streak=state['stale'], self_play_state=state)
 
     def evaluate():
-        metrics = assess(agent, config, parents, smoke=smoke, sweep=sweep, baseline=baseline)
-        score = metrics['goal_difference']
+        evaluation_config = source_config if fixed else config
+        metrics = assess(agent, evaluation_config, parents, smoke=smoke, sweep=sweep, baseline=baseline)
+        score = selection_value(metrics)
         state['last'] = dict(metrics, steps=steps)
-        if metrics['eligible'] and (state['best'] is None or score > state['best']['goal_difference']):
+        if metrics['eligible'] and (state['best'] is None or score > selection_value(state['best'])):
             name = f'candidate-{steps:09d}.pt'
             state['best'] = dict(metrics, steps=steps, checkpoint=name)
             save(folder / name)
@@ -257,7 +355,7 @@ def train_task(task, root, parents, device, *, stage, smoke=False, selected=None
                 raise ValueError('Promoted screening checkpoint changed')
             payload = torch.load(candidate, map_location='cpu', weights_only=False)
             state['episode_index'] = payload['self_play_state']['episode_index']
-            state['patience_score'] = selected['goal_difference']
+            state['patience_score'] = selection_value(selected['metrics'])
             state['best'] = dict(selected['metrics'], checkpoint=candidate.name, source='screen')
             state['last'] = selected['metrics']
         else:
@@ -269,7 +367,8 @@ def train_task(task, root, parents, device, *, stage, smoke=False, selected=None
 
         # Start a fresh rally after a restart, using a reproducible seed and the
         # saved position in the side/serve schedule. Optimizer state is retained.
-        env.episode_index = state['episode_index']
+        if not fixed:
+            env.episode_index = state['episode_index']
         obs, _ = env.reset(seed=task['seed'] + updates * 10_000)
         episode_reward, episode_length = 0., 0
         while state['stop_reason'] is None:
@@ -281,7 +380,8 @@ def train_task(task, root, parents, device, *, stage, smoke=False, selected=None
             agent.update()
             steps += stride
             updates += 1
-            state['episode_index'] = env.episode_index
+            if not fixed:
+                state['episode_index'] = env.episode_index
             if steps % interval == 0 or steps == limit:
                 evaluate()
             if stage == 'continue' and state['stale'] >= PATIENCE:
@@ -298,7 +398,10 @@ def train_task(task, root, parents, device, *, stage, smoke=False, selected=None
 
 
 def select(root, *, smoke=False, sweep=LEGACY):
-    tasks = sweep.tasks if not smoke else (sweep.tasks[0], sweep.tasks[len(sweep.tasks) // 2])
+    tasks = sweep.tasks
+    if smoke:
+        second = 1 if sweep.name in CAMPAIGN4_ARMS else len(tasks) // 2
+        tasks = (tasks[0], tasks[second])
     results = [read(root / 'screen' / f"task-{task['task']:03d}" / 'result.json') for task in tasks]
     promoted = []
     for opponent in sweep.parents:
@@ -309,10 +412,10 @@ def select(root, *, smoke=False, sweep=LEGACY):
             if eligible or (smoke and runs):
                 # The recipe score includes every replicate, even those failing
                 # contact. Selection of an individual uses eligible models only.
-                mean = float(np.mean([(row['best'] or row['last'])['goal_difference'] for row in runs]))
+                mean = float(np.mean([selection_value(row['best'] or row['last']) for row in runs]))
                 recipes.append((mean, recipe, eligible or runs))
         for mean, _, runs in sorted(recipes, key=lambda row: (-row[0], row[1]))[:sweep.finalists_per_opponent]:
-            winner = max(runs, key=lambda row: ((row['best'] or row['last'])['goal_difference'], -row['task']))
+            winner = max(runs, key=lambda row: (selection_value(row['best'] or row['last']), -row['task']))
             best = winner['best']
             if best is None and smoke:
                 # A tiny local pipeline smoke need not clear the gameplay gate.
@@ -343,8 +446,9 @@ def final_task(index, root, parents, device, *, smoke=False, sweep=LEGACY):
         checkpoint = root / stage / f'task-{task:03d}' / best['checkpoint']
         agent, config = load_agent(checkpoint, device=device)
         label = f'task-{task:03d}'
+    evaluation_config = parents[sweep.learner][1] if sweep.name == FIXED_CAMPAIGN else config
     metrics = baseline if index == 0 and baseline is not None else assess(
-        agent, config, parents, final=True, smoke=smoke, sweep=sweep, baseline=baseline)
+        agent, evaluation_config, parents, final=True, smoke=smoke, sweep=sweep, baseline=baseline)
     write(root / 'final' / f'task-{index:03d}.json',
           dict(label=label, checkpoint=str(checkpoint), sha256=checksum(checkpoint), **metrics))
     print(label, metrics, flush=True)
@@ -353,23 +457,33 @@ def final_task(index, root, parents, device, *, smoke=False, sweep=LEGACY):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('stage', choices=('manifest', 'baseline', 'screen', 'select', 'continue', 'final', 'rank'))
-    parser.add_argument('--campaign', choices=(LEGACY.name, FOLLOWUP.name), default=LEGACY.name)
+    parser.add_argument('--campaign', choices=(LEGACY.name, FOLLOWUP.name, *CAMPAIGN4_ARMS), default=LEGACY.name)
+    parser.add_argument('--task-count', type=int, help='explicit array size for a Campaign 4 arm')
     parser.add_argument('--output', type=Path)
     parser.add_argument('--task', type=int, default=int(os.environ.get('SLURM_ARRAY_TASK_ID', '0')))
     parser.add_argument('--device', default='cpu')
     parser.add_argument('--smoke', action='store_true', help='use a tiny isolated local smoke sweep')
     args = parser.parse_args()
-    sweep = FOLLOWUP if args.campaign == FOLLOWUP.name else LEGACY
+    if args.campaign in CAMPAIGN4_ARMS:
+        if args.task_count is None or args.task_count < len(RECIPES):
+            parser.error(f'Campaign 4 requires --task-count of at least {len(RECIPES)}')
+        sweep = attack_sweep(args.task_count, args.campaign)
+    else:
+        if args.task_count is not None:
+            parser.error('--task-count is for Campaign 4')
+        sweep = FOLLOWUP if args.campaign == FOLLOWUP.name else LEGACY
     if args.smoke and args.output is None:
         parser.error('--smoke requires an explicit separate --output directory')
-    root = (args.output or Path(f'training/self-play-{sweep.learner}')).resolve()
+    default_output = (Path('training/campaign4') / sweep.name.removeprefix('campaign4-')
+                      if sweep.name in CAMPAIGN4_ARMS else Path(f'training/self-play-{sweep.learner}'))
+    root = (args.output or default_output).resolve()
     if args.stage == 'baseline' and sweep == LEGACY:
-        parser.error('The baseline stage is for --campaign task185')
+        parser.error('The baseline stage is for --campaign task185 or a Campaign 4 arm')
     if args.stage == 'manifest':
         for seed in sweep.parents:
             parent_path(seed)
         write(root / 'manifest.json', dict(version=1, learner=sweep.learner, parent_sha256=sweep.parents,
-                                         recipes=RECIPES, tasks=sweep.tasks, screen_steps=SCREEN_STEPS,
+                                         recipes=RECIPES, tasks=list(sweep.tasks), screen_steps=SCREEN_STEPS,
                                          evaluation_interval=EVAL_INTERVAL, plateau_patience=PATIENCE,
                                          plateau_min_gain=MIN_GAIN, slow_contact_guardrail=GUARDRAIL))
         print(f'{len(sweep.tasks)} screening tasks', flush=True)
@@ -378,14 +492,16 @@ def main():
     elif args.stage == 'rank':
         count = len(read(root / 'shortlist.json'))
         reports = [read(root / 'final' / f'task-{i:03d}.json') for i in range(count + 1)]
-        candidates = sorted(reports[1:], key=lambda row: (not row['eligible'], -row['goal_difference'], row['label']))
+        candidates = sorted(reports[1:], key=lambda row: (not row['eligible'], -selection_value(row), row['label']))
         winner = next((row['label'] for row in candidates
-                       if row['eligible'] and row['goal_difference'] > reports[0]['goal_difference']), None)
+                       if row['eligible'] and selection_value(row) > selection_value(reports[0])), None)
         write(root / 'ranking.json', dict(baseline=reports[0], candidates=candidates, winner=winner))
         print(f'Winner: {winner or "no eligible improvement over the frozen baseline"}')
     else:
         if args.task < 0:
             parser.error('--task must be nonnegative')
+        if args.stage == 'screen' and args.task >= len(sweep.tasks):
+            parser.error(f'Screening task must be below {len(sweep.tasks)}')
         torch.set_num_threads(1)
         device = str(validate_device(args.device))
         lock = root / 'locks' / f'{args.stage}-{args.task:03d}.lock'

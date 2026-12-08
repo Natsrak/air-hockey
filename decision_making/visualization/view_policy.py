@@ -3,7 +3,7 @@
 macOS: .venv/bin/mjpython -m decision_making.visualization.view_policy RUN_OR_PT
 Use --list to discover runs; --headless checks playback without a window.
 Use --interactive to grab and throw the puck in a continuous session.
-Use --interactive_mallet or --self_play for a two-mallet table.
+Use --interactive_mallet, --self_play, or --self_play_opponent for a two-mallet table.
 """
 from __future__ import annotations
 
@@ -206,8 +206,17 @@ def main(argv=None):
                               help='grab and throw the opponent mallet or switch to the puck with M')
     display_mode.add_argument('--self_play', action='store_true',
                               help='play two frozen policies in continuous rallies')
+    display_mode.add_argument('--self_play_opponent', type=Path, nargs=2,
+                              metavar=('MODEL_A', 'MODEL_B'),
+                              help='play two explicit checkpoints or runs against each other')
+    parser.add_argument('--campaign5-feed', choices=('banks', 'defense'),
+                        help='preview Campaign 5 fixed-feed starts, paused at launch')
+    parser.add_argument('--campaign5-play-out', action='store_true',
+                        help='continue Campaign 5 feeds after contact to see actual goals')
     parser.add_argument('--opponent', type=Path,
                         help='second checkpoint or run for --self_play (defaults to the first)')
+    parser.add_argument('--self-play-rules', choices=('campaign3.2', 'campaign4', 'campaign5'),
+                        help='rally rules (campaign3.2 for --self_play, campaign4 for --self_play_opponent)')
     parser.add_argument('--scripted-manifest', type=Path,
                         help='play against the scripted mallet using the campaign manifest')
     parser.add_argument('--human-opponent', action='store_true',
@@ -230,18 +239,34 @@ def main(argv=None):
         parser.error('speed must be finite and positive')
     if not math.isfinite(args.hold_seconds) or args.hold_seconds < 0:
         parser.error('hold-seconds must be finite and nonnegative')
+    path, opponent_path = args.path, args.opponent
+    explicit_match = args.self_play_opponent is not None
+    if explicit_match:
+        if path is not None or opponent_path is not None:
+            parser.error('--self_play_opponent takes both model paths directly')
+        path, opponent_path = args.self_play_opponent
+    self_play = args.self_play or explicit_match
     if args.list:
         list_runs(args.runs_root)
-        if args.path is None:
+        if path is None:
             return
-    if args.path is None:
+    if path is None:
         parser.error('provide a checkpoint/run path, or --list')
     if args.headless and args.episodes == 0:
         parser.error('headless playback requires a finite episode count')
     if args.opponent is not None and not args.self_play:
         parser.error('--opponent requires --self_play')
-    interactive = args.interactive or args.interactive_mallet or args.self_play
-    if interactive and any(value is not None for value in (
+    if args.self_play_rules is not None and not self_play:
+        parser.error('--self-play-rules requires --self_play or --self_play_opponent')
+    if args.campaign5_feed and (self_play or args.interactive or args.interactive_mallet):
+        parser.error('--campaign5-feed already provides an interactive feed viewer')
+    if args.campaign5_feed and args.scripted_manifest is not None:
+        parser.error('--campaign5-feed and --scripted-manifest are separate viewers')
+    if args.campaign5_play_out and not args.campaign5_feed:
+        parser.error('--campaign5-play-out requires --campaign5-feed')
+    rules = args.self_play_rules or ('campaign4' if explicit_match else 'campaign3.2')
+    interactive = args.interactive or args.interactive_mallet or self_play
+    if (interactive or args.campaign5_feed) and any(value is not None for value in (
             args.rail, args.rail_gap, args.launch_y, args.shot_speed,
             args.puck_position, args.puck_velocity, args.mallet_x)):
         parser.error('Interactive modes use pointer input and do not accept launch options')
@@ -253,14 +278,24 @@ def main(argv=None):
             args.puck_position, args.puck_velocity, args.mallet_x))):
         parser.error('--scripted-manifest uses calibrated two-mallet rallies')
     try:
-        checkpoint = resolve_checkpoint(args.path, args.checkpoint)
-        opponent_checkpoint = (resolve_checkpoint(args.opponent, args.checkpoint)
-                               if args.opponent is not None else checkpoint)
-    except FileNotFoundError as exc:
+        checkpoint = resolve_checkpoint(path, args.checkpoint)
+        opponent_checkpoint = (resolve_checkpoint(opponent_path, args.checkpoint)
+                               if opponent_path is not None else checkpoint)
+        if rules == 'campaign4' and opponent_path is None:
+            from decision_making.rl.train_self_play import parent_path
+            opponent_checkpoint = parent_path(133)
+        if rules == 'campaign5' and opponent_path is None:
+            from decision_making.rl.train_campaign5 import STARTER
+            opponent_checkpoint = STARTER
+    except (FileNotFoundError, ValueError) as exc:
         parser.error(str(exc))
     agent, config = load_agent(checkpoint, device=args.device)
     environment = config['environment']
-    if args.scripted_manifest:
+    if args.campaign5_feed:
+        from decision_making.rl.campaign5_env import Campaign5FeedEnv
+        env = Campaign5FeedEnv(config, specialist=args.campaign5_feed == 'defense',
+                               play_out=args.campaign5_play_out, show_contact_shaping=True)
+    elif args.scripted_manifest:
         from decision_making.rl.scripted_curriculum import campaign_environment
         try:
             manifest = json.loads(args.scripted_manifest.read_text())
@@ -288,10 +323,17 @@ def main(argv=None):
                   hold_seconds=args.hold_seconds)
     opponent_env = None
     try:
+        if args.campaign5_feed:
+            if args.headless:
+                play(agent, env, f'campaign5-{args.campaign5_feed}', reset_options={}, **kwargs)
+            else:
+                from decision_making.visualization.interactive_puck import run_interactive
+                run_interactive(agent, env, seed=args.seed_start, speed=args.speed, campaign5_feed=True)
+            return
         if interactive:
             from decision_making.visualization.interactive_puck import run_interactive
             opponent_agent = None
-            if args.self_play:
+            if self_play:
                 opponent_agent, opponent_config = agent, config
                 if opponent_checkpoint != checkpoint:
                     opponent_agent, opponent_config = load_agent(opponent_checkpoint, device=args.device)
@@ -300,7 +342,8 @@ def main(argv=None):
             try:
                 run_interactive(agent, env, seed=args.seed_start, speed=args.speed,
                                 interactive_mallet=args.interactive_mallet,
-                                opponent_agent=opponent_agent, opponent_env=opponent_env)
+                                opponent_agent=opponent_agent, opponent_env=opponent_env,
+                                campaign4=rules == 'campaign4', campaign5=rules == 'campaign5')
             except ValueError as exc:
                 parser.error(str(exc))
             return

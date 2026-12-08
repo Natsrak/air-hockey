@@ -21,6 +21,7 @@ class InterceptionEnv(gym.Env):
     """
     metadata = {'render_modes': ['human']}
     contact_reward = 1.
+    miss_reward = -1.
 
     def __init__(self, *, limits=MotionLimits(), defense_y=.207645,
                  frame_skip=10, episode_seconds=3., render_mode=None,
@@ -99,7 +100,7 @@ class InterceptionEnv(gym.Env):
 
     def _contact(self):
         return any({c.geom1, c.geom2} == {self.puck_geom, self.mallet_geom}
-                   and c.dist <= 0 for c in self.physics.data.contact)
+                   and c.dist <= 0 for c in self.physics.puck_contacts)
 
     def _contact_bonus(self, shot_result):
         return 0.
@@ -209,6 +210,7 @@ class InterceptionEnv(gym.Env):
         accepted = self._command(self._center() if self.mode == 'recover' else target)
         terminated = truncated = False
         reward = 0.
+        episode_limit = self._episode_limit()
         for _ in range(self.frame_skip):
             # Launch at a decision boundary so the policy observes the new shot
             # before its action is used. Recovery can be interrupted mid-motion.
@@ -226,7 +228,7 @@ class InterceptionEnv(gym.Env):
                     shot_result = {'shot_type': self.shot_metadata['shot_type'],
                                    'outcome': outcome}
                     self.shot_results.append(shot_result)
-                    reward += {'contact': self.contact_reward, 'miss': -1., 'timeout': 0.}[outcome]
+                    reward += {'contact': self.contact_reward, 'miss': self.miss_reward, 'timeout': 0.}[outcome]
                     if outcome == 'contact':
                         reward += self._contact_bonus(shot_result)
                     if self.continuous:
@@ -235,7 +237,7 @@ class InterceptionEnv(gym.Env):
                         accepted = self._command(self._center()) and accepted
                     else:
                         terminated, truncated = outcome != 'timeout', outcome == 'timeout'
-            if s['time'] >= self.episode_seconds-1e-10:
+            if s['time'] >= episode_limit-1e-10:
                 truncated = not terminated
             if terminated or truncated:
                 break
@@ -251,6 +253,9 @@ class InterceptionEnv(gym.Env):
         if self.render_mode == 'human':
             self.render()
         return self._observation(), reward, terminated, truncated, self._info(accepted)
+
+    def _episode_limit(self):
+        return self.episode_seconds
 
     def render(self):
         if self.render_mode == 'human':
