@@ -30,7 +30,7 @@ def test_first_contact_speed_bonus(speed, projected_x, weighted, speed_bonus, re
         shaping['weight_speed_by_goal_aim'] = True
     contact = SimpleNamespace(
         first_contact_shaping=shaping,
-        physics=SimpleNamespace(data=SimpleNamespace(time=0., contact=[])),
+        physics=SimpleNamespace(data=SimpleNamespace(time=0., contact=[]), puck_contacts=[]),
         opponent_goal_y=1.5,
         opponent_goal_mouth=(.2, .4),
         _advance=lambda: dict(puck_x=.3, puck_y=.5, puck_vx=(projected_x - .3) * speed,

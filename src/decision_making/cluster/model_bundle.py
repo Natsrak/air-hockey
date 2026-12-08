@@ -180,7 +180,7 @@ def prepare(output, hardware_root=None):
                      f'{config["interface_version"]} | {m.get("hardware_artifact", "simulation")} |')
         del agent
     legacy = []
-    for path in sorted((Path(__file__).resolve().parents[3] / 'models').rglob('*.npz')):
+    for path in sorted((Path(__file__).resolve().parents[3] / 'models').glob('*.npz')):
         with np.load(path, allow_pickle=False) as data:
             metadata = json.loads(str(data['metadata'].item()))
         legacy.append(dict(path=str(path.resolve()), sha256=checksum(path), metadata=metadata,

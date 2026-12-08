@@ -6,7 +6,10 @@ import argparse
 from contextlib import contextmanager
 from datetime import datetime, timezone
 import time
-from decision_making import portable_lock as fcntl
+try:
+    import fcntl
+except ImportError:  # Windows; this script also runs standalone on the cluster, so keep stdlib first
+    from decision_making import portable_lock as fcntl
 import getpass
 import hashlib
 import json
