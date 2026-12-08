@@ -128,6 +128,8 @@ SONG_ROWS, SONG_TOP, SONG_STEP, SONG_H = 5, 108, 56, 50
 SONG_PREV, SONG_NEXT = (8, 390, 124, 40), (140, 390, 124, 40)
 SONG_TOGGLE, SONG_SKIP = (8, 436, 124, 40), (140, 436, 124, 40)
 RUN_MUSIC_Y = 168
+RUN_MODEL = (8, 120, 168, 42)
+RUN_RESET_SCORE = (182, 120, 82, 42)
 LIVE_SCORE = (8, 10, 256, 104)
 FINAL_SCORE = (8, 90, 256, 148)
 PLAY_AGAIN, WIN_MENU = (8, 328, 256, 68), (8, 412, 256, 60)
@@ -139,6 +141,12 @@ PAUSED_REHOME = (140, 398, 124, 74)
 
 
 VOLUME_STEP = 5
+# Reset score takes a second tap within this time, so a stray touch can't clear the score.
+RESET_CONFIRM_S = 3
+# Give up on "Resetting..." if no reset score arrives by then (the Pico allows about 4 s).
+RESET_WAIT_S = 8
+# Pico scoreboard states where the runner is still settling or zeroing the score.
+SYNCING_STATES = ("boot", "power_pulse", "reset_pulse", "awaiting_restore", "awaiting_reset")
 
 
 def model_row_box(row):
@@ -313,6 +321,9 @@ class RunnerStatus(PickerRunnerStatus):
         self.can_rehome = False
         self.rehoming = False
         self.camera_warning = False
+        self.can_reset_score = False
+        self.score_resetting = False
+        self.score_reset_failed = False
 
     def consume(self, line):
         super().consume(line)
@@ -325,7 +336,19 @@ class RunnerStatus(PickerRunnerStatus):
         if not isinstance(event, dict):
             return
         kind = event.get("event")
-        if kind == "manual_rehome_available":
+        if kind == "score_reset_available":
+            self.can_reset_score = True
+        elif kind == "scoreboard_auto_reset":
+            # The runner is zeroing a scoreboard that came back on: show it like a tap.
+            self.score_resetting, self.score_reset_failed = True, False
+        elif kind == "score_reset_failed" or (
+                kind == "scoreboard" and self.score_resetting and event.get("state") in ("offline", "fault")):
+            self.score_resetting = False
+            self.score_reset_failed = True
+        elif kind == "scoreboard" and event.get("kind") == "reset":
+            # The Pico pressed RESET and saw the display come back: it now shows 0-0.
+            self.score_resetting = self.score_reset_failed = False
+        elif kind == "manual_rehome_available":
             self.can_rehome = True
         elif kind == "camera_warning":
             self.camera_warning = event.get("active") is True
@@ -356,7 +379,7 @@ class App:
         self.song_page = 0
         self.process = self.status = self.messages = None
         self.running_name = ""
-        self.reset_next_game = False
+        self.reset_armed_until = self.reset_sent_at = None
         self.benchmark = None
         self.benchmark_page = 0
         self.benchmark_ready_at = None
@@ -418,8 +441,6 @@ class App:
                         self.show("benchmark_input")
             except Empty:
                 break
-        if self.status.ready and not self.benchmark:
-            self.reset_next_game = False
         code = self.process.poll()
         if self.status.eof and code is not None:
             self.process = None
@@ -454,13 +475,14 @@ class App:
             self.draw_running_score()
             self.draw_running_model()
             self.draw_rehome(RUN_REHOME)
+            self.draw_reset_score()
         elif self.page in ("music", "songs"):
             self.draw_music_score()
 
     def start_run(self):
         try:
             self.process = launch(self.args.launcher, self.selected, self.args.demo,
-                                  scoreboard_game=True, reset_scoreboard=self.reset_next_game)
+                                  scoreboard_game=True)
         except OSError as error:
             print(error, file=sys.stderr)
             self.show_error("Launch failed", str(error))
@@ -513,6 +535,30 @@ class App:
                 return
             self.status.rehoming = True
             self.draw_rehome(box)
+
+    def can_reset_score(self):
+        status = self.status
+        return (status.can_reset_score and status.ready and not status.score_resetting
+                and not status.final_score and not status.rehoming and not status.paused
+                and self.process is not None and self.process.poll() is None)
+
+    def request_score_reset(self):
+        """The first tap arms the button and the second, within RESET_CONFIRM_S, resets."""
+        if not self.can_reset_score():
+            return
+        now = monotonic()
+        if self.reset_armed_until is None or now >= self.reset_armed_until:
+            self.reset_armed_until = now + RESET_CONFIRM_S
+        else:
+            try:
+                self.process.send_signal(signal.SIGUSR2)  # the runner sends SCORE_RESET
+            except ProcessLookupError:
+                return
+            self.reset_armed_until = None
+            self.reset_sent_at = now
+            self.status.score_resetting = True
+            self.status.score_reset_failed = False
+        self.draw_reset_score()
 
     # Navigation
 
@@ -568,6 +614,8 @@ class App:
                 self.request_stop()
             elif inside(RUN_REHOME, x, y):
                 self.request_rehome(RUN_REHOME)
+            elif inside(RUN_RESET_SCORE, x, y):
+                self.request_score_reset()
             elif inside(RUN_MUSIC_MENU, x, y):
                 self.open_music()
             else:
@@ -575,11 +623,10 @@ class App:
         elif page == "stopping":
             pass
         elif page == "finished":
+            # The next game's runner zeroes the board that still shows this win.
             if inside(PLAY_AGAIN, x, y):
-                self.reset_next_game = True
                 self.start_run()
             elif inside(WIN_MENU, x, y):
-                self.reset_next_game = True
                 self.show("home")
         elif page != "home" and inside(BACK, x, y):
             if page in ("models", "benchmark_confirm") and self.benchmark:
@@ -1217,6 +1264,7 @@ class App:
         paint.clear()
         self.draw_running_score()
         self.draw_running_model()
+        self.draw_reset_score()
         self.draw_music_card(RUN_MUSIC_Y)
         paint.button(RUN_MUSIC_MENU, "Playlists >", CARD_HI)
         self.draw_rehome(RUN_REHOME)
@@ -1226,7 +1274,7 @@ class App:
         warning = self.status.camera_warning
         view = (self.running_name, warning)
         if view != self.shown.get("running_model"):
-            box = (8, 120, 256, 42)
+            box = RUN_MODEL
             if warning:
                 self.paint.button(box, "Camera feed lost", GOLD, BG)
             else:
@@ -1242,6 +1290,34 @@ class App:
             self.paint.button(box, "Homing..." if busy else "Re-home",
                               GOLD if enabled else CARD, BG if enabled else DIM)
             self.shown["rehome"] = view
+
+    def draw_reset_score(self):
+        now = monotonic()
+        status = self.status
+        if self.reset_armed_until is not None and now >= self.reset_armed_until:
+            self.reset_armed_until = None
+        if not status.score_resetting:
+            self.reset_sent_at = None
+        elif self.reset_sent_at is None:
+            self.reset_sent_at = now  # the runner started an automatic reset
+        elif now - self.reset_sent_at >= RESET_WAIT_S:
+            status.score_resetting = False
+            status.score_reset_failed = True
+            self.reset_sent_at = None
+        if status.score_resetting:
+            view = ("Resetting...", CARD, DIM)
+        elif not self.can_reset_score():
+            view = ("Reset score", CARD, DIM)
+        elif self.reset_armed_until is not None:
+            view = ("Tap to confirm", GOLD, BG)
+        elif status.score_reset_failed:
+            view = ("Reset failed", RED, TEXT)
+        else:
+            view = ("Reset score", CARD_HI, TEXT)
+        if self.shown.get("reset_score") != view:
+            label, color, fg = view
+            self.paint.button(RUN_RESET_SCORE, label, color, fg, lines=2)
+            self.shown["reset_score"] = view
 
     def draw_score(self, box, title, score, scale):
         paint = self.paint
@@ -1260,10 +1336,14 @@ class App:
             title, score = "Stopping robot", self.status.final_score
         elif self.status.score_current:
             title = "Live score"
+        elif self.status.score_state == "offline":
+            title = "Scoreboard off"
+        elif self.status.score_state in ("fault", "uncalibrated"):
+            title = "Scoreboard error"
+        elif self.status.score_state in SYNCING_STATES:
+            title = "Syncing score"
         elif score:
             title = "Last score"
-        elif self.status.score_state in ("awaiting_restore", "awaiting_reset"):
-            title = "Reset scoreboard"
         else:
             title = "Waiting for score"
         view = (title, score)

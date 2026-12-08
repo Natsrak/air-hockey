@@ -328,6 +328,137 @@ class PipelineTests(unittest.TestCase):
             self.assertEqual(unknown['state'], 'awaiting_restore')
             self.assertEqual(peer.sent[-1]['cmd'], 'SCORE_STATE')
 
+    def test_touchscreen_games_never_leave_the_scoreboard_waiting(self):
+        class RejectsReset(SerialPeer):
+            def write(self, data):
+                packet = json.loads(data)
+                if packet['cmd'] != 'SCORE_RESET':
+                    return super().write(data)
+                self.sent.append(packet)
+                self.reply(dict(status='ERROR', reason='score_reset_rejected', id=packet['id']))
+                return len(data)
+
+        def sync(state, saved=None, reset_works=True, **options):
+            peer = SerialPeer() if reset_works else RejectsReset()
+            peer.config['scoreboard_version'] = 2
+            known = state in ('playing', 'won')
+            peer.scoreboard.update(state=state, robot=4 if known else None,
+                                   opponent=(9 if state == 'won' else 2) if known else None)
+            events = []
+            with tempfile.TemporaryDirectory() as directory:
+                journal = ScoreJournal(Path(directory) / 'score.jsonl')
+                if saved:
+                    journal.append(dict(kind='goal', robot=saved[0], opponent=saved[1]))
+                update = intercept.sync_scoreboard(client_with(peer), peer.config,
+                                                   lambda event, **fields: events.append(event),
+                                                   journal, resolve=True, **options)
+            score = update and (update['state'], update['robot'], update['opponent'])
+            return score, [packet['cmd'] for packet in peer.sent], events
+
+        # Pico rebooted with the display on: adopt the saved score, no reset.
+        score, commands, events = sync('awaiting_restore', saved=(5, 3))
+        self.assertEqual(score, ('playing', 5, 3))
+        self.assertNotIn('SCORE_RESET', commands)
+        # Nothing saved, or the display was power cycled: zero it instead of waiting for a tap.
+        for state in ('awaiting_restore', 'awaiting_reset'):
+            score, commands, events = sync(state)
+            self.assertEqual(score, ('playing', 0, 0))
+            self.assertEqual(commands, ['SCORE_STATE', 'SCORE_RESET', 'SCORE_STATE'])
+            self.assertIn('scoreboard_auto_reset', events)
+        # Mid-session a win stays, so the runner can end the game; a new game zeroes it.
+        self.assertEqual(sync('won')[0], ('won', 4, 9))
+        self.assertEqual(sync('won', new_game=True)[0], ('playing', 0, 0))
+        self.assertEqual(sync('playing', new_game=True)[0], ('playing', 4, 2))
+        # A failed reset is reported and play goes on without a score.
+        score, commands, events = sync('awaiting_reset', reset_works=False)
+        self.assertIsNone(score)
+        self.assertEqual(events[-1], 'scoreboard_read_failed')
+
+    def test_scoreboard_power_return_mid_game_zeroes_it_through_the_worker(self):
+        with patch.object(sys, 'argv', ['intercept.py']):
+            args = intercept.parse_args()
+        policy, _, _, _ = intercept.configure(args)
+        for request in (Event(), None):
+            peer = SerialPeer()
+            controller = Controller(client_with(peer), policy.meta, STATE, workspace=WORKSPACE,
+                                    score_reset=request)
+            now = time.monotonic()
+            back_on = dict(peer.scoreboard, seq=1, state='awaiting_reset', kind='awaiting_reset',
+                           robot=None, opponent=None)
+            controller._receive(dict(STATE, scoreboard=back_on), now)
+            controller._service(now)
+            events = [e['event'] for e in controller.drain_events()]
+            if request is None:  # not a touchscreen game: leave it waiting, as before
+                self.assertEqual(peer.sent, [])
+                self.assertNotIn('scoreboard_auto_reset', events)
+            else:
+                self.assertEqual([packet['cmd'] for packet in peer.sent], ['SCORE_RESET'])
+                self.assertEqual(events, ['scoreboard', 'scoreboard_auto_reset', 'score_reset_sent'])
+
+    def test_touchscreen_score_reset_is_sent_by_the_worker_without_faulting_play(self):
+        with patch.object(sys, 'argv', ['intercept.py']):
+            args = intercept.parse_args()
+        policy, _, _, _ = intercept.configure(args)
+        peer = SerialPeer()
+        request = Event()
+        controller = Controller(client_with(peer), policy.meta, STATE, workspace=WORKSPACE,
+                                score_reset=request)
+        now = time.monotonic()
+        controller._service(now)
+        self.assertEqual(peer.sent, [])
+        request.set()
+        self.assertTrue(controller.target([.25, .22]))
+        controller._service(now)
+        self.assertFalse(request.is_set())
+        self.assertEqual([packet['cmd'] for packet in peer.sent], ['SCORE_RESET', 'MOVE'])
+        request.set()
+        controller._service(now)  # one reset at a time; this one waits for the reply
+        self.assertEqual(len(peer.sent), 2)
+        while peer.replies:
+            controller._receive(json.loads(peer.readline()), now)
+        events = [e['event'] for e in controller.drain_events()]
+        self.assertEqual(events, ['score_reset_sent', 'score_reset_accepted', 'accepted'])
+
+        # The queued second request goes out once the first is answered. A rejection,
+        # e.g. with the scoreboard off, is reported and the game keeps running.
+        def reject(data):
+            peer.sent.append(json.loads(data))
+            peer.reply(dict(status='ERROR', reason='score_reset_rejected', id=peer.sent[-1]['id']))
+            return len(data)
+
+        def no_reply(data):
+            peer.sent.append(json.loads(data))
+            return len(data)
+
+        peer.write = reject
+        controller._service(now)
+        controller._receive(json.loads(peer.readline()), now)
+        self.assertEqual(peer.sent[-1]['cmd'], 'SCORE_RESET')
+        self.assertEqual([(e['event'], e.get('reason')) for e in controller.drain_events()],
+                         [('score_reset_sent', None), ('score_reset_failed', 'score_reset_rejected')])
+        self.assertIsNone(controller.error)
+
+        # A reset with no reply is reported as failed without stopping the game.
+        peer.write = no_reply
+        request.set()
+        controller._service(now)
+        later = now + 1.1  # past SCORE_RESET_REPLY_S, with fresh heartbeat and telemetry
+        controller.heartbeat_at = controller.state_at = later
+        controller._service(later)
+        self.assertEqual([e['event'] for e in controller.drain_events()],
+                         ['score_reset_sent', 'score_reset_failed'])
+        self.assertIsNone(controller.score_reset_sent)
+        self.assertIsNone(controller.error)
+
+    def test_accepted_score_reset_clears_the_saved_totals(self):
+        with tempfile.TemporaryDirectory() as directory:
+            diagnostics = intercept.Diagnostics(None, False)
+            diagnostics.score_journal = ScoreJournal(Path(directory) / 'score.jsonl')
+            diagnostics.emit('scoreboard', state='playing', robot=4, opponent=2)
+            self.assertEqual(diagnostics.score_journal.latest_totals(), (4, 2))
+            diagnostics.emit('score_reset_accepted')
+            self.assertIsNone(diagnostics.score_journal.latest_totals())
+
     def test_winning_goal_stops_worker_and_discards_the_queued_move(self):
         class WinPeer(SerialPeer):
             def write(self, data):
@@ -352,8 +483,8 @@ class PipelineTests(unittest.TestCase):
         self.assertEqual([packet['cmd'] for packet in peer.sent], ['STREAM', 'STOP'])
         self.assertEqual(controller.drain_events()[0]['state'], 'won')
 
-    def test_restored_win_ends_the_game_before_homing_or_parking(self):
-        with patch.object(sys, 'argv', ['intercept.py', '--execute', '--scoreboard-game']):
+    def test_new_touchscreen_game_zeroes_last_games_win_then_homes(self):
+        with patch.object(sys, 'argv', ['intercept.py', '--execute', '--scoreboard-game', '--seconds', '.3']):
             args = intercept.parse_args()
         policy, vision, motors, homing = intercept.configure(args)
         limits = intercept.movement.motion_limits(policy.meta)
@@ -364,15 +495,17 @@ class PipelineTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             journal = ScoreJournal(Path(directory) / 'score.jsonl')
             journal.append(dict(kind='win', robot=4, opponent=9))
-            with patch.object(intercept.movement, 'connect', return_value=client_with(peer)), \
-                    patch.object(intercept, 'new_camera', return_value=SyntheticCamera()):
+            with patch.object(intercept.movement, 'connect', return_value=client_with(peer)),                     patch.object(intercept, 'new_camera', return_value=SyntheticCamera()):
                 intercept.run(args, policy, vision, motors, homing, limits,
                               lambda event, **fields: events.append((event, fields)), journal)
         commands = [packet['cmd'] for packet in peer.sent]
-        self.assertNotIn('HOME', commands)
-        self.assertNotIn('MOVE', commands)
-        self.assertEqual(commands[-4:], ['SCORE_SET', 'SCORE_STATE', 'STOP', 'STATE'])
-        self.assertEqual(events[-1][1]['state'], 'won')
+        # Restore the win the Pico forgot, see a finished game, zero it, then play.
+        self.assertEqual([c for c in commands if c.startswith('SCORE')][:5],
+                         ['SCORE_STATE', 'SCORE_SET', 'SCORE_STATE', 'SCORE_RESET', 'SCORE_STATE'])
+        self.assertIn('HOME', commands)
+        self.assertIn(('scoreboard_auto_reset', dict(state='won')), events)
+        scores = [(f['state'], f['robot'], f['opponent']) for event, f in events if event == 'scoreboard']
+        self.assertEqual(scores[0], ('playing', 0, 0))
 
     def test_game_stop_waits_for_idle_when_the_pico_must_finish_the_bounded_move(self):
         class BrakingPeer(SerialPeer):
@@ -519,6 +652,24 @@ class PipelineTests(unittest.TestCase):
             intercept.movement.move(client, [.3, .6294], workspace, 1.)
         with self.assertRaisesRegex(RuntimeError, 'Unsafe controller state'):
             worker._receive(dict(peer.state, homed=False), worker.clock())
+
+    def test_lower_firmware_x_max_narrows_play_instead_of_refusing(self):
+        with patch.object(sys, 'argv', ['intercept.py']):
+            args = intercept.parse_args()
+        policy, _, _, _ = intercept.configure(args)
+        workspace = dict(WORKSPACE, xmax=598.076)
+        self.assertGreater(policy.meta['x_max']*1000, workspace['xmax'])  # trained at 601.076
+        limits = intercept.runtime_limits(policy.meta, workspace)
+        self.assertAlmostEqual(limits['x_max'], .598076)
+        self.assertAlmostEqual(policy.meta['x_max'], .601076)  # the model's own scaling is unchanged
+        self.assertAlmostEqual(intercept.constrain_target([.65, .3], limits)[0], .598076)
+        deterministic = dict(interface='deterministic_v1', action_size=4, x_min=.059864, x_max=.603076,
+                             y_min=.060245, y_max=.634445, defense_y=.1)
+        self.assertAlmostEqual(intercept.runtime_limits(deterministic, workspace)['x_max'], .598076)
+        # A 1D policy decodes actions across its trained x range, so it still refuses.
+        legacy = dict(x_min=.061864, x_max=.601076, defense_y=.1, action_size=1)
+        with self.assertRaisesRegex(ValueError, 'does not contain the trained defensive segment'):
+            intercept.runtime_limits(legacy, workspace)
 
     def test_match_v4_maps_two_actions_to_xy_motion(self):
         legacy_model = ROOT.parent / 'decision_making/hardware/models/good/good_npz/CAMPAIGN_1/xy_i05_seed202.npz'

@@ -96,12 +96,32 @@ music card, so songs can be skipped mid-game, and **Playlists and songs** opens
 the music pages without stopping the robot. **< Game** returns to the running
 page. Taps on the bottom **Stop robot** area stop the runner, as before.
 
-The game screen shows **Robot** and **You** at the top. If the Pico disconnects,
-**Last score** marks the last confirmed totals until synchronization resumes.
-At 9, the runner stops the robot and the touchscreen shows the final score.
-**Play again** resets the physical scoreboard to 0–0 and relaunches the same
-model. **Menu** returns home, with a reset on the next game launch. The full
-flow requires version 2 scoreboard firmware and the current Jetson runner.
+The game screen shows **Robot** and **You** at the top, under a title that
+says where the numbers stand: **Live score** while the Pico counts goals,
+**Last score** if the Pico disconnects, **Scoreboard off** when the display
+loses power, **Syncing score** while the runner restores or zeroes it, and
+**Scoreboard error** for a stuck button or an uncommissioned board. At 9, the
+runner stops the robot and the touchscreen shows the final score. **Play
+again** relaunches the same model, and **Menu** returns home.
+
+The runner never leaves the scoreboard waiting. When a game starts, it keeps a
+mid-game score (for example after **Stop robot**) and zeroes a board that still
+shows the last game's win. If the Pico rebooted with the display on, the runner
+restores the last saved score from `~/.local/state/ece459/scoreboard.jsonl`, or
+zeroes the board when none is saved. If the display loses power mid-game, the
+runner zeroes it as soon as power returns. A scoreboard problem is reported on
+screen but never stops the robot. The full flow requires version 2 scoreboard
+firmware and the current Jetson runner.
+
+**Reset score**, next to the model name, sets the scoreboard to 0–0 mid-game
+without stopping the robot. Tap it, then tap **Tap to confirm** within 3 s. The
+touchscreen sends the runner SIGUSR2 (Re-home uses SIGUSR1), and the runner's
+serial worker sends `SCORE_RESET` to the Pico. The button shows **Resetting...**
+until the Pico reports that it pressed RESET and the display came back at 0–0,
+or **Reset failed** if the Pico refuses (for example with the scoreboard off) or
+8 s pass. It also shows **Resetting...** during the runner's own reset when
+display power returns. It's only enabled once the robot is ready, and not while
+paused, re-homing or after a win.
 
 Each subfolder of `~/hockey_music` is a playlist, and **All songs** combines
 them. Display titles come from `Artist - Title.mp3` file names, without tags

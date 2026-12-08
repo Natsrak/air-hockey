@@ -8,6 +8,7 @@ import math
 from pathlib import Path
 import signal
 import sys
+import threading
 import time
 
 import cv2
@@ -59,11 +60,13 @@ def read_frame(camera, divisor):
 
 
 def verify_workspace(meta, workspace):
-    if meta.get('interface') == 'interception_2d_v3' or meta.get('action_size') in (2, 4, 5):
+    is_2d = meta.get('interface') == 'interception_2d_v3' or meta.get('action_size') in (2, 4, 5)
+    if is_2d:
         if workspace['ymin'] > meta['y_min']*1000+.1:
             raise ValueError('Firmware minimum Y is above the trained workspace')
+    # A 2D policy's x_max, like its y_max, is cut to the firmware's in runtime_limits.
     if (workspace['xmin'] > meta['x_min']*1000+.1
-            or workspace['xmax'] < meta['x_max']*1000-.1
+            or (not is_2d and workspace['xmax'] < meta['x_max']*1000-.1)
             or not workspace['xmin'] <= (meta['x_min']+meta['x_max'])*500 <= workspace['xmax']
             or not workspace['ymin'] <= meta['defense_y']*1000 <= workspace['ymax']):
         raise ValueError('Firmware workspace does not contain the trained defensive segment')
@@ -76,6 +79,7 @@ def runtime_limits(meta, workspace, clamp=False):
         verify_workspace(meta, workspace)
         limits = dict(meta)
         if is_2d:
+            limits['x_max'] = min(limits['x_max'], workspace['xmax']/1000)
             limits['y_max'] = min(limits['y_max'], workspace['ymax']/1000)
         return limits
     if not is_2d:
@@ -600,6 +604,8 @@ class Diagnostics:
         'waiting_for_pico_usb', 'pico_usb_lost', 'pico_usb_restored', 'session_failed',
         'resuming_after_limit_backoff',
         'manual_rehome_available', 'manual_rehome_started', 'manual_rehome_complete',
+        'score_reset_available', 'score_reset_sent', 'score_reset_accepted', 'score_reset_failed',
+        'scoreboard_auto_reset',
         'pico_reconnect_uptime',
         'automatic_rehome', 'automatic_rehome_complete', 'puck_search_started',
         'puck_search_reacquired', 'score_source_error', 'trial_score', 'deterministic_plan_skipped',
@@ -621,6 +627,9 @@ class Diagnostics:
     def emit(self, event, **fields):
         if event == 'scoreboard':
             self.score_journal.append(fields)
+        elif event == 'score_reset_accepted':
+            # Like sync_scoreboard's reset: a later Pico reboot must not restore the old totals.
+            self.score_journal.append(dict(kind='reset_requested'))
         if event == 'shot_started':
             self.shot_id += 1
         elif event == 'trial_complete':
@@ -930,7 +939,15 @@ def prepare_recovery(client, workspace, settings):
     return state if recovering and state.get('limit_recovery_phase') == 'backoff_complete' else None
 
 
-def sync_scoreboard(client, firmware, emit, journal=None, reset=False):
+def sync_scoreboard(client, firmware, emit, journal=None, reset=False, resolve=False, new_game=False):
+    """Read the score with a snapshot and return it.
+
+    reset: zero the score now (--reset-scoreboard). Raises if the Pico can't confirm 0-0.
+    resolve: touchscreen games. Never leave the Pico waiting for a score it doesn't know:
+    after a Pico reboot, restore the journal's score, otherwise zero it. A failure here
+    is reported and play goes on without a score.
+    new_game: with resolve, also zero a board that still shows the last game's win.
+    """
     version = firmware.get('scoreboard_version')
     if reset and version != 2:
         raise RuntimeError('Install scoreboard firmware version 2 to start a new game')
@@ -953,9 +970,18 @@ def sync_scoreboard(client, firmware, emit, journal=None, reset=False):
                     raise TimeoutError('Scoreboard did not settle')
                 time.sleep(.05)
                 update = read()
-            if reset:
+            if update['state'] == 'awaiting_restore' and not reset:
+                # The Pico rebooted while the scoreboard stayed on: adopt the last saved score.
+                saved = journal.latest_totals()
+                if saved is not None:
+                    movement.restore_scoreboard(client, *saved)
+                    update = read()
+            waiting = update['state'] in ('awaiting_restore', 'awaiting_reset')
+            if reset or (resolve and (waiting or (new_game and update['state'] == 'won'))):
                 if update['state'] not in ('awaiting_restore', 'awaiting_reset', 'playing', 'won'):
                     raise RuntimeError('Turn on the commissioned scoreboard before starting a new game')
+                if not reset:
+                    emit('scoreboard_auto_reset', state=update['state'])
                 if not journal.append(dict(kind='reset_requested')):
                     raise RuntimeError('Could not record the scoreboard reset request')
                 movement.reset_scoreboard(client)
@@ -966,11 +992,6 @@ def sync_scoreboard(client, firmware, emit, journal=None, reset=False):
                     update = read()
                 if (update['state'], update['robot'], update['opponent']) != ('playing', 0, 0):
                     raise RuntimeError('Physical scoreboard did not confirm a reset')
-            elif update['state'] == 'awaiting_restore':
-                saved = journal.latest_totals()
-                if saved is not None:
-                    movement.restore_scoreboard(client, *saved)
-                    update = read()
     except (OSError, RuntimeError, ValueError) as error:
         emit('scoreboard_read_failed', reason=str(error))
         if reset:
@@ -1120,7 +1141,8 @@ def run(args, policy, vision_cfg, motors, home_cfg, limits, emit, score_journal=
                  baudrate=motors['baudrate'])
             movement.disable_stream(client)
             firmware, workspace = movement.configuration(client, motors)
-            update = sync_scoreboard(client, firmware, emit, score_journal, reset=args.reset_scoreboard)
+            update = sync_scoreboard(client, firmware, emit, score_journal, reset=args.reset_scoreboard,
+                                     resolve=args.scoreboard_game, new_game=True)
             if finish_if_won(args, client, motors, update):
                 return
         camera.open()
@@ -1141,7 +1163,7 @@ def run(args, policy, vision_cfg, motors, home_cfg, limits, emit, score_journal=
         profile = calibration(camera, vision_cfg, args, emit)
         if client:
             if args.scoreboard_game:
-                update = sync_scoreboard(client, firmware, emit, score_journal)
+                update = sync_scoreboard(client, firmware, emit, score_journal, resolve=True)
                 if finish_if_won(args, client, motors, update):
                     return
             movement.set_motion_limits(client, limits, workspace, motors)
@@ -1149,7 +1171,8 @@ def run(args, policy, vision_cfg, motors, home_cfg, limits, emit, score_journal=
             emit('parked', state=initial)
             controller = Controller(client, execution, initial, motors['watchdog_ms']/1000,
                                     workspace=workspace, stream_hz=motors['stream_hz'],
-                                    connection_generation=next(generations), stop_on_win=args.scoreboard_game)
+                                    connection_generation=next(generations), stop_on_win=args.scoreboard_game,
+                                    score_reset=getattr(args, 'score_reset_requested', None))
             controller.start()
         emit('ready', controller=args.controller, model=str(args.model.resolve()) if args.model else None,
              sha256=model_sha, policy=diagnostic_metadata(policy.meta),
@@ -1162,6 +1185,9 @@ def run(args, policy, vision_cfg, motors, home_cfg, limits, emit, score_journal=
              **({'deterministic_table': policy.table._asdict()} if isinstance(policy, Deterministic) else {}))
         if client and hasattr(args, 'rehome_requested'):
             emit('manual_rehome_available')
+        if (client and getattr(args, 'score_reset_requested', None) is not None
+                and firmware.get('scoreboard_version') == 2):
+            emit('score_reset_available')
         if args.seconds:
             deadline = time.monotonic() + args.seconds
         if recorder is not None:
@@ -1229,7 +1255,8 @@ def run(args, policy, vision_cfg, motors, home_cfg, limits, emit, score_journal=
                                 raise RuntimeError('Pico workspace changed after reconnect')
                             if args.min_motion_y_mm is not None and config.get('move_y_floor') is not True:
                                 raise RuntimeError('Pico firmware no longer supports min_motion_y_mm')
-                            update = sync_scoreboard(client, config, emit, score_journal)
+                            update = sync_scoreboard(client, config, emit, score_journal,
+                                                     resolve=args.scoreboard_game)
                             if finish_if_won(args, client, motors, update):
                                 return
                             rehome_after_reset(client, workspace, home_cfg, deadline, emit)
@@ -1294,7 +1321,8 @@ def run(args, policy, vision_cfg, motors, home_cfg, limits, emit, score_journal=
                     if time.monotonic() >= deadline:
                         break
                     if client:
-                        update = sync_scoreboard(client, firmware, emit, score_journal)
+                        update = sync_scoreboard(client, firmware, emit, score_journal,
+                                                 resolve=args.scoreboard_game)
                         if finish_if_won(args, client, motors, update):
                             return
                         try:
@@ -1303,7 +1331,8 @@ def run(args, policy, vision_cfg, motors, home_cfg, limits, emit, score_journal=
                                 requested_home = True
                                 backed_off_state = None
                                 manual_rehome(client, workspace, motors, home_cfg, emit)
-                                update = sync_scoreboard(client, firmware, emit, score_journal)
+                                update = sync_scoreboard(client, firmware, emit, score_journal,
+                                                         resolve=args.scoreboard_game)
                                 if finish_if_won(args, client, motors, update):
                                     return
                             floor = execution.get('min_motion_y_mm')
@@ -1320,7 +1349,8 @@ def run(args, policy, vision_cfg, motors, home_cfg, limits, emit, score_journal=
                         controller = Controller(client, execution, initial, motors['watchdog_ms']/1000,
                                                 workspace=workspace, stream_hz=motors['stream_hz'],
                                                 connection_generation=next(generations),
-                                                stop_on_win=args.scoreboard_game)
+                                                stop_on_win=args.scoreboard_game,
+                                                score_reset=getattr(args, 'score_reset_requested', None))
                         controller.start()
                     if requested_home:
                         emit('manual_rehome_complete')
@@ -1385,7 +1415,7 @@ def run(args, policy, vision_cfg, motors, home_cfg, limits, emit, score_journal=
 def main():
     args = parse_args()
     diagnostics = None
-    previous_rehome_handler = None
+    previous_rehome_handler = previous_score_reset_handler = None
     try:
         policy, camera, motors, home = configure(args)
         limits = movement.motion_limits(policy.meta) if args.execute else None
@@ -1403,6 +1433,11 @@ def main():
                 args.rehome_requested = True
 
             previous_rehome_handler = signal.signal(signal.SIGUSR1, request_rehome)
+        if args.scoreboard_game and hasattr(signal, 'SIGUSR2'):
+            # The touchscreen's Reset score button. The serial worker sends SCORE_RESET.
+            args.score_reset_requested = threading.Event()
+            previous_score_reset_handler = signal.signal(
+                signal.SIGUSR2, lambda _signum, _frame: args.score_reset_requested.set())
         run(args, policy, camera, motors, home, limits, diagnostics.emit, diagnostics.score_journal)
         diagnostics.emit('session_complete', move_rejections=dict(diagnostics.rejections))
         return 0
@@ -1419,6 +1454,8 @@ def main():
     finally:
         if previous_rehome_handler is not None:
             signal.signal(signal.SIGUSR1, previous_rehome_handler)
+        if previous_score_reset_handler is not None:
+            signal.signal(signal.SIGUSR2, previous_score_reset_handler)
         if diagnostics:
             diagnostics.close()
 

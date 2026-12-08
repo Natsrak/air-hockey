@@ -5,8 +5,8 @@ from stall import motion_bounds
 from worker import MotionFault
 
 GOAL_MOUTH_M = (.2582, .4022, -.028, .028)  # x min/max, y min/max
-SWEEP_START = (.250, .057)
-SWEEP_END = (.410, .057)
+SWEEP_START = (.250, .056)
+SWEEP_END = (.410, .056)
 STILL_SECONDS = 1.
 MAX_FRAME_GAP_S = .15
 STILL_RADIUS_M = .010

@@ -7,6 +7,10 @@ from movement import send, stop_game_motion
 from score_feed import winning_side
 
 
+# A SCORE_RESET with no reply by then is reported as failed. The game keeps going.
+SCORE_RESET_REPLY_S = 1.
+
+
 class Reference:
     """Host approximation of the accepted cubic, anchored to send time.
 
@@ -70,7 +74,8 @@ class Controller:
     blocks. USB/OS failures can still prevent STOP; this is not a hardware watchdog.
     """
     def __init__(self, client, meta, initial_state, timeout=.12, clock=time.monotonic,
-                 workspace=None, stream_hz=20, connection_generation=0, stop_on_win=False):
+                 workspace=None, stream_hz=20, connection_generation=0, stop_on_win=False,
+                 score_reset=None):
         self.client, self.meta, self.clock, self.timeout = client, meta, clock, timeout
         self.workspace = dict(workspace) if workspace is not None else None
         validate_state(initial_state, meta, self.workspace)
@@ -96,6 +101,10 @@ class Controller:
         self.stop_on_win = stop_on_win
         self.game_over = False
         self.traced_active = None
+        # A threading.Event the touchscreen's score reset request sets. The worker sends
+        # SCORE_RESET itself, since it owns the serial port during play.
+        self.score_reset = score_reset
+        self.score_reset_sent = None  # (id, send time) of the SCORE_RESET awaiting a reply
 
     def _send(self, packet):
         send(self.client.ser, packet)
@@ -278,6 +287,15 @@ class Controller:
         if not isinstance(message, dict):
             raise RuntimeError('Expected a serial JSON object')
         self._trace_reply(message)
+        if self.score_reset_sent is not None and message.get('id') == self.score_reset_sent[0]:
+            # A rejected score reset leaves the game running: report it instead of faulting.
+            self.score_reset_sent = None
+            if message.get('status') == 'ACCEPTED':
+                self.events.append(dict(event='score_reset_accepted', monotonic_s=now))
+            else:
+                self.events.append(dict(event='score_reset_failed', monotonic_s=now,
+                                        reason=str(message.get('reason') or message)))
+            return
         limit_state = message.get('type') == 'state' and message.get('limits')
         if (message.get('reason') == 'limit_switch' or limit_state
                 or message.get('event') in ('limit_recovery_settling', 'limit_recovery_started')):
@@ -314,6 +332,12 @@ class Controller:
                 score = self.client.score_feed.receive(message['scoreboard'])
                 if score is not None:
                     self.events.append(dict(score, monotonic_s=now))
+                    if score['state'] == 'awaiting_reset' and self.score_reset is not None:
+                        # Scoreboard power came back mid-game: its digits no longer match the
+                        # Pico's, so start over at 0-0 instead of waiting for a tap.
+                        self.events.append(dict(event='scoreboard_auto_reset', state=score['state'],
+                                                monotonic_s=now))
+                        self.score_reset.set()
                     if self.stop_on_win and winning_side(score):
                         self.game_over = True
                         self.closed.set()
@@ -348,6 +372,18 @@ class Controller:
             raise RuntimeError('Controller telemetry watchdog expired')
         if self.pending is not None and now-self.pending['sent'] > self.timeout:
             raise RuntimeError('MOVE acknowledgement timed out; no retry')
+        if self.score_reset_sent is not None and now-self.score_reset_sent[1] > SCORE_RESET_REPLY_S:
+            self.score_reset_sent = None
+            self.events.append(dict(event='score_reset_failed', monotonic_s=now,
+                                    reason='No reply to SCORE_RESET'))
+        if (self.score_reset is not None and self.score_reset.is_set()
+                and self.score_reset_sent is None and not self.game_over):
+            self.score_reset.clear()
+            ident = self.client.next_id
+            self.client.next_id += 1
+            self.score_reset_sent = (ident, now)
+            self._send(dict(id=ident, cmd='SCORE_RESET'))
+            self.events.append(dict(event='score_reset_sent', id=ident, monotonic_s=now))
         if self.queued is not None and self.pending is None:
             x, y, velocity, duration, deadline, decision_id = self.queued
             self.queued = None

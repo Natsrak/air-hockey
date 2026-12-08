@@ -97,7 +97,7 @@ def test_home_to_models_launch_and_stop(tmp_path, monkeypatch):
                              [center(home.HOME_PLAY), second_row, center(home.LAUNCH), stop])
     app.run()
     start.assert_called_once_with(tmp_path / "launch.sh", Selection(tmp_path / "net_a.npz"), False,
-                                  scoreboard_game=True, reset_scoreboard=False)
+                                  scoreboard_game=True)
     child.send_signal.assert_any_call(signal.SIGINT)
     assert app.page == "stopping"
     assert any('"net a"' in command for command in panel.commands)
@@ -242,6 +242,111 @@ def test_camera_warning_keeps_gameplay_controls_and_clears_on_return(tmp_path, m
     assert app.page == "stopping"
 
 
+def test_reset_score_needs_a_confirming_tap_and_waits_for_zero_zero(tmp_path, monkeypatch):
+    child = Mock()
+    child.poll.return_value = None
+    clock = [100.0]
+    monkeypatch.setattr(home, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(home, "launch", Mock(return_value=child))
+    monkeypatch.setattr(home, "Thread", Mock())
+    app, _, _ = make_app(tmp_path, monkeypatch, [])
+    app.selected = Selection(tmp_path / "net_a.npz")
+    app.start_run()
+
+    def update(event, **fields):
+        app.messages.put(json.dumps(dict(event=event, **fields)))
+        app.service_runner()
+
+    app.tap(*center(home.RUN_RESET_SCORE))
+    app.tap(*center(home.RUN_RESET_SCORE))
+    child.send_signal.assert_not_called()  # not offered until the runner is ready
+    update("score_reset_available")
+    update("ready", trigger_mode="continuous")
+    update("scoreboard", state="playing", robot=3, opponent=2)
+
+    app.tap(*center(home.RUN_RESET_SCORE))
+    assert app.shown["reset_score"][0] == "Tap to confirm"
+    clock[0] += home.RESET_CONFIRM_S
+    app.service_runner()
+    assert app.shown["reset_score"][0] == "Reset score"
+    app.tap(*center(home.RUN_RESET_SCORE))
+    child.send_signal.assert_not_called()  # the late tap only armed it again
+
+    app.tap(*center(home.RUN_RESET_SCORE))
+    child.send_signal.assert_called_once_with(signal.SIGUSR2)
+    assert app.shown["reset_score"][0] == "Resetting..."
+    app.tap(*center(home.RUN_RESET_SCORE))
+    update("score_reset_accepted")
+    # A goal queued before the reset is still a playing line: it must not end "Resetting...".
+    update("scoreboard", kind="goal", side="robot", state="playing", robot=4, opponent=2)
+    assert app.shown["reset_score"][0] == "Resetting..."
+    update("scoreboard", kind="snapshot", state="reset_pulse", robot=4, opponent=2)
+    assert app.shown["reset_score"][0] == "Resetting..."
+    assert app.shown["score"] == ("Syncing score", (4, 2))
+    update("scoreboard", kind="reset", state="playing", robot=0, opponent=0)
+    assert app.shown["reset_score"][0] == "Reset score"
+    assert app.shown["score"] == ("Live score", (0, 0))
+    assert child.send_signal.call_count == 1
+
+    app.tap(*center(home.RUN_RESET_SCORE))
+    app.tap(*center(home.RUN_RESET_SCORE))
+    assert child.send_signal.call_count == 2
+    update("score_reset_failed", reason="score_reset_rejected")
+    assert app.shown["reset_score"][0] == "Reset failed"
+    assert app.page == "running"
+
+
+def test_reset_score_gives_up_waiting(tmp_path, monkeypatch):
+    child = Mock()
+    child.poll.return_value = None
+    clock = [100.0]
+    monkeypatch.setattr(home, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(home, "launch", Mock(return_value=child))
+    monkeypatch.setattr(home, "Thread", Mock())
+    app, _, _ = make_app(tmp_path, monkeypatch, [])
+    app.selected = Selection(tmp_path / "net_a.npz")
+    app.start_run()
+    for event in ("score_reset_available", "ready"):
+        app.messages.put(json.dumps(dict(event=event, trigger_mode="continuous")))
+    app.service_runner()
+    app.tap(*center(home.RUN_RESET_SCORE))
+    app.tap(*center(home.RUN_RESET_SCORE))
+    assert app.shown["reset_score"][0] == "Resetting..."
+    clock[0] += home.RESET_WAIT_S
+    app.service_runner()
+    assert app.shown["reset_score"][0] == "Reset failed"
+
+
+def test_scoreboard_power_loss_shows_off_then_the_runner_zeroes_it(tmp_path, monkeypatch):
+    child = Mock()
+    child.poll.return_value = None
+    monkeypatch.setattr(home, "launch", Mock(return_value=child))
+    monkeypatch.setattr(home, "Thread", Mock())
+    app, _, _ = make_app(tmp_path, monkeypatch, [])
+    app.selected = Selection(tmp_path / "net_a.npz")
+    app.start_run()
+
+    def update(event, **fields):
+        app.messages.put(json.dumps(dict(event=event, **fields)))
+        app.service_runner()
+
+    update("score_reset_available")
+    update("ready", trigger_mode="continuous")
+    update("scoreboard", kind="goal", side="robot", state="playing", robot=2, opponent=1)
+    update("scoreboard", kind="power_off", state="offline")
+    assert app.shown["score"] == ("Scoreboard off", (2, 1))
+    update("scoreboard", kind="awaiting_reset", state="awaiting_reset")
+    update("scoreboard_auto_reset", state="awaiting_reset")
+    assert app.shown["score"] == ("Syncing score", (2, 1))
+    assert app.shown["reset_score"][0] == "Resetting..."
+    update("scoreboard", kind="reset", state="playing", robot=0, opponent=0)
+    assert app.shown["score"] == ("Live score", (0, 0))
+    assert app.shown["reset_score"][0] == "Reset score"
+    update("scoreboard", kind="button_fault", state="fault")
+    assert app.shown["score"] == ("Scoreboard error", (0, 0))
+    child.send_signal.assert_not_called()  # the runner resets by itself; no tap involved
+
+
 def test_now_playing_shows_the_artist_only_on_the_music_page(tmp_path, monkeypatch):
     app, panel, player = make_app(tmp_path, monkeypatch, [])
     playlist = library()[-1]
@@ -286,8 +391,8 @@ def test_game_score_survives_disconnect_then_finished_game_can_replay(tmp_path, 
     assert any('"You win!"' in command for command in panel.commands)
     assert app.status.final_score == (4, 9)
     app.tap(*center(home.PLAY_AGAIN))
-    start.assert_called_with(tmp_path / "launch.sh", model, False,
-                             scoreboard_game=True, reset_scoreboard=True)
+    # No reset flag: the runner zeroes a board that still shows a win when the game starts.
+    start.assert_called_with(tmp_path / "launch.sh", model, False, scoreboard_game=True)
     assert app.page == "running"
     assert app.shown["score"] == ("Waiting for score", None)
     update("scoreboard", state="playing", robot=0, opponent=0)
