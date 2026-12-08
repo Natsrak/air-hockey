@@ -100,7 +100,7 @@ class InterceptionEnv(gym.Env):
 
     def _contact(self):
         return any({c.geom1, c.geom2} == {self.puck_geom, self.mallet_geom}
-                   and c.dist <= 0 for c in self.physics.data.contact)
+                   and c.dist <= 0 for c in self.physics.puck_contacts)
 
     def _contact_bonus(self, shot_result):
         return 0.

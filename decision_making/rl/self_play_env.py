@@ -109,6 +109,9 @@ class SelfPlayEnv(gym.Env):
         puck = self.physics.data.body('puck').xpos[:2]
         return self.controller.observation(puck, float(self.physics.data.time))
 
+    def training_physics(self):
+        return tuple(table.physics for table in self.tables)
+
     def step(self, action):
         if self.finished:
             raise RuntimeError('Reset the rally before stepping')
@@ -200,7 +203,7 @@ class SelfPlayEnv(gym.Env):
             self.pending_aim = self.pending_speed = False
 
         contact = wall = False
-        for hit in self.physics.data.contact:
+        for hit in self.physics.puck_contacts:
             if hit.dist <= 0. and self.puck_geom in (hit.geom1, hit.geom2):
                 other = hit.geom2 if hit.geom1 == self.puck_geom else hit.geom1
                 contact |= other == self.mallet_geom

@@ -7,8 +7,21 @@ SHOT_TYPES = ('direct', 'left_bank', 'right_bank', 'multi_bank', 'corner')
 SLOW_OPENING_SECONDS = 1.154
 
 
+class ShotSamplingError(ValueError):
+    """No physically valid launch was found within the proposal budget."""
+
+
 def slow_opening(trace):
     return trace['arrival_seconds'] >= SLOW_OPENING_SECONDS - 1e-9
+
+
+def wall_hit_category(hits):
+    left, right = 'rail_left_straight', 'rail_right_straight'
+    return ('corner' if 'corner' in hits else
+            'direct' if not hits else
+            'left_bank' if hits == [left] else
+            'right_bank' if hits == [right] else
+            'multi_bank' if len(hits) >= 2 and set(hits) <= {left, right} else 'other')
 
 
 def interval(value, name, *, positive=False):
@@ -77,13 +90,7 @@ class ShotSampler:
                     vy = self.physics.data.qvel[self.physics._dof['puck_y']]
                     if np.hypot(vx, vy) < minimum_crossing_speed:
                         return None
-                category = ('corner' if 'corner' in hits else
-                            'direct' if not hits else
-                            'left_bank' if hits == ['rail_left_straight'] else
-                            'right_bank' if hits == ['rail_right_straight'] else
-                            'multi_bank' if len(hits) >= 2 and
-                            set(hits) <= {'rail_left_straight', 'rail_right_straight'} else 'other')
-                return {'shot_type': category, 'wall_hits': hits,
+                return {'shot_type': wall_hit_category(hits), 'wall_hits': hits,
                         'crossing_x': s['puck_x'], 'arrival_seconds': s['time'],
                         'arrival_speed': float(np.hypot(
                             self.physics.data.qvel[self.physics._dof['puck_x']],
@@ -92,7 +99,7 @@ class ShotSampler:
 
     def sample(self, rng, *, defense_y, x_limits, seconds, shot_type=None, speed=None,
                accept_position=None, minimum_crossing_speed=None, aim_x_limits=None,
-               speed_range=None, approach_angle_range=None):
+               speed_range=None, approach_angle_range=None, verify=None):
         category = shot_type or rng.choice(list(self.mixture), p=self.weights)
         if category not in SHOT_TYPES:
             raise ValueError(f'Unknown shot_type: {category}')
@@ -115,6 +122,7 @@ class ShotSampler:
                           'right_bank': ['rail_right_straight']}.get(category)
         bank_heading = approach_angle_range is not None and category in ('left_bank', 'right_bank')
         aim_x_limits = x_limits if aim_x_limits is None else aim_x_limits
+        verify = self.trace if verify is None else verify
         for _ in range(self.max_attempts):
             x = rng.uniform(self.radius+.01, self.width-self.radius-.01)
             y = rng.uniform(lo_y, hi_y)
@@ -133,15 +141,15 @@ class ShotSampler:
                     if not approach_angle_range[0] <= angle <= approach_angle_range[1]:
                         continue
             velocity = direction*(rng.uniform(*speed_range) if speed is None else speed)
-            result = self.trace((x, y), velocity, defense_y=defense_y, seconds=seconds,
-                                minimum_crossing_speed=minimum_crossing_speed,
-                                required_wall_hits=required_walls)
+            result = verify((x, y), velocity, defense_y=defense_y, seconds=seconds,
+                            minimum_crossing_speed=minimum_crossing_speed,
+                            required_wall_hits=required_walls)
             if (result and result['shot_type'] == category
                     and x_limits[0] <= result['crossing_x'] <= x_limits[1]):
                 return (x, y), tuple(velocity), result
-        raise ValueError(f'Could not sample {category} within {self.max_attempts} attempts; '
-                         'widen speed/launch ranges or increase shot_seconds. '
-                         'Corner shots need a defense line below the corner region.')
+        raise ShotSamplingError(f'Could not sample {category} within {self.max_attempts} attempts; '
+                                'widen speed/launch ranges or increase shot_seconds. '
+                                'Corner shots need a defense line below the corner region.')
 
     def _aim_direction(self, rng, x, y, defense_y, category, aim_x_limits):
         # The rails change speed and angle, so nominal aim can be wider

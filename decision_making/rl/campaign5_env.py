@@ -1,4 +1,6 @@
 """Goal-bound Campaign 5 drills using the existing XY controller and shot sampler."""
+from functools import partial
+
 import gymnasium as gym
 import numpy as np
 
@@ -6,6 +8,7 @@ from decision_making.hardware.observations import PositionHistory
 from decision_making.physics.gantry_motion import MotionLimits
 from .bank_goals import BANK_GOAL_REWARD, SIDE_RAILS, puck_contact_partners
 from .interception_2d_env import Interception2DEnv
+from .shot_sampler import ShotSamplingError, wall_hit_category
 
 BANK_MIX = dict(left_bank=.5, right_bank=.5)
 DEFENSE_MIX = dict(left_bank=.375, right_bank=.375, direct=.25)
@@ -54,6 +57,10 @@ class Campaign5FeedEnv(Interception2DEnv):
         rollout_model = self.shot_sampler.physics.model
         self.rollout_side_rails = {rollout_model.geom(name).id for name in SIDE_RAILS}
 
+    def training_physics(self):
+        # The sampler and isolated reward rollout use the same puck-only model.
+        return self.physics, self.shot_sampler.physics
+
     def reset(self, *, seed=None, options=None):
         gym.Env.reset(self, seed=seed)
         options = options or {}
@@ -78,11 +85,19 @@ class Campaign5FeedEnv(Interception2DEnv):
             speed_range = TRAIN_SPEED_BANDS[band]
             angle_bands = DIRECT_ANGLE_BANDS if kind == 'direct' else BANK_ANGLE_BANDS
             angle_range = angle_bands[self.np_random.integers(len(angle_bands))]
-        position, velocity, trace = self.shot_sampler.sample(
+        sample = partial(
+            self.shot_sampler.sample,
             self.np_random, defense_y=self.goal_y - self.puck_radius - 1e-9,
             x_limits=self.own_mouth, aim_x_limits=aim, seconds=4.75,
             shot_type=kind, minimum_crossing_speed=.12, speed_range=speed_range,
             approach_angle_range=angle_range)
+        if self.shot_sampler.physics.puck_probe is None:
+            position, velocity, trace = sample()
+        else:
+            try:
+                position, velocity, trace = sample(verify=self.verify_prefiltered_feed)
+            except ShotSamplingError:
+                position, velocity, trace = sample(verify=self.verify_accelerated_feed)
         x = self.np_random.uniform(*self.bounds[0])
         low, high = self.bounds[1]
         y = self.np_random.uniform(low, min(high, position[1] - self.contact_radius))
@@ -98,11 +113,36 @@ class Campaign5FeedEnv(Interception2DEnv):
         self.outcome, self._finished = None, False
         return self._observation(), self._info()
 
+    def verify_prefiltered_feed(self, position, velocity, **requirements):
+        proposal = self.shot_sampler.trace(position, velocity, **requirements)
+        if proposal is None or not self.own_mouth[0] <= proposal['crossing_x'] <= self.own_mouth[1]:
+            return None
+        return self.verify_accelerated_feed(position, velocity, **requirements)
+
+    def verify_accelerated_feed(self, position, velocity, *, defense_y, seconds,
+                                minimum_crossing_speed, required_wall_hits):
+        """Verify that the configured feed scores in the training simulator."""
+        physics = self.shot_sampler.physics
+        physics.reset(puck_position=position, puck_velocity=velocity)
+        if puck_contact_partners(physics, self.shot_sampler.puck):
+            return None
+        flight = physics.puck_probe(seconds, allowed_rails=required_wall_hits)
+        hits = ['corner' if name.startswith(('corner_', 'nub_')) else name
+                for name, count in flight.rail_onsets.items() for _ in range(count)]
+        if (flight.goal != 'robot' or flight.speed < minimum_crossing_speed
+                or (required_wall_hits is not None and hits != required_wall_hits)):
+            return None
+        return dict(shot_type=wall_hit_category(hits), wall_hits=hits, crossing_x=flight.x,
+                    arrival_seconds=flight.seconds, arrival_speed=flight.speed)
+
     def rollout_after_contact(self, state):
         """Resolve the outgoing puck with no mallets, without moving the live table."""
         physics = self.shot_sampler.physics
         physics.reset(puck_position=(state['puck_x'], state['puck_y']),
                       puck_velocity=(state['puck_vx'], state['puck_vy']))
+        if physics.puck_probe is not None:
+            flight = physics.puck_probe(POST_CONTACT_SECONDS)
+            return flight.goal, any(name in flight.rail_onsets for name in SIDE_RAILS)
         rail_contacts = puck_contact_partners(physics, self.shot_sampler.puck) & self.rollout_side_rails
         banked = False
         goal = physics.check_goal()

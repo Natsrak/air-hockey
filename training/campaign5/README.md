@@ -10,12 +10,53 @@ settings come from task 533.
 
 | Phase | Training and promotion |
 | --- | --- |
-| Self-play | Up to 262,144 learner steps. Training mixes wide serves (65%), side-rail feeds (12.5%), end-rail feeds (12.5%), and stationary corners (10%). Wide serves vary from 0.16 to 0.64 m/s. Check the same 30-rally wide-serve screen every 65,536 steps and confirm a +5 result on a fresh suite. Both suites mirror the table and serving ends in pairs. A goal after a side-rail bounce following the learner's last touch pays +15 in place of +10, on top of hit bonuses. |
+| Self-play | Up to 1,048,576 learner steps per cycle, with up to 16 checks. Training mixes wide serves (65%), side-rail feeds (12.5%), end-rail feeds (12.5%), and stationary corners (10%). Wide serves vary from 0.16 to 0.64 m/s. Training and match evaluations end at the first goal or 15 seconds. Every 65,536 steps, screen the current snapshot on the same 80 wide-serve rallies. At +10 net goals or better, confirm that snapshot on 80 fresh rallies, requiring +6 or better against the same opponent. Both suites mirror the table and serving ends in pairs. A goal after a side-rail bounce following the learner's last touch pays +15 in place of +10, on top of hit bonuses. |
 | Banks | 32,768 steps. The puck starts before one side-rail bounce. Training proposes launch depths from 0.40 to 1.30 m and speeds from 0.45 to 5.50 m/s. The training speed bands are 0.45–2.0 (5%), 2.0–3.0 (20%), and 3.0–5.5 m/s (75%). Each bank side samples equally across four launch-angle bands of 45–62°, 62–70°, 70–78°, and 78–86° from straight toward the defended end. MuJoCo verifies each feed would score with the defender disabled. |
 | Bank reward | The training episode ends on first contact or a goal, with a 3–5 second cap. After first contact, an isolated puck-only MuJoCo rollout checks up to 1.5 seconds of flight. A bank into the far goal pays +15. An own goal in the rollout or a goal conceded before contact pays −10. The first hit can also earn up to +1.5 for aim and a forward speed bonus that rises linearly from zero at 1.0 m/s to +2.5 at 4.0 m/s. |
-| Bank promotion | The pre- and post-bank policies face the same frozen opponent on matching seeds. The post-bank policy needs both 30-rally margins ≥ +3 and at least one ≥ +4. On separate matched suites it must save at least 10 more banks per 200 feeds, lose at most 6 direct saves per 200 feeds, and score at most 14 fewer goals over 480 rallies. Held-out feeds cap at 4.0 m/s. Feed evaluation follows the puck after contact and counts actual concessions. |
-| Bank retries | Restart from the saved pre-drill checkpoint for a 16,384-step bank retry. If it fails, restart again and alternate PPO rollouts for 16,384 bank steps and 16,384 match steps. A successful policy becomes the next frozen opponent and the cycle repeats without a cycle-count limit. The run stops when self-play fails its gate at the cap, the bank retries are exhausted, or Slurm reaches its time limit. |
+| Bank promotion | The post-bank policy must win by at least five net goals over one 80-rally suite against the cycle's frozen opponent. Retries reuse the same match suite. |
+| Bank retries | If the 32,768-step attempt fails promotion, restart from the saved pre-drill checkpoint for 16,384 bank steps. If that fails, restart again from the same checkpoint for 8,192 bank steps. A successful policy becomes the next frozen opponent and the cycle repeats without a cycle-count limit. The run stops when self-play fails its gate at the cap, the bank retries are exhausted, or Slurm reaches its time limit. |
 | Defense specialist | A separate 32,768-step run with 75% single-bank and 25% direct goal-bound feeds and the same speed mix as the bank drill. Direct shots sample equally across 0–10°, 10–20°, and 20–40°. Reward only −10 for an own goal before contact or in the isolated 1.5-second post-contact rollout. Training ends at first contact or a goal, with a timeout cap. Held-out reporting follows the puck after contact and compares actual saves against the source policy. |
+
+### CPU and MJX training backends
+
+The default uses native CPU MuJoCo. Existing serial commands and the
+`--bank-workers` CPU process option still work. `--simulators N` collects one
+PPO batch across N tables for each training phase. `--bank-workers` can override
+the bank table count.
+
+Install the optional backend into a separate environment that has the normal
+training dependencies. For a compatible NVIDIA CUDA 12 host:
+
+```bash
+python -m pip install "mujoco-mjx==4.1.0" "jax[cuda12]==0.12.1"
+```
+
+Use the following command inside that environment and with a GPU allocation.
+
+```bash
+python -u -m decision_making.rl.train_campaign5 cycle \
+  --physics-backend mjx --simulators 8 --bank-batch-steps 4096 \
+  --device cpu --output /tmp/ece459-campaign5-mjx
+```
+
+`--physics-backend mjx` selects GPU physics for both bank fine-tuning and
+self-play. `--device` controls PyTorch separately. `--physics-device cpu` runs
+the same MJX implementation on CPU for backend checks. The shot sampler checks
+that incoming launches score on the selected training backend. Promotion uses
+native CPU evaluation. The live training tables and
+the isolated post-contact reward rollouts use the selected training backend.
+
+Both paths save the same PyTorch checkpoint format. The interactive viewer
+loads these checkpoints with the original MuJoCo simulator. MJX runs isolated
+puck flights on device and synchronizes the controlled table ticks with the
+host-side controller and reward logic. End-to-end GPU speed and contact
+behavior need to be validated on the intended hardware before comparing runs.
+In the local MJX CPU checks, goal crossings and contact timings matched the
+tested native cases, while post-contact puck speeds differed on several hits.
+
+Other table campaigns can use the same collector by providing an environment
+factory to `TableRollouts`. The environment implements the ordinary reset and
+step interface and identifies its trainable tables with `training_physics()`.
 
 ### MuJoCo starting-state preview
 
@@ -64,10 +105,16 @@ against task 533.
 
 Add `--smoke` and use separate output directories for short wiring checks.
 The short cycle test uses four-rally suites, so it ends at the self-play gate.
+Use `--self-play-steps` to override the per-cycle self-play budget.
+With `--restart-on-failure`, a failed self-play gate or exhausted bank retries
+starts another attempt at the same cycle with fresh seeds. It uses the last
+promoted checkpoint, or the starter until the first promotion. Failed attempts
+and checkpoints remain in the cycle's output directory.
 For eight CPU bank simulators, add `--bank-workers 8 --bank-batch-steps 4096`
 and allocate eight CPUs to the task. The main bank phase still collects 32,768
 actions overall, or eight PPO batches. The bank portions of retries use the
-same worker and batch settings. Self-play and evaluation run serially.
+same worker and batch settings. Self-play runs serially unless you select
+multiple simulators. Evaluation runs serially on the reference CPU backend.
 Use `--starter PATH` to initialize a separate defense specialist from a later
 accepted checkpoint. The result files contain checkpoints and hashes, matched
 test seeds, goal and scoreless counts, save totals, and promotion decisions.

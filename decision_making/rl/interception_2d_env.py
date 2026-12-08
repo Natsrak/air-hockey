@@ -162,7 +162,7 @@ class Interception2DEnv(InterceptionEnv):
                            projected_goal_x_m=None, first_contact_bonus=0.,
                            outgoing_vx=None, outgoing_vy=None, forward_speed_bonus=0.,
                            first_contact_seconds=float(self.physics.data.time))
-        contacts = self.physics.data.contact
+        contacts = self.physics.puck_contacts
         if not self.first_contact_shaping.get('measure_wall_contacts', False) and any(
                 contact.dist <= 0 and self.puck_geom in (contact.geom1, contact.geom2)
                 and (contact.geom1 in self.wall_geoms or contact.geom2 in self.wall_geoms)
