@@ -5,7 +5,7 @@ namespace home_settings {
 constexpr bool ENABLED=true;
 constexpr uint32_t UNEXPECTED_HOME_GLITCH_US=5000u;
 constexpr bool REQUIRE_ALL_REFERENCE=false;
-constexpr const char *DIGEST="dae03f6e3d105e0b";
+constexpr const char *DIGEST="f2af3f200a84c884";
 const LimitSwitch SWITCHES[] = {
   {17, 'y', -1, true, "top_left", true},
   {13, 'y', 1, true, "top_right", true},
@@ -18,10 +18,10 @@ constexpr int SWITCH_COUNT=sizeof(SWITCHES)/sizeof(SWITCHES[0]);
 struct AxisConfig { char axis; uint32_t referenceMask, oppositeMask; homing::Config motion; };
 const AxisConfig AXES[] = {
   {'x', 65536u, 2048u, {-1, 54.864f, 40.0f, 3.0f, 20.0f, 573.212f, 10.0f, 10.0f, 5.0f, 25000u, 20u}},
-  {'y', 131072u, 8192u, {-1, 55.245f, 40.0f, 3.0f, 20.0f, 604.2f, 10.0f, 10.0f, 5.0f, 26000u, 20u}},
+  {'y', 131072u, 8192u, {-1, 51.4f, 40.0f, 3.0f, 20.0f, 604.2f, 10.0f, 10.0f, 5.0f, 26000u, 20u}},
 };
 constexpr float XMIN=54.864f;
 constexpr float XMAX=598.076f;
-constexpr float YMIN=55.245f;
-constexpr float YMAX=624.55f;
+constexpr float YMIN=51.4f;
+constexpr float YMAX=620.705f;
 } // namespace home_settings

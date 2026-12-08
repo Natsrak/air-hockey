@@ -7,6 +7,8 @@ from air_hockey_control.planner import distance_xy
 LOW_Y_M = .150
 CROSSOVER_Y_M = .075
 SETTLE_TOLERANCE_M = .0005
+# Telemetry can read a hair outside a bound the mallet was sent to; plan from the bound.
+BOUND_SLACK_M = .001
 
 
 class PuckStall:
@@ -117,8 +119,13 @@ def recovery_waypoints(last_puck, position, execution, workspace, is_2d, *, stat
         return (x_target,) if abs(x_target - x) > SETTLE_TOLERANCE_M else ()
 
     y_lo, y_hi = motion_bounds('y', execution, workspace)
-    if y_lo >= y_hi or not (x_lo <= x <= x_hi and y_lo <= y <= y_hi):
+    if y_lo >= y_hi or not (x_lo - BOUND_SLACK_M <= x <= x_hi + BOUND_SLACK_M
+                             and y <= y_hi + BOUND_SLACK_M):
         return ()
+    # Below the model's floor (after a goal-mouth sweep, or telemetry a hair under it), or a
+    # hair past another bound: plan from the bound. The first leg starts from the real position.
+    x, y = min(max(x, x_lo), x_hi), min(max(y, y_lo), y_hi)
+    far_x = x_hi - x_margin if x <= (x_lo + x_hi) / 2 else x_lo + x_margin
     if low and not stationary_sweep:
         # Cross at 75 mm or the current Y if already higher. With a raised
         # floor, leave space for the final leg down to the lowest allowed Y.

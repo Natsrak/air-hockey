@@ -22,10 +22,10 @@ sys.path.extend(str(ROOT / name) for name in ('refactor-vision', 'refactor-movem
 import homing
 import movement
 from camera_recovery import CameraReconnect
-from goal_mouth import CameraGoalSweep, GOAL_MOUTH_M, GoalSweep
+from goal_mouth import CameraGoalSweep, GOAL_MOUTH_M, GoalSweep, LostPuckSearch, SEARCH_WAIT_S
 from policy import Policy, PuckTracker, PuckCoast
 from score_feed import ScoreJournal, winning_side
-from stall import PuckStall, recovery_waypoints
+from stall import LOW_Y_M, PuckStall, recovery_waypoints
 from trajectory_video import VideoRecorder
 import vision
 from worker import Controller, MotionFault
@@ -124,6 +124,18 @@ def apply_motion_y_floor(execution, workspace, config, floor_mm):
     return result
 
 
+def lost_low_puck(stall, reason, mallet_y):
+    """A lost puck counts as low when the puck was last seen low or the mallet is low."""
+    return (reason == 'puck_lost' and stall.last_puck is not None
+            and min(stall.last_puck[1], mallet_y) < LOW_Y_M)
+
+
+def start_lost_search(search, stall, now, mallet_y, emit):
+    low = bool(lost_low_puck(stall, 'puck_lost', mallet_y))  # numpy bool is not JSON
+    search.start(now, low)
+    emit('lost_puck_search_waiting', wait_s=SEARCH_WAIT_S, low=low)
+
+
 def contact_time(puck, target, radius, horizon):
     """Seconds to first contact with a paddle at target, on the current puck ray."""
     dx, dy = puck[0]-target[0], puck[1]-target[1]
@@ -171,8 +183,11 @@ def run_trials(args, policy, execution, camera, profile, settings, controller, e
     armed = False
     stall = PuckStall() if args.continuous_play and controller else None
     goal_sweep = GoalSweep() if stall and policy.is_2d and controller.workspace else None
+    # Lost low puck: n recovery, wait, goal-mouth sweeps, repeat until the puck is seen.
+    lost_search = LostPuckSearch() if goal_sweep else None
     recovery_moves = ()
     recovery_started = recovery_reason = None
+    recovery_mallet_y = math.inf
     recovery_hold_until = start
     next_decision = start
     planning_budget = min(.075, .60 * watchdog_s)
@@ -209,6 +224,8 @@ def run_trials(args, policy, execution, camera, profile, settings, controller, e
             for event in controller.drain_events():
                 if goal_sweep and event['event'] == 'move_rejected':
                     goal_sweep.rejected(event, emit)
+                if lost_search and event['event'] == 'move_rejected' and lost_search.rejected(event, emit):
+                    stall.loss_handled = False  # retry the n recovery
                 if event['event'] == 'move_rejected' and recovery_moves:
                     recovery_move = recovery_moves[0]
                     recovery_xy = recovery_move if policy.is_2d else (recovery_move, execution['defense_y'])
@@ -217,6 +234,8 @@ def run_trials(args, policy, execution, camera, profile, settings, controller, e
                         recovery_moves = ()
                         if recovery_reason == 'stationary_puck':
                             stall.handled(recovery_reason)
+                        elif lost_search and recovery_reason == 'puck_lost':
+                            start_lost_search(lost_search, stall, now, recovery_mallet_y, emit)
                 if play:
                     if event['event'] in ('move_rejected', 'camera_timing_skipped'):
                         play.rejected()
@@ -290,6 +309,7 @@ def run_trials(args, policy, execution, camera, profile, settings, controller, e
                 ready = goal_sweep.observe(reading.get('goal_puck_xy_m'), reading['puck_xy_m'], received)
                 if not recovery_moves and goal_sweep.step(ready, controller, now, park_timeout, emit):
                     stall = PuckStall()
+                    lost_search.cancel()
                     if play:
                         play.reset()
                     continue
@@ -315,6 +335,25 @@ def run_trials(args, policy, execution, camera, profile, settings, controller, e
                         continue
                     recovery_hold_until = now + STALL_RECOVERY_HOLD_S
                     emit('stall_recovery_complete', target_m=recovery_move, hold_s=STALL_RECOVERY_HOLD_S)
+                    if lost_search and recovery_reason == 'puck_lost':
+                        start_lost_search(lost_search, stall, now, recovery_mallet_y, emit)
+                if lost_search and lost_search.active:
+                    # Checked every frame, so between every search move.
+                    seen = measured_puck is not None or reading.get('goal_puck_xy_m') is not None
+                    if lost_search.watching:
+                        # Normal play runs; stall detection takes over once it re-arms.
+                        if not stall.loss_handled:
+                            lost_search.cancel()
+                        elif lost_search.lost_again(seen, now):
+                            lost_search.cancel()
+                            stall.loss_handled = False
+                            emit('lost_puck_search_lost_again')
+                    elif lost_search.found(seen, now):
+                        emit('lost_puck_search_found')
+                    else:
+                        if lost_search.step(controller, now, park_timeout, emit):
+                            stall.loss_handled = False  # the next frame queues the recovery again
+                        continue
                 if now < recovery_hold_until:
                     if recovery_reason == 'stationary_puck':
                         stall.handled(recovery_reason)
@@ -328,9 +367,13 @@ def run_trials(args, policy, execution, camera, profile, settings, controller, e
                         if not waypoints:
                             stall.handled(reason)
                             emit('stall_recovery_unavailable', reason=reason)
+                            if lost_search and reason == 'puck_lost':
+                                # No recovery path from here: still wait, sweep if low, and retry.
+                                start_lost_search(lost_search, stall, now, position[1], emit)
                         elif controller.target(waypoints[0]):
                             recovery_moves, recovery_started = waypoints, now
                             recovery_reason = reason
+                            recovery_mallet_y = position[1]
                             stall.handled(reason)
                             next_decision = now
                             center_goal_only = False
@@ -613,6 +656,9 @@ class Diagnostics:
         'stall_recovery_unavailable',
         'goal_sweep_queued', 'goal_sweep_complete', 'goal_sweep_rejected',
         'goal_sweep_unavailable',
+        'lost_puck_search_waiting', 'lost_puck_search_sweep', 'lost_puck_search_sweeps_done',
+        'lost_puck_search_found', 'lost_puck_search_rejected', 'lost_puck_search_unavailable',
+        'lost_puck_search_retry', 'lost_puck_search_lost_again',
         'scoreboard', 'scoreboard_read_failed',
     }
 

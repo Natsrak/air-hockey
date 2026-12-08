@@ -26,7 +26,7 @@
       "use_for_homing": false,
       "pull": "up",
       "wiring": "GPIO to C; NC to Pico GND; normally LOW, pressed/open HIGH; verify physically",
-      "entered_landmark_offset_mm": 55.245,
+      "entered_landmark_offset_mm": 51.4,
       "coordinate_source": "endpoint_measurements: group coordinate only when BOTH endpoint switches are pressed; individual trigger coordinate unknown",
       "electrical_test_status": "Pending press/release test after GPIO remap to GP17",
       "previous_electrical_test_status": "User confirmed all six inputs work in standalone switch check"
@@ -153,8 +153,8 @@
   "measured_safe_workspace_mm": {
     "xmin": 54.864,
     "xmax": 598.076,
-    "ymin": 55.245,
-    "ymax": 624.55
+    "ymin": 51.4,
+    "ymax": 620.705
   },
   "mechanical_clearance_notes": "Fill in whether X or Y must home first, obstacles, and whether both endpoints should be measured. GPIO entries are Pico GP numbers, not physical header pin numbers.",
   "notes": [
@@ -172,7 +172,8 @@
     "Current GPIO remap: top_left=17, top_right=13, bottom_left=10, bottom_right=12, top_middle=16, bottom_middle=11. Old pin lists above are historical. Electrical confirmation is pending for the new assignments; measurements and motion signs are unchanged.",
     "2026-11-18: user removed the 5 mm normal-workspace inset. Bounds now equal measured switch endpoints; homing release/clearance is unchanged.",
     "GP12 bottom_right is disabled in firmware. GP13 top_right is the remaining Y-max switch.",
-    "2026-12-07: homing seek/backoff raised to 40/20 mm/s; latch stays 3 mm/s. Phase timeout = ceil(seek travel / 40 + 10 s): x 25 s, y 26 s. Validator cap raised from 30 to 40 mm/s. Bounds, debounce and clearance unchanged."
+    "2026-12-07: homing seek/backoff raised to 40/20 mm/s; latch stays 3 mm/s. Phase timeout = ceil(seek travel / 40 + 10 s): x 25 s, y 26 s. Validator cap raised from 30 to 40 mm/s. Bounds, debounce and clearance unchanged.",
+    "2026-12-07 night: user remeasured the y_min trigger at 51.4 mm (was 55.245). The y_min reference and ymin bound are now 51.4; ymax moved down by the same 3.845 mm to 620.705, so the far limit stays at the same physical place."
   ],
   "endpoint_groups": {
     "y_min": [
@@ -215,9 +216,9 @@
     "y_min": {
       "reference": "back wall",
       "reference_coordinate_mm": 0,
-      "offset_mm": 55.245,
+      "offset_mm": 51.4,
       "offset_direction": 1,
-      "paddle_center_coordinate_mm": 55.245,
+      "paddle_center_coordinate_mm": 51.4,
       "trigger_condition": "ANY switch in y_min pressed",
       "coordinate_confirmed": true,
       "measured_trigger_condition": "top_left AND bottom_left pressed",
