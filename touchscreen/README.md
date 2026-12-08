@@ -242,3 +242,27 @@ Install the collectors, analyzer, and their existing benchmark helpers in
 `trajectory_video_overlay.py` from the repo's `tools/` directory to
 `~/tools`. Use the [benchmark firmware](../benchmarking/README.md#firmware)
 and restart `model-picker.service` while idle.
+
+
+### K1, K3 Jetson and K4 (added Dec 7)
+
+The menu now runs every spec. Pages: Trajectory planning, K1, K2 stationary,
+K2 moving / K3 Pico, K3 Jetson, K4, K5 / K6.
+
+* **K1 Puck position** (motor power off, cover the red mallet). Calibrates, then
+  asks for each puck position's X and Y. After each one it averages 60 frames and
+  shows the last error and detection rate in the next prompt. Tap **Done** after
+  9 or more positions to save the verdict (fewer is `inconclusive`).
+* **K3 Jetson timing** picks an RL model, then plays for 90 s with trajectory
+  tracing (`run_continuous.sh --trigger-mode continuous --trace-trajectories`,
+  the Dec 7 command) and runs `jetson_decision_timing.py` on the log. Play the
+  robot during the countdown. The run keeps the log as `runner.jsonl`.
+* **K4 Mallet position** (motor power on). Tap **Home** with the table clear, then
+  at each of the 42 stops enter the caliper gaps L R N F from the tape lines to the
+  rim. **Done** ends early and still saves the stops measured so far.
+
+Prompts with **Done** split the bottom row: **Stop test** on the left aborts,
+**Done** on the right finishes and saves. K1 and K4 take `--panel` (hidden) for these
+prompts; from SSH they still read the terminal as before. Deploy
+`benchmarking/{benchmark_io,detection_benchmark,movement_benchmark}.py` and
+`touchscreen/{home_screen,record_timing}.py`, then restart `model-picker.service` while idle.

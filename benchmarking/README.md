@@ -113,14 +113,14 @@ Run order, assuming the sweep image is flashed, the clock is set (or
 
 | # | Spec | Command | Motor power | Puck | Est. time |
 |---|---|---|---|---|---|
-| 1 | K1 | `cd ~/benchmarking && python3 detection_benchmark.py` | OFF | 1 | 25 min (≥ 9 positions) |
+| 1 | K1 | Touchscreen **K1 Puck position**, or `cd ~/benchmarking && python3 detection_benchmark.py` | OFF | 1 | 25 min (≥ 9 positions) |
 | 2 | K2 stationary | Touchscreen **K2 Stationary puck** | OFF | 1, still | 2 min |
 | 3 | K2 moving | Touchscreen **K2 Moving puck** (feed the puck by hand when Measuring appears) | OFF | 1, moving | 2 min |
 | 4 | K5 | Touchscreen **K5 Arrival timing → Motor ON - Start** (report this powered run) | **ON** | no, table clear | 4 min |
-| 5 | K4 | `cd ~/benchmarking && python3 movement_benchmark.py --motor-power-on` | ON | no | 35 min (3 × 14 stops) |
+| 5 | K4 | Touchscreen **K4 Mallet position**, or `cd ~/benchmarking && python3 movement_benchmark.py --motor-power-on` | ON | no | 35 min (3 × 14 stops) |
 | 6 | K6 | Touchscreen **K6 Mallet tracking** (enter the rim radius) | ON | **none**, no red objects | 35 min incl. analysis |
 | 7 | K3 Pico | Touchscreen **Benchmarks → K3 Pico timing**, or `python3 ~/benchmarking/move_decision_benchmark.py --port auto --motor-power-off` | **OFF** | no | 4 min |
-| 8 | K3 Jetson | Gameplay log, then `python3 ~/benchmarking/jetson_decision_timing.py LOG` (K3a, below) | ON | yes, play | 5 min |
+| 8 | K3 Jetson | Touchscreen **K3 Jetson timing** (pick the model, play 90 s), or a gameplay log then `python3 ~/benchmarking/jetson_decision_timing.py LOG` (K3a, below) | ON | yes, play | 5 min |
 
 **Why K3 Pico is not first:** the firmware refuses `SET_POS` while `recovery_failed`
 is set or any switch reads pressed (`gantry.ino` `cmdSetPos`), and only a successful
@@ -167,6 +167,12 @@ before powered play. K4, K5 (powered) and K6 home by themselves.
 Restated Dec 7. The Jetson target was one 120 fps frame (8.33 ms); it is now 50 ms from
 frame receipt to MOVE written. The 8.33 ms result is still reported as `legacy_one_frame`.
 
+**Both K3 pass rules are p99** (Patrick, Dec 7 evening; the same call as K2): one slow
+decision in hundreds shouldn't fail the spec. The strict every-decision rules are reported
+beside them in `summary.json` → `verdicts` and `strict_status`, and on the touchscreen as
+"P99 pass / strict fail". Why: a touchscreen K3a run that evening (run-11_2124, Level_6)
+had p99 44.33 ms but one MOVE of 1,434 at 52.21 ms (detection 26.69 + MOVE write wait 24.23 ms).
+
 **K3a, Jetson: frame receipt → MOVE written ≤ 50 ms.** Run ≥ 60 s of real play with
 trajectory tracing, then analyze:
 
@@ -180,7 +186,7 @@ python3 ~/benchmarking/jetson_decision_timing.py ~/k3-jetson-runner.jsonl
   done (the decision's `monotonic_s`; `frame_age_ms` is receipt → this), policy done
   (`queue_requested_monotonic_s`), MOVE written (`trajectory_dispatch`, just before the
   serial write).
-* Pass: every dispatched MOVE within 50 ms. Reports n, median, p95, p99, max and % within
+* Pass: p99 ≤ 50 ms. `strict`: every dispatched MOVE within 50 ms. Reports n, median, p95, p99, max and % within
   50 ms; the three stages (receipt → detection, detection → policy, policy → MOVE) plus
   policy inference; decisions that sent nothing, by reason (`worker_busy` = a MOVE still
   awaiting ACCEPTED); Pico rejections by reason, as a share of ACCEPTED + ERROR replies;
@@ -188,7 +194,7 @@ python3 ~/benchmarking/jetson_decision_timing.py ~/k3-jetson-runner.jsonl
 * Plot: latency histogram with the 50 ms line, and a box plot per stage (whiskers p1–p99).
 * Rescore a finished run (re-reads `runner.jsonl`, rewrites the CSV, summary and plot):
   `python3 jetson_decision_timing.py --rescore RUN --notes '...'`.
-* Dec 7 run-01_1328 (90 s, 1,411 MOVEs): pass. Median 27.38, p95 39.49, p99 43.98,
+* Dec 7 run-01_1328 (90 s, 1,411 MOVEs): pass under p99 and under strict. Median 27.38, p95 39.49, p99 43.98,
   max 48.39 ms. Receipt → detection is the largest stage (median 17.85 ms); policy → MOVE
   is the most variable (median 8.45, max 28.81 ms) because the worker writes a queued MOVE
   only after its next serial `readline()` returns. 0 Pico rejections.
@@ -198,12 +204,15 @@ python3 ~/benchmarking/jetson_decision_timing.py ~/k3-jetson-runner.jsonl
 workspace), `replacement` (of an active move), `rejection` (out of bounds), `too_fast`
 and `too_hard` (scheduled moves sized from the CONFIG limits).
 
-* Pass: no decision over 3,000 µs. Reports per-batch median, p95, max and count over
+* Pass: every batch's p99 ≤ 3,000 µs (at most one slow decision per batch of 100).
+  `strict`: no decision over 3,000 µs. Reports per-batch median, p95, p99, max and count over
   3 ms. Plot: box plot with the 3 ms line.
+* Rescore a finished run from its CSV: `python3 move_decision_benchmark.py --rescore RUN --notes '...'`.
 * K3b uses `SET_POS`, which leaves a temporary reference. When it finishes it prints
   "K3 left a temporary SET_POS reference on the Pico. Home the gantry (switch homing)
   before powered play." Do that before gameplay.
-* Dec 7 run-02_1323: pass, worst 1,563 µs (`rest`), 0 over 3 ms in any batch.
+* Dec 7 run-02_1323: pass under p99 and under strict. Worst batch p99 1,543 µs (`rest`),
+  worst single decision 1,563 µs, 0 over 3 ms in any batch.
 
 ### K4: reach a commanded position within 2 cm
 

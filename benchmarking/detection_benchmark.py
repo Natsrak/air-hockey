@@ -15,8 +15,8 @@ import statistics
 import sys
 import time
 
-from benchmark_io import (REFACTOR, add_run_arguments, finish_run, open_csv, open_run, pyplot, read_pair,
-                          save_figure, write_meta)
+from benchmark_io import (REFACTOR, add_run_arguments, finish_run, open_csv, open_run, panel_event, pyplot,
+                          read_pair, save_figure, write_meta)
 
 LIMIT_MM = 20.0
 MIN_POSITIONS = 9
@@ -72,18 +72,29 @@ def sample(camera, observe, divisor, after, timeout, max_age, frames=FRAMES):
                 rate=len(points) / processed)
 
 
-def collect(camera, observe, options, writer, timeout):
+def collect(camera, observe, options, writer, timeout, panel=False):
     rows = []
+    note = ''
     while True:
-        measured = read_pair('Position {}: enter the measured puck center x y in mm (or quit): '.format(
-            len(rows) + 1))
+        if panel:
+            # The touchscreen asks for X then Y; Done sends quit.
+            panel_event('benchmark_prompt', mode='xy', title='Position {}'.format(len(rows) + 1), done='Done',
+                        detail='{}Center: rail/wall to edge + radius. Done after {}+.'.format(
+                            note, MIN_POSITIONS))
+            measured = read_pair('')
+        else:
+            measured = read_pair('Position {}: enter the measured puck center x y in mm (or quit): '.format(
+                len(rows) + 1))
         if measured is None:
             return rows
+        if panel:
+            panel_event('benchmark_phase', phase='sampling')
         result = sample(camera, observe, options['downsample'], time.monotonic(), timeout,
                         options['max_age_ms'] / 1000)
         if result is None:
             print('Fewer than {} detections before the timeout. Check the puck and retry the same position.'
                   .format(FRAMES))
+            note = 'No puck fix, retry. '
             continue
         x, y = measured
         error_x, error_y = result['x'] - x, result['y'] - y
@@ -94,6 +105,7 @@ def collect(camera, observe, options, writer, timeout):
         rows.append(dict(zip(COLUMNS, row)))
         print('Camera mean ({:.2f}, {:.2f}) mm, error {:.2f} mm, std ({:.2f}, {:.2f}) mm, {:.0%} detected'.format(
             result['x'], result['y'], row[7], result['std_x'], result['std_y'], result['rate']))
+        note = 'Last {:.1f} mm, {:.0%} seen. '.format(row[7], result['rate'])
         if result['rate'] < MIN_DETECTION_RATE:
             print('Warning: detection rate below {:.0%} at this position.'.format(MIN_DETECTION_RATE))
 
@@ -153,6 +165,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--source', help='Camera device path')
     parser.add_argument('--camera-format', choices=('MJPG', 'YUYV'), help='Override settings.json')
+    parser.add_argument('--panel', action='store_true', help=argparse.SUPPRESS)  # touchscreen prompts
     add_run_arguments(parser)
     args = parser.parse_args()
 
@@ -174,6 +187,8 @@ def main():
         with closing(camera):
             camera.open()
             print('Calibrating. Keep all five blue dots visible.', flush=True)
+            if args.panel:
+                panel_event('benchmark_phase', phase='calibrating')
             profile, _, _ = vision.calibrate(camera, settings)
             matrix = vision.tracking_matrix(profile['matrix'], options['downsample'])
             hsv = vision.detector_settings(settings['hsv'], options['downsample'])
@@ -187,7 +202,8 @@ def main():
             print('Calibration complete. Center-dot error {} mm.'.format(
                 [round(v, 2) for v in profile.get('center_error_xy_mm', [])]))
             with open_csv('detection', COLUMNS, directory) as writer:
-                rows = collect(camera, observe, options, writer, max(10., options['stall_timeout_s']))
+                rows = collect(camera, observe, options, writer, max(10., options['stall_timeout_s']),
+                               args.panel)
         result, status = summarize(rows)
         finish_run(directory, result, status, headline(result))
         plot(directory, (settings['table']['width_mm'], settings['table']['length_mm']))

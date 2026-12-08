@@ -281,6 +281,21 @@ class K3Batches(unittest.TestCase):
         summary = move_decision_benchmark.batch_summary([100, 3200, 300])
         self.assertEqual((summary['median_us'], summary['maximum_us'], summary['over_3000_us']), (300, 3200, 1))
 
+    def test_k3b_p99_per_batch_is_the_pass_rule_and_strict_is_kept_beside_it(self):
+        k3b = move_decision_benchmark
+        one_slow = k3b.batch_summary([1400] * 99 + [3200])          # 1 of 100 over 3 ms
+        two_slow = k3b.batch_summary([1400] * 98 + [3200, 3300])    # 2 of 100 over 3 ms
+        self.assertEqual(one_slow['p99_us'], 1400)
+        self.assertEqual(two_slow['p99_us'], 3200)
+        rules = k3b.verdicts(dict(rest=one_slow, long=k3b.batch_summary([1400] * 100)))
+        self.assertEqual((rules['p99']['status'], rules['strict']['status']), ('pass', 'fail'))
+        rules = k3b.verdicts(dict(rest=two_slow))
+        self.assertEqual((rules['p99']['status'], rules['strict']['status']), ('fail', 'fail'))
+        self.assertEqual(k3b.verdicts({})['p99']['status'], 'invalid')
+        fields, status = k3b.result(dict(rest=one_slow))
+        self.assertEqual((status, fields['strict_status']), ('pass', 'fail'))
+        self.assertIn('p99 rule pass, strict rule fail', k3b.headline(dict(rest=one_slow), fields['verdicts']))
+
 
 class K3Jetson(unittest.TestCase):
     def test_receipt_to_move_and_rejection_rate_from_runner_log(self):
@@ -341,6 +356,24 @@ class K3Jetson(unittest.TestCase):
         self.assertEqual(jetson_decision_timing.verdict(rows, summary, 60.), 'inconclusive')  # 53 ms of play
         self.assertEqual(jetson_decision_timing.verdict(rows, summary, 0.), 'fail')
         self.assertEqual(jetson_decision_timing.verdict([], summary, 0.), 'invalid')
+
+    def test_p99_is_the_pass_rule_and_the_every_move_rule_is_kept_beside_it(self):
+        # 1,434 MOVEs, one at 52.2 ms (Dec 7 evening run-11): p99 passes, the every-MOVE rule fails.
+        events = []
+        for ident in range(1434):
+            t = 10. + ident * .0625
+            age = 52.2 if ident == 700 else 30.
+            events += [dict(event='decision', decision_id=ident, monotonic_s=t, frame_age_ms=age),
+                       dict(event='trajectory_dispatch', decision_id=ident, monotonic_s=t)]
+        rows, summary = jetson_decision_timing.analyze(events)
+        rules = jetson_decision_timing.verdicts(rows, summary, 60.)
+        self.assertEqual(summary['over_limit'], 1)
+        self.assertAlmostEqual(summary['p99_ms'], 30.)
+        self.assertEqual((rules['p99']['status'], rules['strict']['status'], rules['legacy_one_frame']['status']),
+                         ('pass', 'fail', 'fail'))
+        self.assertEqual(jetson_decision_timing.verdict(rows, summary, 60.), 'pass')
+        self.assertIn('p99 rule pass, every-MOVE rule fail',
+                      jetson_decision_timing.headline(dict(summary, verdicts=rules)))
 
 
 # Files the Jetson (Python 3.6.9) or its touchscreen executes.

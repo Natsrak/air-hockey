@@ -31,14 +31,14 @@ All paths are relative to the repo root. Everything is on `main`.
 |---|---|---|---|
 | K1 | Stationary puck position within 2 cm | `2026-12-07/k1/run-03_1046` | `k1_detection_error.png` (raw, before cleanup: `raw_k1_detection_error_before_cleanup.png`) |
 | K2 | Frame receipt to puck position within 20 ms | `2026-12-07/k2-stationary/run-02_1102`, `2026-12-07/k2-moving/run-01_1108` | `k2_latency_histogram.png` in each |
-| K3a | Jetson: frame receipt to MOVE written within 50 ms (restated) | `2026-12-07/k3-jetson/run-01_1328` | `k3_jetson_latency_histogram.png` |
-| K3b | Pico: MOVE decision within 3 ms | `2026-12-07/k3/run-02_1323` | `k3_decision_time.png` |
+| K3a | Jetson: frame receipt to MOVE written, p99 within 50 ms (restated) | `2026-12-07/k3-jetson/run-01_1328` | `k3_jetson_latency_histogram.png` |
+| K3b | Pico: MOVE decision, p99 of each batch within 3 ms (restated) | `2026-12-07/k3/run-02_1323` | `k3_decision_time.png` |
 | K4 | Reach a commanded position within 2 cm | `2026-12-03/k4/run-01` | `movement_square_offsets.png` |
 | K5 | Arrive on schedule within 2 ms | `2026-12-07/k5/run-01_1117` | `k5_arrival_error.png` |
 | K6 | Follow the planned trajectory within 2 cm, plus lost steps | `2026-12-07/k6/run-01_1144` | `k6-report-ring/k6_path_error.png` |
 
-All seven are **pass** under the rules now in force. Four tests (K2, K3a, K5, K6) had their
-rule restated on Dec 7 by Patrick. For each of those, the original rule's verdict is still
+All seven are **pass** under the rules now in force. Five tests (K2, K3a, K3b, K5, K6) had
+their rule restated on Dec 7 by Patrick. For each of those, the original rule's verdict is still
 computed and stored next to the official one. **The report must give both** and say why
 the rule changed (section 4). A restated rule was never presented as the original.
 
@@ -87,13 +87,23 @@ restarts):
 
 ### K3: decision latency
 
-**K3a, Jetson: frame receipt to MOVE written ≤ 50 ms (restated).**
+**K3 pass rules are p99 (Patrick, Dec 7 evening, the same call as K2).** One slow decision in
+hundreds shouldn't fail the spec. Each run's strict every-decision verdict is kept beside it
+(`summary.json` → `verdicts`, `strict_status`). Both final runs pass under both rules, so the
+change doesn't alter either verdict. Why it was made: a later touchscreen K3a run that evening
+(`~/benchmark-results/2026-12-07/k3-jetson/run-11_2124` on the Jetson, model Level_6, not the
+reported run) had p99 44.33 ms but one MOVE of 1,434 at 52.21 ms (detection 26.69 ms plus
+MOVE write wait 24.23 ms).
+
+**K3a, Jetson: frame receipt to MOVE written, p99 ≤ 50 ms (restated).**
 - Original target: one 120 fps frame, 8.33 ms. The run failed that (0% within) and that
   result is kept in `summary.json` as `legacy_one_frame`. Restated by Patrick on Dec 7 to
-  50 ms from frame receipt to MOVE written. The run was rescored; `runner.jsonl` is
-  unchanged.
+  50 ms from frame receipt to MOVE written for every MOVE, then that evening to p99 ≤ 50 ms
+  with the every-MOVE rule kept as `strict`. The run was rescored each time; `runner.jsonl`
+  is unchanged.
 - 90 s of continuous play, 1,411 MOVEs, model `xy_i05_seed202.npz`. Median 27.38, p95
-  39.49, p99 43.98, max 48.39 ms; 100% within 50 ms; 0 Pico rejections. **Pass.**
+  39.49, p99 43.98, max 48.39 ms; 100% within 50 ms; 0 Pico rejections. **Pass** (p99), and
+  pass under strict.
 - Stage breakdown (NOTES): receipt → detection is the largest stage (median 17.85 ms).
   Policy → MOVE written is the most variable (median 8.45, max 28.81 ms), because the
   movement worker only writes a queued MOVE after its next serial `readline()` returns.
@@ -102,11 +112,13 @@ restarts):
   change gameplay code. Report it as future work.
 - 1,869 decisions sent nothing (1,862 `worker_busy`, etc.). These are not failures.
 
-**K3b, Pico: MOVE decision ≤ 3 ms.**
+**K3b, Pico: MOVE decision, every batch's p99 ≤ 3 ms (restated).** Original rule: no decision
+over 3 ms in any batch, now reported as `strict`.
 - Motor power off; firmware built with `COREXY_BENCH_MOVE_DECISION`. Six batches of 100:
   rest, long, replacement, rejection (out of bounds), too fast, too hard.
-- Worst 1,563 µs (rest batch), 0 over 3 ms in any batch. **Pass.** Per-batch medians,
-  p95s and maxima are in `summary.json`.
+- Worst batch p99 1,543 µs (rest); worst single decision 1,563 µs; 0 over 3 ms in any batch.
+  **Pass** (p99), and pass under strict. Per-batch medians, p95s, p99s and maxima are in
+  `summary.json` (rescored from `move_decision.csv`; no measurement changed).
 - Run-01 was stopped after the first batch and is invalid. K3b leaves a temporary
   `SET_POS` reference, so the gantry was re-homed before powered play.
 
@@ -238,8 +250,8 @@ Interpretation and caveats to state:
 | K1 | every position ≤ 20 mm | pass: max 7.63 mm, mean 3.54 mm (10 positions) | — |
 | K2 stationary | p99 ≤ 20 ms | pass: p99 17.92 ms | strict (none over 20 ms): fail, 4 of 6,399 |
 | K2 moving | p99 ≤ 20 ms | pass: p99 18.22 ms | strict: fail, 4 of 6,104 |
-| K3a | receipt → MOVE ≤ 50 ms | pass: max 48.39 ms | one frame (8.33 ms): fail, 0% within |
-| K3b | decision ≤ 3 ms | pass: worst 1,563 µs | — |
+| K3a | receipt → MOVE p99 ≤ 50 ms | pass: p99 43.98 ms | every MOVE ≤ 50 ms: pass, max 48.39 ms; one frame (8.33 ms): fail, 0% within |
+| K3b | every batch's p99 ≤ 3 ms | pass: worst batch p99 1,543 µs | no decision over 3 ms: pass, worst 1,563 µs |
 | K4 (Dec 3) | every stop ≤ 20 mm | pass: max 5.61 mm (14 stops) | — |
 | K5 | \|observed − replay\| ≤ 2 ms | pass: ≤ 8 µs | \|observed − planned\| ≤ 2 ms: fail, up to −10.1 ms (always early) |
 | K6 | aligned trajectory ≤ 20 mm + stops + no lost steps + data quality | pass: 10.3 mm | 5 mm raw detector + host-receipt path: fail (5.6 mm, 26.6 mm) |
@@ -267,7 +279,7 @@ Interpretation and caveats to state:
 
 - Use only numbers from the files above. Don't round in a way that changes a verdict (for
   example, K3a's 48.39 ms against 50 ms).
-- For K2, K3a, K5 and K6, present the official verdict, then the original rule's verdict,
+- For K2, K3a, K3b, K5 and K6, present the official verdict, then the original rule's verdict,
   then one or two sentences on why the rule changed. Say that Patrick made each change on
   Dec 7.
 - Label estimates as estimates (the K6 global lag fit, the per-move shifts).

@@ -35,10 +35,10 @@
   },
   "spec": "k3-jetson",
   "session": "2026-12-07",
-  "notes": "Rescored with the restated K3a rule: every MOVE within 50 ms of frame receipt (Patrick, Dec 7). The 8.33 ms one-frame rule is reported as legacy_one_frame.",
+  "notes": "Rescored with p99 <= 50 ms as the K3a pass rule (Patrick, Dec 7 evening; same call as K2). The every-MOVE 50 ms rule (restated earlier on Dec 7) is reported beside it as strict; the 8.33 ms one-frame rule as legacy_one_frame.",
   "final": true,
   "source_log": "/home/jetson/k3-jetson-runner-1.jsonl",
   "status": "pass",
-  "headline": "1411 MOVEs over 90 s (1869 decisions sent nothing); receipt->MOVE median 27.38 p95 39.49 p99 43.98 max 48.39 ms; 100.0% within 50 ms; Pico rejections 0.0%",
-  "finished_utc": "2026-12-07T19:08:01.987550+00:00"
+  "headline": "1411 MOVEs over 90 s (1869 decisions sent nothing); receipt->MOVE median 27.38 p95 39.49 p99 43.98 max 48.39 ms; 100.0% within 50 ms; Pico rejections 0.0%; p99 rule pass, every-MOVE rule pass, one-frame rule fail",
+  "finished_utc": "2026-12-08T02:31:23.434652+00:00"
 }

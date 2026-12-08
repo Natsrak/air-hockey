@@ -1,5 +1,5 @@
 {
-  "pass_rule": "every dispatched MOVE within 50 ms of its frame receipt",
+  "pass_rule": "p99 of frame receipt to MOVE written <= 50 ms",
   "limit_ms": 50.0,
   "decisions": 3280,
   "dispatched": 1411,
@@ -77,6 +77,22 @@
     "downsample": 2,
     "trigger_mode": "continuous"
   },
+  "verdicts": {
+    "p99": {
+      "rule": "p99 of frame receipt to MOVE written <= 50 ms",
+      "status": "pass"
+    },
+    "strict": {
+      "rule": "every dispatched MOVE within 50 ms of its frame receipt",
+      "status": "pass"
+    },
+    "legacy_one_frame": {
+      "rule": "every dispatched MOVE within one 120 fps frame (8.33 ms); superseded Dec 7",
+      "status": "fail"
+    }
+  },
+  "strict_rule": "every dispatched MOVE within 50 ms of its frame receipt",
+  "strict_status": "pass",
   "status": "pass",
-  "headline": "1411 MOVEs over 90 s (1869 decisions sent nothing); receipt->MOVE median 27.38 p95 39.49 p99 43.98 max 48.39 ms; 100.0% within 50 ms; Pico rejections 0.0%"
+  "headline": "1411 MOVEs over 90 s (1869 decisions sent nothing); receipt->MOVE median 27.38 p95 39.49 p99 43.98 max 48.39 ms; 100.0% within 50 ms; Pico rejections 0.0%; p99 rule pass, every-MOVE rule pass, one-frame rule fail"
 }

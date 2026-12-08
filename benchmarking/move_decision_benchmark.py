@@ -11,7 +11,13 @@ accepted trajectory is handed to core 1, or a rejection is chosen. Batches of
   too_fast     scheduled moves needing more than the motor speed limit
   too_hard     scheduled moves within speed but over the acceleration limit
 
-Pass: no decision over 3,000 us in any batch (unchanged K3 rule).
+Pass (Patrick, Dec 7 evening): every batch's p99 decision time <= 3,000 us, so at most one
+slow decision in each batch of 100 (the same call as K2 and K3a). The original rule, no
+decision over 3,000 us in any batch, is reported beside it as `strict`.
+
+Rescore a finished run from its CSV (rewrites summary.json, the manifest line and the plot):
+
+    python3 move_decision_benchmark.py --rescore RUN --notes '...'
 """
 import argparse
 from contextlib import closing
@@ -34,6 +40,8 @@ from transport import CommandRejected, send
 
 
 LIMIT_US = 3000
+PASS_RULE = "every batch's p99 decision time <= 3 ms"
+STRICT_RULE = 'no decision over 3 ms in any batch'
 REHOME = ('K3 left a temporary SET_POS reference on the Pico. '
           'Home the gantry (switch homing) before powered play.')
 COMMANDS_PER_BATCH = 100
@@ -68,7 +76,39 @@ def rejection_moves(x, config, workspace):
 def batch_summary(samples):
     samples = sorted(samples)
     return dict(count=len(samples), median_us=nearest_rank(samples, .5), p95_us=nearest_rank(samples, .95),
-                maximum_us=samples[-1], over_3000_us=sum(value > LIMIT_US for value in samples))
+                p99_us=nearest_rank(samples, .99), maximum_us=samples[-1],
+                over_3000_us=sum(value > LIMIT_US for value in samples))
+
+
+def verdicts(summaries):
+    """p99 (the pass rule) and the original strict rule, over every batch."""
+    def status(ok):
+        return 'invalid' if not summaries else 'pass' if ok else 'fail'
+    batches = summaries.values()
+    return dict(p99=dict(rule=PASS_RULE, status=status(all(s['p99_us'] <= LIMIT_US for s in batches))),
+                strict=dict(rule=STRICT_RULE, status=status(all(s['over_3000_us'] == 0 for s in batches))))
+
+
+def result(summaries):
+    """(summary.json fields, status) for a set of batch summaries."""
+    rules = verdicts(summaries)
+    return (dict(batches=summaries, limit_us=LIMIT_US, pass_rule=PASS_RULE, verdicts=rules,
+                 strict_rule=STRICT_RULE, strict_status=rules['strict']['status']), rules['p99']['status'])
+
+
+def rescore(directory, notes=None):
+    """Recompute the batch summaries and verdicts from RUN/move_decision.csv."""
+    directory = Path(directory)
+    samples = {}
+    with (directory / 'move_decision.csv').open(newline='') as stream:
+        for row in csv.DictReader(stream):
+            if row['kind'] == 'move' and row['decision_elapsed_us']:
+                samples.setdefault(row['batch'], []).append(int(float(row['decision_elapsed_us'])))
+    summaries = {batch: batch_summary(samples[batch]) for batch in BATCHES if batch in samples}
+    fields, status = result(summaries)
+    finish_run(directory, fields, status, headline(summaries, fields['verdicts']), notes=notes)
+    plot(directory)
+    return status
 
 
 class Benchmark:
@@ -183,11 +223,17 @@ class Benchmark:
         return passed
 
 
-def headline(summaries):
+def headline(summaries, rules=None):
     worst = max((s['maximum_us'] for s in summaries.values()), default=None)
     parts = ['{} med {:.0f} p95 {:.0f} max {:.0f} us'.format(LABELS[b], s['median_us'], s['p95_us'], s['maximum_us'])
              for b, s in summaries.items()]
-    return 'worst {} us; '.format(worst) + '; '.join(parts)
+    text = 'worst {} us; '.format(worst)
+    if summaries and all('p99_us' in s for s in summaries.values()):
+        text += 'worst batch p99 {} us; '.format(max(s['p99_us'] for s in summaries.values()))
+    text += '; '.join(parts)
+    if rules:
+        text += '; p99 rule {}, strict rule {}'.format(rules['p99']['status'], rules['strict']['status'])
+    return text
 
 
 def plot(directory):
@@ -215,11 +261,19 @@ def plot(directory):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--port', required=True, help='Gantry Pico serial device or auto')
+    parser.add_argument('--port', help='Gantry Pico serial device or auto')
     parser.add_argument('--motor-power-off', action='store_true',
                         help='Confirm gantry motor power is disconnected and Pico USB is connected')
+    parser.add_argument('--rescore', type=Path, metavar='RUN',
+                        help='Re-score RUN/move_decision.csv in place (--notes goes to the manifest)')
     add_run_arguments(parser)
     args = parser.parse_args()
+    if args.rescore:
+        if not read_meta(args.rescore):
+            parser.error('{} is not a benchmark run folder'.format(args.rescore))
+        return 0 if rescore(args.rescore, args.notes or None) == 'pass' else 2
+    if not args.port:
+        parser.error('--port is required (a device path or auto)')
     if not args.motor_power_off:
         parser.error('Disconnect gantry motor power and specify --motor-power-off')
     directory = None
@@ -240,7 +294,7 @@ def main():
                 writer.writerow(('', 'config', '', '', '', '', json.dumps(config)))
                 benchmark = Benchmark(client, writer, workspace, config)
                 try:
-                    passed = benchmark.run(settings)
+                    benchmark.run(settings)
                 except (Exception, KeyboardInterrupt) as error:
                     writer.writerow(('', 'invalid', '', '', str(error), '', ''))
                     finish_run(directory, dict(batches=benchmark.summaries, error=str(error)), 'invalid',
@@ -255,11 +309,11 @@ def main():
                     except Exception as error:
                         print(f'Pico cleanup failed: {error}', file=sys.stderr)
                     print(REHOME, flush=True)
-                writer.writerow(('', 'result', '', 'pass' if passed else 'fail', '', '', ''))
-        finish_run(directory, dict(batches=benchmark.summaries, limit_us=LIMIT_US), 'pass' if passed else 'fail',
-                   headline(benchmark.summaries))
+                fields, status = result(benchmark.summaries)
+                writer.writerow(('', 'result', '', status, '', '', ''))
+        finish_run(directory, fields, status, headline(benchmark.summaries, fields['verdicts']))
         plot(directory)
-        return 0 if passed else 2
+        return 0 if status == 'pass' else 2
     except KeyboardInterrupt:
         return 130
     except Exception as error:

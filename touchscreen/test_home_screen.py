@@ -546,7 +546,7 @@ def test_timing_benchmarks_require_motor_power_confirmation_and_show_result(tmp_
     app, panel, _ = make_app(tmp_path, monkeypatch, [])
 
     app.tap(*center(home.HOME_BENCHMARKS))
-    app.tap(*center(home.model_row_box(2)))
+    app.tap(*center(home.model_row_box(3)))
     assert app.page == "benchmark_confirm"
     assert any("Motor power OFF" in command for command in panel.commands)
     start.assert_not_called()
@@ -572,7 +572,8 @@ def test_timing_benchmarks_require_motor_power_confirmation_and_show_result(tmp_
                for command in panel.commands)
 
     app.tap(*center(home.BACK))
-    app.tap(*center(home.model_row_box(3)))
+    app.tap(*center(home.MODEL_NEXT))
+    app.tap(*center(home.model_row_box(0)))
     assert app.page == "benchmark_confirm"
     app.tap(*center(home.LAUNCH))
     process.poll.return_value = None
@@ -596,7 +597,7 @@ def test_motion_benchmarks_launch_and_present_values(tmp_path, monkeypatch):
 
     app.tap(*center(home.HOME_BENCHMARKS))
     app.tap(*center(home.MODEL_NEXT))
-    app.tap(*center(home.model_row_box(0)))
+    app.tap(*center(home.model_row_box(3)))
     app.tap(*center(home.BENCH_POWER_OFF))
     assert "--motor-power-off" in start.call_args.args[0]
     assert "k5" in start.call_args.args[0]
@@ -609,7 +610,8 @@ def test_motion_benchmarks_launch_and_present_values(tmp_path, monkeypatch):
     assert not any("Timing failed" in command or "Timing passed" in command for command in panel.commands)
 
     app.tap(*center(home.BACK))
-    app.tap(*center(home.model_row_box(1)))
+    app.tap(*center(home.MODEL_NEXT))
+    app.tap(*center(home.model_row_box(0)))
     app.tap(*center(home.LAUNCH))
     process.poll.return_value = None
     assert "k6" in start.call_args.args[0]
@@ -631,3 +633,123 @@ def test_motion_benchmarks_launch_and_present_values(tmp_path, monkeypatch):
     app.service_runner()
     app.tap(*center(home.BENCH_CAPTURE))
     assert process.stdin.write.call_args.args == ("\n",)
+
+
+def bench_entry(kind):
+    return next(entry for entry in home.BENCHMARKS if entry.kind == kind)
+
+
+def open_bench_row(app, kind):
+    """Tap through the Benchmarks pages to the entry for kind."""
+    index = home.BENCHMARKS.index(bench_entry(kind))
+    app.tap(*center(home.HOME_BENCHMARKS))
+    for _ in range(index // home.MODEL_ROWS):
+        app.tap(*center(home.MODEL_NEXT))
+    app.tap(*center(home.model_row_box(index % home.MODEL_ROWS)))
+
+
+def test_k1_and_k4_take_measurements_on_the_panel_and_done_sends_quit(tmp_path, monkeypatch):
+    process = Mock()
+    process.poll.return_value = None
+    start = Mock(return_value=process)
+    monkeypatch.setattr(home.subprocess, "Popen", start)
+    monkeypatch.setattr(home, "Thread", Mock())
+    app, panel, _ = make_app(tmp_path, monkeypatch, [])
+    keys = dict(home.BENCH_KEYS)
+
+    open_bench_row(app, "k1")
+    assert app.page == "benchmark_confirm"
+    assert any("Motor power OFF" in command for command in panel.commands)
+    app.tap(*center(home.LAUNCH))
+    command = start.call_args.args[0]
+    assert command[command.index("--kind") + 1] == "k1"
+    assert start.call_args.kwargs["stdin"] == home.subprocess.PIPE
+    app.messages.put(json.dumps(dict(event="benchmark_prompt", mode="xy", title="Position 1",
+                                     detail="Measure", done="Done")))
+    app.service_runner()
+    assert app.page == "benchmark_input"
+    assert any('"Done"' in command for command in panel.commands)
+    for value in ("120", "340.5"):
+        for key in value:
+            app.tap(*center(keys[key]))
+        app.tap(*center(home.BENCH_NUMBER_NEXT))
+    process.stdin.write.assert_called_once_with("120 340.5\n")
+    app.messages.put(json.dumps(dict(event="benchmark_prompt", mode="xy", title="Position 2",
+                                     detail="Measure", done="Done")))
+    app.service_runner()
+    app.tap(*center(home.BENCH_DONE))
+    assert process.stdin.write.call_args.args == ("quit\n",)
+    process.send_signal.assert_not_called()
+    assert app.page == "benchmark_running"
+
+    # Stop is the left half of the bottom row when Done is offered.
+    app.messages.put(json.dumps(dict(event="benchmark_prompt", mode="xy", title="Position 3",
+                                     detail="Measure", done="Done")))
+    app.service_runner()
+    app.tap(*center(home.BENCH_STOP_HALF))
+    process.send_signal.assert_called_once_with(signal.SIGINT)
+
+    app.messages.put(None)
+    process.poll.return_value = 130
+    app.service_runner()
+    process.poll.return_value = None
+    open_bench_row(app, "k4")
+    assert app.page == "benchmark_confirm"
+    assert any('"Motor ON - Start"' in command for command in panel.commands)
+    app.tap(*center(home.LAUNCH))
+    command = start.call_args.args[0]
+    assert command[command.index("--kind") + 1] == "k4"
+    assert start.call_args.kwargs["stdin"] == home.subprocess.PIPE
+    app.messages.put(json.dumps(dict(event="benchmark_prompt", mode="continue", title="Home the gantry",
+                                     detail="Clear", button="Home")))
+    app.service_runner()
+    assert any('"Home"' in command for command in panel.commands)
+    app.tap(*center(home.BENCH_CAPTURE))
+    assert process.stdin.write.call_args.args == ("\n",)
+    app.messages.put(json.dumps(dict(event="benchmark_prompt", mode="xy", labels=["L", "R", "N", "F"],
+                                     title="Stop 1/42 at B", detail="Gaps", done="Done")))
+    app.service_runner()
+    for value in ("10", "12", "9", "8.5"):
+        for key in value:
+            app.tap(*center(keys[key]))
+        app.tap(*center(home.BENCH_NUMBER_NEXT))
+    assert process.stdin.write.call_args.args == ("10 12 9 8.5\n",)
+
+
+def test_k3_jetson_picks_a_model_and_counts_down_play(tmp_path, monkeypatch):
+    process = Mock()
+    process.poll.return_value = None
+    start = Mock(return_value=process)
+    monkeypatch.setattr(home.subprocess, "Popen", start)
+    monkeypatch.setattr(home, "Thread", Mock())
+    app, panel, _ = make_app(tmp_path, monkeypatch, [])
+
+    open_bench_row(app, "k3-jetson")
+    assert app.page == "models"
+    app.tap(*center(home.model_row_box(0)))
+    app.tap(*center(home.LAUNCH))
+    command = start.call_args.args[0]
+    assert command[command.index("--kind") + 1] == "k3-jetson"
+    assert command[command.index("--seconds") + 1] == "90"
+    assert command[command.index("--model") + 1].endswith("net_a.npz")
+    assert start.call_args.kwargs["stdin"] is None
+    assert any("Play the robot." in command for command in panel.commands)
+    app.messages.put('{"event": "ready"}')
+    app.service_runner()
+    assert app.shown["benchmark_progress"].startswith("Playing")
+    app.messages.put('{"event": "benchmark_phase", "phase": "analysis"}')
+    app.service_runner()
+    assert app.shown["benchmark_progress"] == "Analyzing log..."
+
+
+def test_benchmark_prompts_fit_the_panel():
+    paint = home.Painter(None, 0, 9)
+    k1 = "Last 13.4 mm, 100% seen. Center: rail/wall to edge + radius. Done after 9+."
+    k4 = "Gaps from the tape lines to the rim: L/R = -X/+X edge, N/F = -Y/+Y edge."
+    for detail in (k1, k4):
+        assert len(paint.wrap(detail, 240, 3)) <= 3 and "".join(paint.wrap(detail, 240, 3)).replace(" ", "") \
+            == detail.replace(" ", "")
+    for entry in home.BENCHMARKS:
+        if entry.instructions:
+            assert "".join(paint.wrap(entry.instructions, 240, 5)).replace(" ", "") \
+                == entry.instructions.replace(" ", "")

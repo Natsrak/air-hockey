@@ -216,3 +216,40 @@ class Benchmarks(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class PanelPromptTests(unittest.TestCase):
+    """K1 and K4 --panel: JSON prompts for the touchscreen, and quit (Done) ends the run cleanly."""
+
+    def events(self, printed):
+        import json
+        return [json.loads(call.args[0]) for call in printed.call_args_list
+                if call.args and str(call.args[0]).startswith('{')]
+
+    def test_k1_panel_prompts_and_done(self):
+        import detection_benchmark as k1
+        reading = dict(x=101., y=199., std_x=.2, std_y=.3, detected=60, processed=60, rate=1.)
+        writer = unittest.mock.Mock()
+        with patch.object(k1, 'sample', return_value=reading), \
+                patch('builtins.input', side_effect=['100 200', 'quit']), patch('builtins.print') as printed:
+            rows = k1.collect(None, None, dict(downsample=1, max_age_ms=50), writer, 10., panel=True)
+        self.assertEqual(len(rows), 1)
+        prompts = [e for e in self.events(printed) if e['event'] == 'benchmark_prompt']
+        self.assertEqual([p['title'] for p in prompts], ['Position 1', 'Position 2'])
+        self.assertTrue(all(p['mode'] == 'xy' and p['done'] == 'Done' for p in prompts))
+        self.assertTrue(prompts[1]['detail'].startswith('Last 1.4 mm, 100% seen.'))
+
+    def test_k4_panel_asks_for_four_gaps(self):
+        import movement_benchmark as k4
+        points = dict(A=(200., 200.), B=(454., 200.), C=(454., 454.), D=(200., 454.))
+        writer = unittest.mock.Mock()
+        with patch.object(k4, 'collect_move', return_value=(dict(t_ms=1), None)), \
+                patch.object(k4, 'target_state', return_value=dict(x_mm=454., y_mm=200.)), \
+                patch('builtins.input', side_effect=['10 12 9 8.5', 'quit']), patch('builtins.print') as printed:
+            rows, complete = k4.run_route(None, dict(park_timeout_s=5), points, 'switch_homing', 3, writer, False,
+                                          panel=True)
+        self.assertFalse(complete)
+        self.assertEqual((rows[0]['offset_x_mm'], rows[0]['offset_y_mm']), (1.0, -.25))
+        prompts = [e for e in self.events(printed) if e['event'] == 'benchmark_prompt']
+        self.assertEqual(prompts[0]['labels'], ['L', 'R', 'N', 'F'])
+        self.assertEqual([p['title'] for p in prompts], ['Stop 1/42 at B', 'Stop 2/42 at C'])

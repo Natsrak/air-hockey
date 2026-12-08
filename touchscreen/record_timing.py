@@ -132,12 +132,19 @@ def plot_detection(benchmark_io, log, directory, summary=None):
     plt.close(figure)
 
 
+def verdict_line(summary):
+    """K3a/K3b: the p99 pass rule and the strict every-decision rule, side by side."""
+    rules = summary.get('verdicts')
+    return ['P99 {} / strict {}'.format(rules['p99']['status'], rules['strict']['status'])] if rules else []
+
+
 def move_result(summary):
     names = dict(rest='Rest', long='Long', replacement='Replace', rejection='Out of bounds',
                  too_fast='Too fast', too_hard='Too hard')
     batches = summary['batches']
-    return ['{} {:.3f} ms max'.format(names.get(batch, batch), batches[batch]['maximum_us'] / 1000)
-            for batch in names if batch in batches]
+    return verdict_line(summary) + [
+        '{} {:.3f} ms max'.format(names.get(batch, batch), batches[batch]['maximum_us'] / 1000)
+        for batch in names if batch in batches]
 
 
 def arrival_result(result):
@@ -159,6 +166,37 @@ def arrival_result(result):
     lines.append('Literal outside +/-2 ms: {}'.format(result['over_2000_us']))
     lines.append('Step faults {}'.format(result['step_timing_faults']))
     return lines
+
+
+def position_result(result):
+    """K1 (puck) and K4 (mallet): radial error against the operator's measurements."""
+    if not result.get('count'):
+        return ['No positions measured']
+    if 'radial' in result:  # K4
+        lines = ['{} stops{}'.format(result['count'], '' if result.get('complete') else ' (stopped early)'),
+                 'Radial mean {:.2f} mm'.format(result['radial']['mean_mm']),
+                 'Radial max {:.2f} mm'.format(result['radial']['max_abs_mm'])]
+    else:  # K1
+        lines = ['{} positions'.format(result['count']),
+                 'Radial mean {:.2f} mm'.format(result['mean_radial_mm']),
+                 'Radial max {:.2f} mm'.format(result['max_radial_mm']),
+                 'Max frame std {:.2f} mm'.format(result['max_std_mm'])]
+    lines.append('{} over 20 mm'.format(result['over_20_mm']))
+    if result.get('minimum_positions') and result['count'] < result['minimum_positions']:
+        lines.append('Need {}+ for a verdict'.format(result['minimum_positions']))
+    return lines
+
+
+def jetson_decision_result(summary):
+    if not summary.get('dispatched'):
+        return ['No MOVEs sent']
+    return verdict_line(summary) + [
+            '{} MOVEs in {:.0f} s'.format(summary['dispatched'], summary['seconds_spanned']),
+            'Median {:.2f} ms'.format(summary['median_ms']),
+            'P99 {:.2f} ms'.format(summary['p99_ms']),
+            'Max {:.2f} ms'.format(summary['maximum_ms']),
+            '{:.1f}% within 50 ms'.format(summary['within_limit_percent']),
+            'Pico rejections {:.1f}%'.format(summary.get('rejection_rate_percent') or 0.)]
 
 
 def trajectory_result(summary):
@@ -188,7 +226,34 @@ def record(args):
     env = dict(os.environ, PYTHONUNBUFFERED='1', BENCH_SESSION=session)
     pico_port = os.environ.get('PICO_PORT', 'auto')
     analyzer = radius = None
-    if args.kind in ('k3', 'k5', 'k6'):
+    cwd = None
+    if args.kind == 'k1':
+        script = bench / 'detection_benchmark.py'
+        if not script.is_file():
+            raise ValueError('Install the benchmark at {}'.format(script))
+        command = [sys.executable, str(script), '--output-dir', str(capture), '--panel']
+        if env.get('CAMERA'):
+            command.extend(('--source', env['CAMERA']))
+    elif args.kind == 'k4':
+        script = bench / 'movement_benchmark.py'
+        if not script.is_file():
+            raise ValueError('Install the benchmark at {}'.format(script))
+        command = [sys.executable, str(script), '--port', pico_port, '--output-dir', str(capture),
+                   '--motor-power-on', '--panel']
+    elif args.kind == 'k3-jetson':
+        # Real play with trajectory tracing (the Dec 7 command), then the K3a analysis.
+        analyzer = bench / 'jetson_decision_timing.py'
+        if not analyzer.is_file():
+            raise ValueError('Install the K3a analysis at {}'.format(analyzer))
+        if args.model is None or not args.model.is_file():
+            raise ValueError('Pick a model file for K3 Jetson')
+        game_log = capture / 'gameplay.jsonl'
+        env.update(CONTROLLER='rl', MODEL=str(args.model.resolve()))
+        benchmark_io.write_meta(capture, model=str(args.model.resolve()), seconds=args.seconds)
+        command = ['bash', str(args.launcher.resolve()), '--trigger-mode', 'continuous', '--trace-trajectories',
+                   '--seconds', str(args.seconds), '--log', str(game_log)]
+        cwd = str(refactor)
+    elif args.kind in ('k3', 'k5', 'k6'):
         script = bench / {'k3': 'move_decision_benchmark.py', 'k5': 'arrival_benchmark.py',
                           'k6': 'trajectory_capture.py'}[args.kind]
         if not script.is_file():
@@ -234,7 +299,7 @@ def record(args):
 
     def run_child(command):
         nonlocal child
-        child = subprocess.Popen(command, env=env, start_new_session=True)
+        child = subprocess.Popen(command, env=env, cwd=cwd, start_new_session=True)
         if interrupted[0]:
             stop(None, None)
         return child.wait()
@@ -244,6 +309,13 @@ def record(args):
         if args.kind == 'k6' and code == 0 and not interrupted[0]:
             emit('benchmark_phase', phase='analysis')
             code = run_child([sys.executable, str(analyzer), str(capture), '--radius-mm', str(radius)])
+        elif args.kind == 'k3-jetson' and code == 0 and not interrupted[0]:
+            if not game_log.is_file():
+                raise ValueError('The gameplay run wrote no log')
+            emit('benchmark_phase', phase='analysis')
+            code = run_child([sys.executable, str(analyzer), str(game_log), '--output-dir', str(capture)])
+            if code in (0, 2) and (capture / 'runner.jsonl').is_file():
+                game_log.unlink()  # the analysis keeps its own copy as runner.jsonl
     finally:
         for sig, handler in previous.items():
             signal.signal(sig, handler)
@@ -276,6 +348,10 @@ def record(args):
         metrics = arrival_result(result)
     elif args.kind == 'k6':
         metrics = trajectory_result(result)
+    elif args.kind in ('k1', 'k4'):
+        metrics = position_result(result)
+    elif args.kind == 'k3-jetson':
+        metrics = jetson_decision_result(result)
     else:
         metrics = detection_result(result)
     fields = dict(capture='{}/{}'.format(args.kind, capture.name), metrics=metrics)
@@ -287,7 +363,9 @@ def record(args):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--kind', choices=('k2-stationary', 'k2-moving', 'k3', 'k5', 'k6'), required=True)
+    parser.add_argument('--kind', choices=('k1', 'k2-stationary', 'k2-moving', 'k3', 'k3-jetson', 'k4', 'k5', 'k6'),
+                        required=True)
+    parser.add_argument('--model', type=Path, help='Policy file for K3 Jetson (the touchscreen passes it)')
     parser.add_argument('--launcher', type=Path, required=True)
     parser.add_argument('--root', type=Path, default=DEFAULT_ROOT,
                         help='Accepted for the touchscreen; timing runs go to --results-root')
@@ -301,6 +379,8 @@ def main():
     args = parser.parse_args()
     if args.kind.startswith('k2') and args.seconds <= 0:
         parser.error('K2 requires a positive duration')
+    if args.kind == 'k3-jetson' and args.seconds <= 0:
+        parser.error('K3 Jetson requires a positive duration')
     if args.kind == 'k5' and not args.power:
         parser.error('Select the K5 motor power mode')
     try:

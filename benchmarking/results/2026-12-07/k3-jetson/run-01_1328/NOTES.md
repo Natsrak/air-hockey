@@ -3,8 +3,9 @@
 90 s of continuous play, 1,411 MOVEs written, 0 Pico rejections.
 
 * Model `xy_i05_seed202.npz` (sha256 0751a0ee…e1cc), YUYV 1280×720 at 120 fps, downsample 2.
-* Rule (restated Dec 7): frame receipt to MOVE written within 50 ms. Result: **pass**,
-  100% within.
+* Rule (Patrick, Dec 7 evening): p99 of frame receipt to MOVE written ≤ 50 ms. Result:
+  **pass**, p99 43.98 ms. The every-MOVE rule from earlier on Dec 7 is reported beside it
+  as `strict`: also pass, max 48.39 ms, 100% within.
 * The run was first scored against one 120 fps frame (8.33 ms) and failed, 0% within. That
   result is kept in `summary.json` as `legacy_one_frame`. Rescoring didn't change
   `runner.jsonl`.

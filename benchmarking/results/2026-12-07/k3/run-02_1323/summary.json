@@ -4,6 +4,7 @@
       "count": 100,
       "median_us": 1419,
       "p95_us": 1458,
+      "p99_us": 1543,
       "maximum_us": 1563,
       "over_3000_us": 0
     },
@@ -11,6 +12,7 @@
       "count": 100,
       "median_us": 1428,
       "p95_us": 1459,
+      "p99_us": 1467,
       "maximum_us": 1541,
       "over_3000_us": 0
     },
@@ -18,6 +20,7 @@
       "count": 100,
       "median_us": 1004,
       "p95_us": 1059,
+      "p99_us": 1071,
       "maximum_us": 1177,
       "over_3000_us": 0
     },
@@ -25,6 +28,7 @@
       "count": 100,
       "median_us": 384,
       "p95_us": 427,
+      "p99_us": 439,
       "maximum_us": 441,
       "over_3000_us": 0
     },
@@ -32,6 +36,7 @@
       "count": 100,
       "median_us": 335,
       "p95_us": 373,
+      "p99_us": 385,
       "maximum_us": 404,
       "over_3000_us": 0
     },
@@ -39,11 +44,25 @@
       "count": 100,
       "median_us": 351,
       "p95_us": 389,
+      "p99_us": 431,
       "maximum_us": 510,
       "over_3000_us": 0
     }
   },
   "limit_us": 3000,
+  "pass_rule": "every batch's p99 decision time <= 3 ms",
+  "verdicts": {
+    "p99": {
+      "rule": "every batch's p99 decision time <= 3 ms",
+      "status": "pass"
+    },
+    "strict": {
+      "rule": "no decision over 3 ms in any batch",
+      "status": "pass"
+    }
+  },
+  "strict_rule": "no decision over 3 ms in any batch",
+  "strict_status": "pass",
   "status": "pass",
-  "headline": "worst 1563 us; Rest med 1419 p95 1458 max 1563 us; Long med 1428 p95 1459 max 1541 us; Replace med 1004 p95 1059 max 1177 us; Out of bounds med 384 p95 427 max 441 us; Too fast med 335 p95 373 max 404 us; Too hard med 351 p95 389 max 510 us"
+  "headline": "worst 1563 us; worst batch p99 1543 us; Rest med 1419 p95 1458 max 1563 us; Long med 1428 p95 1459 max 1541 us; Replace med 1004 p95 1059 max 1177 us; Out of bounds med 384 p95 427 max 441 us; Too fast med 335 p95 373 max 404 us; Too hard med 351 p95 389 max 510 us; p99 rule pass, strict rule pass"
 }

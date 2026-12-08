@@ -51,6 +51,11 @@ CODE_FILES = (
 )
 
 
+def panel_event(event, **fields):
+    """One JSON line for the touchscreen (touchscreen/home_screen.py reads benchmark_* events)."""
+    print(json.dumps(dict(event=event, **fields)), flush=True)
+
+
 def read_pair(prompt):
     values = read_numbers(prompt, (2,))
     return None if values is None else tuple(values)

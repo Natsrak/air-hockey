@@ -42,7 +42,7 @@
   },
   "spec": "k3",
   "session": "2026-12-07",
-  "notes": "",
+  "notes": "Rescored with every batch's p99 <= 3 ms as the K3b pass rule (Patrick, Dec 7 evening; same call as K2 and K3a). The original rule, no decision over 3 ms, is reported beside it as strict.",
   "final": true,
   "launched_by": "touchscreen",
   "motor_power": "off",
@@ -83,6 +83,6 @@
     "ymax": 629.445
   },
   "status": "pass",
-  "headline": "worst 1563 us; Rest med 1419 p95 1458 max 1563 us; Long med 1428 p95 1459 max 1541 us; Replace med 1004 p95 1059 max 1177 us; Out of bounds med 384 p95 427 max 441 us; Too fast med 335 p95 373 max 404 us; Too hard med 351 p95 389 max 510 us",
-  "finished_utc": "2026-12-07T19:08:01.821880+00:00"
+  "headline": "worst 1563 us; worst batch p99 1543 us; Rest med 1419 p95 1458 max 1563 us; Long med 1428 p95 1459 max 1541 us; Replace med 1004 p95 1059 max 1177 us; Out of bounds med 384 p95 427 max 441 us; Too fast med 335 p95 373 max 404 us; Too hard med 351 p95 389 max 510 us; p99 rule pass, strict rule pass",
+  "finished_utc": "2026-12-08T02:31:25.617960+00:00"
 }

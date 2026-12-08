@@ -1,4 +1,4 @@
-"""K3a (Jetson side): frame receipt to MOVE written, within 50 ms, from a gameplay runner log.
+"""K3a (Jetson side): frame receipt to MOVE written, p99 within 50 ms, from a gameplay runner log.
 
 Run gameplay with trajectory tracing so each decision carries a decision_id:
 
@@ -17,9 +17,12 @@ Timestamps, all time.monotonic() in the one gameplay process:
   * MOVE written    = trajectory_dispatch.monotonic_s, taken just before the serial write.
 Camera exposure/transport and USB transit are outside the interval.
 
-Pass (restated Dec 7): every dispatched MOVE within 50 ms of its frame's receipt, over at
-least --min-seconds of play. The original one-frame rule (8.33 ms) is reported as
-`legacy_one_frame`. Decisions that sent nothing are counted by reason and never pass.
+Pass (Patrick, Dec 7 evening): p99 of frame receipt -> MOVE written <= 50 ms, over at least
+--min-seconds of play. A single slow frame in ~1,400 MOVEs shouldn't fail the spec (the same
+call as K2). Reported beside it in `verdicts`:
+  * strict: every dispatched MOVE within 50 ms (the pass rule from earlier on Dec 7);
+  * legacy_one_frame: every MOVE within one 120 fps frame (8.33 ms), the original target.
+Decisions that sent nothing are counted by reason and never pass.
 Runs on the Jetson's Python 3.6.
 """
 import argparse
@@ -34,7 +37,8 @@ from benchmark_io import (add_run_arguments, finish_run, nearest_rank, open_csv,
 
 LIMIT_MS = 50.
 FRAME_MS = 1000 / 120
-PASS_RULE = 'every dispatched MOVE within 50 ms of its frame receipt'
+PASS_RULE = 'p99 of frame receipt to MOVE written <= 50 ms'
+STRICT_RULE = 'every dispatched MOVE within 50 ms of its frame receipt'
 LEGACY_RULE = 'every dispatched MOVE within one 120 fps frame (8.33 ms); superseded Dec 7'
 STAGES = (('receipt_to_detection_ms', 'Receipt to detection done'),
           ('detection_to_policy_ms', 'Detection to policy done'),
@@ -123,10 +127,15 @@ def analyze(events):
 def headline(summary):
     if not summary['dispatched']:
         return 'no traced dispatches in the log'
-    return ('{dispatched} MOVEs over {seconds_spanned:.0f} s ({not_dispatched} decisions sent nothing); '
+    text = ('{dispatched} MOVEs over {seconds_spanned:.0f} s ({not_dispatched} decisions sent nothing); '
             'receipt->MOVE median {median_ms:.2f} p95 {p95_ms:.2f} p99 {p99_ms:.2f} max {maximum_ms:.2f} ms; '
             '{within_limit_percent:.1f}% within 50 ms; Pico rejections {rejection_rate_percent:.1f}%').format(
                 **dict(summary, rejection_rate_percent=summary['rejection_rate_percent'] or 0.))
+    verdicts = summary.get('verdicts')
+    if verdicts:
+        text += '; p99 rule {}, every-MOVE rule {}, one-frame rule {}'.format(
+            verdicts['p99']['status'], verdicts['strict']['status'], verdicts['legacy_one_frame']['status'])
+    return text
 
 
 def plot(directory, rows):
@@ -159,12 +168,23 @@ def write_rows(directory, rows):
             writer.writerow(tuple(row.values()))
 
 
+def verdicts(rows, summary, min_seconds):
+    """All three K3a rules. p99 is the pass rule; strict and the one-frame rule are reported beside it."""
+    def status(ok):
+        if not rows:
+            return 'invalid'
+        if summary['seconds_spanned'] < min_seconds:
+            return 'inconclusive'
+        return 'pass' if ok else 'fail'
+
+    return dict(
+        p99=dict(rule=PASS_RULE, status=status(rows and summary['p99_ms'] <= LIMIT_MS)),
+        strict=dict(rule=STRICT_RULE, status=status(summary['over_limit'] == 0)),
+        legacy_one_frame=dict(rule=LEGACY_RULE, status=status(summary['legacy_one_frame']['over_limit'] == 0)))
+
+
 def verdict(rows, summary, min_seconds):
-    if not rows:
-        return 'invalid'
-    if summary['seconds_spanned'] < min_seconds:
-        return 'inconclusive'
-    return 'pass' if summary['over_limit'] == 0 else 'fail'
+    return verdicts(rows, summary, min_seconds)['p99']['status']
 
 
 def main():
@@ -189,7 +209,10 @@ def main():
     else:
         parser.error('give a runner log, or --rescore RUN')
     write_rows(directory, rows)
-    status = verdict(rows, summary, args.min_seconds)
+    summary['verdicts'] = verdicts(rows, summary, args.min_seconds)
+    summary['strict_rule'] = STRICT_RULE
+    summary['strict_status'] = summary['verdicts']['strict']['status']
+    status = summary['verdicts']['p99']['status']
     finish_run(directory, summary, status, headline(summary), notes=(args.notes or None) if args.rescore else None)
     plot(directory, rows)
     return 0 if status == 'pass' else 2

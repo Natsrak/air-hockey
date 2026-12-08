@@ -19,8 +19,8 @@ from pathlib import Path
 import statistics
 import sys
 
-from benchmark_io import (add_run_arguments, finish_run, open_csv, open_run, pyplot, read_numbers, read_pair,
-                          save_figure, write_meta)
+from benchmark_io import (add_run_arguments, finish_run, open_csv, open_run, panel_event, pyplot, read_numbers,
+                          read_pair, save_figure, write_meta)
 from gantry_bench import (ROUTE, SIDE_MM, checked_state, collect_move, homing, movement, open_gantry,
                           preflight, set_reference, square)
 
@@ -64,12 +64,15 @@ def target_state(client, reference, target):
     return state
 
 
-def run_route(client, settings, points, reference, repetitions, writer, arrival):
+def run_route(client, settings, points, reference, repetitions, writer, arrival, panel=False):
     timeout = settings['park_timeout_s']
     rows = []
+    stops = repetitions * (len(ROUTE) - 1)
     for repetition in range(1, repetitions + 1):
         for start, end in zip(ROUTE, ROUTE[1:]):
             target = points[end]
+            if panel:
+                panel_event('benchmark_phase', phase='moving')
             try:
                 accepted, timing = collect_move(client, target, timeout, arrival=arrival)
                 state = target_state(client, reference, target)
@@ -80,8 +83,15 @@ def run_route(client, settings, points, reference, repetitions, writer, arrival)
                     print('Could not confirm STOP: {}'.format(error), file=sys.stderr)
                 raise
             label = 'r{} {}->{}'.format(repetition, start, end)
-            readings = read_numbers('{} target {} ({:g}, {:g}) mm. Enter L R N F or dx dy (or quit): '.format(
-                label, end, target[0], target[1]), (2, 4))
+            if panel:
+                # The touchscreen asks for the four caliper gaps; Done sends quit.
+                panel_event('benchmark_prompt', mode='xy', labels=['L', 'R', 'N', 'F'], done='Done',
+                            title='Stop {}/{} at {}'.format(len(rows) + 1, stops, end),
+                            detail='Gaps from the tape lines to the rim: L/R = -X/+X edge, N/F = -Y/+Y edge.')
+                readings = read_numbers('', (4,))
+            else:
+                readings = read_numbers('{} target {} ({:g}, {:g}) mm. Enter L R N F or dx dy (or quit): '.format(
+                    label, end, target[0], target[1]), (2, 4))
             if readings is None:
                 return rows, False
             dx, dy = offsets_from(readings)
@@ -183,6 +193,7 @@ def main():
     parser.add_argument('--repetitions', type=int, default=3)
     parser.add_argument('--motor-power-on', action='store_true', required=True,
                         help='Confirm motor power is on and the table is clear')
+    parser.add_argument('--panel', action='store_true', help=argparse.SUPPRESS)  # touchscreen prompts
     add_run_arguments(parser)
     args = parser.parse_args()
     if args.repetitions < 1:
@@ -206,7 +217,13 @@ def main():
             directory = open_run(args, 'k4', mode=args.mode, pico_config=config, workspace=workspace,
                                  targets_mm=points, repetitions=args.repetitions)
             if args.mode == 'homed':
-                input('Clear the table, then press Enter to home the gantry. ')
+                if args.panel:
+                    panel_event('benchmark_prompt', mode='continue', title='Home the gantry', button='Home',
+                                detail='Motor power ON. Clear the table, then tap Home.')
+                    input()
+                    panel_event('benchmark_phase', phase='homing')
+                else:
+                    input('Clear the table, then press Enter to home the gantry. ')
                 homing.home(client, workspace, home)
                 reference = 'switch_homing'
                 movement.move(client, tuple(mm / 1000 for mm in points['A']), workspace, settings['park_timeout_s'])
@@ -218,7 +235,7 @@ def main():
             with open_csv('movement_square', COLUMNS, directory) as writer:
                 try:
                     rows, complete = run_route(client, settings, points, reference, args.repetitions, writer,
-                                               arrival)
+                                               arrival, args.panel)
                 except (Exception, KeyboardInterrupt) as error:
                     finish_run(directory, dict(error=str(error)), 'invalid', 'aborted: {}'.format(error))
                     raise
