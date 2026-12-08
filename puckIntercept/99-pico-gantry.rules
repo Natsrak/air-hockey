@@ -1,3 +1,0 @@
-# Prevent ModemManager's serial probing from resetting the Arduino-Pico gantry.
-SUBSYSTEM=="usb", ATTR{idVendor}=="2e8a", ATTR{idProduct}=="f00a", ENV{ID_MM_DEVICE_IGNORE}="1"
-SUBSYSTEM=="tty", ATTRS{idVendor}=="2e8a", ATTRS{idProduct}=="f00a", ENV{ID_MM_PORT_IGNORE}="1"

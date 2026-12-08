@@ -1,30 +1,28 @@
 # Neptune 3 Pro touchscreen serial test
 
-Run these commands from the `touchscreen` folder. The test uses Python 3.6 or later and pySerial.
+Run these commands from the `src/touchscreen` folder (same on macOS and Windows). The test uses Python 3.6 or later and pySerial.
 
 ```sh
-python3 -m pip install pyserial
-python3 touch_test.py --list-ports
+python -m pip install pyserial
+python touch_test.py --list-ports
 ```
 
-Run the port list before and after plugging in the USB-to-UART adapter. On macOS, use the newly listed `/dev/cu.*` device. Substitute its full path for the example below.
+Run the port list before and after plugging in the USB-to-UART adapter. Use the newly listed device as `<port>` below: on macOS a `/dev/cu.*` path such as `/dev/cu.usbserial-1234`, on Windows a COM port such as `COM5`.
 
 ```sh
-python3 touch_test.py /dev/cu.usbserial-1234
+python touch_test.py <port>
 ```
 
 Tap the display to see press and release coordinates. If the display firmware emits component events, the script also prints the page and button IDs. Press Ctrl+C to turn off coordinate reporting and close the port.
 
-Add `--blink` to flash the backlight at startup and check that the display receives commands. The test defaults to 115200 baud, as in the supplied script. If the panel is configured for 9600, use `python3 touch_test.py /dev/cu.usbserial-1234 9600 --blink`. A successful port open confirms the Mac can open the adapter. The backlight response and touch output check communication with the display.
-
-Windows usage is `py touch_test.py COM5`, with the corresponding COM port.
+Add `--blink` to flash the backlight at startup and check that the display receives commands. The test defaults to 115200 baud, as in the supplied script. If the panel is configured for 9600, use `python touch_test.py <port> 9600 --blink`. A successful port open confirms the Mac can open the adapter. The backlight response and touch output check communication with the display.
 
 ## Four-button test
 
 Use the same port and baud rate as the coordinate test.
 
 ```sh
-python3 touch_test.py /dev/cu.usbserial-1234 --buttons
+python touch_test.py <port> --buttons
 ```
 
 The script draws four colored quadrants numbered 1 and 2 across the top and 3 and 4 across the bottom. A touch-down prints a line such as `Button 3 pressed (x=50, y=350)`. The test defaults to a 272×480 portrait coordinate space. For a panel reporting landscape coordinates, add `--width 480 --height 272`.
@@ -33,7 +31,7 @@ Button mode hides the stock page components and clears the screen before drawing
 
 ## Jetson reComputer J1010
 
-From the ECE459 repo on your Mac, copy the script to the Jetson and log in. Use your Jetson's SSH address if it differs from the one in the project deployment guide.
+From `src/` in the repo on your laptop (same on macOS and Windows), copy the script to the Jetson and log in. Use your Jetson's SSH address if it differs from the one in the project deployment guide.
 
 ```sh
 ssh jetson@192.168.55.1 'mkdir -p ~/touchscreen'
@@ -41,7 +39,7 @@ scp touchscreen/touch_test.py jetson@192.168.55.1:touchscreen/
 ssh jetson@192.168.55.1
 ```
 
-Move the touchscreen's USB-to-UART adapter from the Mac to a USB host port on the Jetson. In the SSH session, install the Ubuntu package if pySerial is missing, then list ports.
+Move the touchscreen's USB-to-UART adapter from the Mac to a USB host port on the Jetson. In the SSH session (on the Jetson, Linux), install the Ubuntu package if pySerial is missing, then list ports.
 
 ```sh
 cd ~/touchscreen
@@ -49,7 +47,7 @@ python3 -c 'import serial' || sudo apt install python3-serial
 python3 touch_test.py --list-ports
 ```
 
-Use the port for the touchscreen's FT232R adapter. The Mac detected this adapter with serial number `A901L8OZ`. Check the serial number if other USB serial devices are connected.
+Use the port for the touchscreen's FT232R adapter. The Mac detected this adapter with serial number `A901L8OZ`. Check the serial number if other USB serial devices are connected. On the Jetson (Linux):
 
 ```sh
 python3 touch_test.py /dev/ttyUSB0 --buttons
@@ -68,7 +66,7 @@ runner to stop the session. The picker displays startup and Pico motion faults.
 Copy `controller_picker.py`, `touch_test.py`, `music.py`, and
 `scoreboard_power.py` to the Jetson touchscreen folder.
 With the refactored runner deployed in `~/refactor`, launch the picker with
-the touchscreen adapter's serial port.
+the touchscreen adapter's serial port. On the Jetson (Linux):
 
 ```sh
 python3 ~/touchscreen/controller_picker.py /dev/ttyUSB0
@@ -134,9 +132,16 @@ using the panel. `--check` plays 3 s of every song and reports any that fail.
 The `scp -r` line creates `~/hockey_music` from a local folder of playlist
 subfolders. If `~/hockey_music` already exists, copy the subfolders into it instead.
 
+From `src/` on your laptop (same on macOS and Windows):
+
 ```sh
-scp touchscreen/{home_screen,controller_picker,music_player,touch_test,record_benchmark,record_timing}.py jetson@192.168.55.1:touchscreen/
+scp touchscreen/home_screen.py touchscreen/controller_picker.py touchscreen/music_player.py touchscreen/touch_test.py touchscreen/record_benchmark.py touchscreen/record_timing.py jetson@192.168.55.1:touchscreen/
 scp -r /path/to/music jetson@192.168.55.1:hockey_music
+```
+
+On the Jetson (Linux):
+
+```sh
 python3 ~/touchscreen/music_player.py --check
 python3 ~/touchscreen/home_screen.py /dev/ttyUSB0
 ```
@@ -161,14 +166,14 @@ Stopping the app stops the music.
 
 The panel only shows this UI while a program on the Jetson draws it. At boot,
 `model-picker.service` starts that program on the touchscreen adapter's fixed
-serial path. Originally it ran `model_picker.py`:
+serial path. Originally it ran `model_picker.py` (on the Jetson, Linux):
 
 ```sh
 /usr/bin/python3 -u /home/jetson/touchscreen/model_picker.py /dev/serial/by-id/usb-FTDI_FT232R_USB_UART_A901L8OZ-if00-port0
 ```
 
 A drop-in file switches the service to `home_screen.py` and leaves the unit file
-unchanged. The empty `ExecStart=` clears the original command.
+unchanged. The empty `ExecStart=` clears the original command. On the Jetson (Linux):
 
 ```sh
 sudo mkdir -p /etc/systemd/system/model-picker.service.d
@@ -184,7 +189,7 @@ sudo systemctl restart model-picker
 `journalctl -u model-picker -f` follows its output. Only one program can use
 the panel at a time, so stop the service (`sudo systemctl stop model-picker`)
 before running a picker or `touch_test.py` by hand. To go back to
-`model_picker.py`, delete the drop-in:
+`model_picker.py`, delete the drop-in (on the Jetson, Linux):
 
 ```sh
 sudo rm /etc/systemd/system/model-picker.service.d/home-screen.conf
@@ -195,21 +200,21 @@ sudo systemctl restart model-picker
 **Benchmarks** opens a paged menu of recording tools. **Trajectory planning**
 uses the existing model picker with RL models and records a 30-second run.
 Deploy `record_benchmark.py` alongside the other touchscreen scripts. See the
-[benchmark workflow](../benchmarks/README.md#record-from-the-touchscreen-and-import-on-the-mac)
+[benchmark workflow](../../videos/hardware_runs/README.md#record-from-the-touchscreen-and-import-on-the-mac)
 for Mac import and training. Add future benchmark entries to `BENCHMARKS`
 in `home_screen.py` with the title, script filename, duration, and whether it needs model selection.
 
 
 ### Timing benchmarks
 
-Deploy the timing entries from the Mac repository root, then restart the
+Deploy the timing entries from `src/` on your laptop (same on macOS and Windows), then restart the
 touchscreen app when the robot is idle.
 
 ```sh
-scp touchscreen/{home_screen,record_timing}.py jetson@192.168.55.1:touchscreen/
+scp touchscreen/home_screen.py touchscreen/record_timing.py jetson@192.168.55.1:touchscreen/
 scp refactor/refactor-intercept/intercept.py jetson@192.168.55.1:refactor/refactor-intercept/
 ssh jetson@192.168.55.1 'mkdir -p ~/benchmarking'
-scp benchmarking/{benchmark_io,move_decision_benchmark}.py jetson@192.168.55.1:benchmarking/
+scp benchmarking/benchmark_io.py benchmarking/move_decision_benchmark.py jetson@192.168.55.1:benchmarking/
 ```
 
 Open **Benchmarks** and choose **K2 Stationary puck**, **K2 Moving puck**, or
@@ -239,7 +244,7 @@ Remove the puck before K6. Both screens report numeric results and the run folde
 Deploy the updated `home_screen.py` and `record_timing.py` to `~/touchscreen`.
 Install the collectors, analyzer, and their existing benchmark helpers in
 `~/benchmarking`. Copy `compare_trajectories.py` and
-`trajectory_video_overlay.py` from the repo's `tools/` directory to
+`trajectory_video_overlay.py` from the repo's `src/tools/` directory to
 `~/tools`. Use the [benchmark firmware](../benchmarking/README.md#firmware)
 and restart `model-picker.service` while idle.
 
@@ -265,4 +270,4 @@ Prompts with **Done** split the bottom row: **Stop test** on the left aborts,
 **Done** on the right finishes and saves. K1 and K4 take `--panel` (hidden) for these
 prompts; from SSH they still read the terminal as before. Deploy
 `benchmarking/{benchmark_io,detection_benchmark,movement_benchmark}.py` and
-`touchscreen/{home_screen,record_timing}.py`, then restart `model-picker.service` while idle.
+`touchscreen/{home_screen,record_timing}.py` (paths relative to `src/`), then restart `model-picker.service` while idle.

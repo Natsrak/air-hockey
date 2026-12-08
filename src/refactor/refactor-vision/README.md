@@ -2,6 +2,8 @@
 
 Copy this folder to the Jetson. It requires Python 3, NumPy, OpenCV with V4L2 support, and access to the configured camera. Run from inside the copied folder.
 
+On the Jetson (Linux):
+
 ```sh
 python3 vision.py
 ```
@@ -10,7 +12,7 @@ python3 vision.py
 
 Opponent paddle tracking is off by default, so the camera loop skips the green detector. Pass `--opponent-tracking` to the camera-only check or live launcher to enable terminal diagnostics. The optional `opponent_paddle` section sets the green HSV range, contour filters, and sample interval. It can also opt in with `"enabled": true`. Pass `--no-opponent-tracking` to override that setting. When enabled, the reporter prints `OPPONENT PADDLE · x=… mm · y=… mm` for a single eligible detection, along with changes in detection status.
 
-On the Jetson, `run_continuous.sh` and the touchscreen K2 wrapper default to `YUYV` (YUY2). The standalone vision check uses its JSON camera settings. Use `--camera-format MJPG` or `--camera-format YUYV` to select a format explicitly. The camera must negotiate the requested resolution and frame rate. Trajectory recording saves up to 60 frames per second from the full-rate stream. See the [K2 comparison](../../WORK_SUMMARIES/Dec6_yuy2-k2-results.md) for the measured latency and counter definitions.
+On the Jetson, `run_continuous.sh` and the touchscreen K2 wrapper default to `YUYV` (YUY2). The standalone vision check uses its JSON camera settings. Use `--camera-format MJPG` or `--camera-format YUYV` to select a format explicitly. The camera must negotiate the requested resolution and frame rate. Trajectory recording saves up to 60 frames per second from the full-rate stream. See the [K2 comparison](../../../docs/work_summaries/Dec6_yuy2-k2-results.md) for the measured latency and counter definitions.
 
 If a hand partly covers the paddle, one green fragment near the last measured paddle footprint can support a short hold of the last center. The terminal labels it `estimated (partial view)`. Estimates expire after `occlusion_hold_s` (1.5 seconds by default) and never extend that timer. A fully hidden paddle receives no estimate.
 

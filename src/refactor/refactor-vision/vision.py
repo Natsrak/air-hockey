@@ -33,7 +33,7 @@ def add_opponent_tracking_flags(parser):
 
 CAMERA_FORMATS = ('MJPG', 'YUYV')
 # The one default for gameplay and every benchmark. On the Jetson, CPU MJPEG decode
-# took ~32 ms per frame against ~13 ms for YUYV (WORK_SUMMARIES/Dec6_yuy2-k2-results.md).
+# took ~32 ms per frame against ~13 ms for YUYV (docs/work_summaries/Dec6_yuy2-k2-results.md).
 # macOS AVFoundation delivers decoded BGR, so the V4L2 format does not apply there.
 DEFAULT_CAMERA_FORMAT = 'YUYV'
 

@@ -1,9 +1,0 @@
-{
-  "evaluated_shots": 100,
-  "outcomes": {
-    "contact": 100
-  },
-  "mean_steps": 43.47,
-  "local_mean_inference_us": 3.729200013913214,
-  "note": "Current local simulation; not hardware validation. Inference timing measured on development Mac."
-}

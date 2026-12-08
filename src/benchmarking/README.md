@@ -33,27 +33,27 @@ Every run writes to a persistent folder on the Jetson's disk:
 * Mark the run to report, at the end or later:
   `python3 ~/benchmarking/benchmark_io.py final ~/benchmark-results/2026-12-07/k2-stationary/run-02_0941`
   CLI runs also take `--final` and `--notes "..."`.
-* Copy everything to the repo afterwards (from the laptop, repo root):
-  `scp -r jetson@<jetson>:benchmark-results/2026-12-07 benchmarking/results/`
+* Copy everything to the repo afterwards (from the laptop, repo root; same on macOS and Windows):
+  `scp -r jetson@<jetson>:benchmark-results/2026-12-07 data/benchmark_results/`
 
 Plots are saved as 300 dpi PNGs with a dashed line at the spec limit when Matplotlib is
 installed. If it is missing on the Jetson, every script still saves its data and
-`summary.json`; rerun the plot on the laptop, e.g.
-`python3 -c "import arrival_benchmark as m; m.plot('results/2026-12-07/k5/run-01_1010')"`.
+`summary.json`; rerun the plot on the laptop from `src/benchmarking/`, e.g.
+`python -c "import arrival_benchmark as m; m.plot('../../data/benchmark_results/2026-12-07/k5/run-01_1010')"`.
 
 ## Deploying to the Jetson
 
 **Do not use `refactor/deploy.py` for this.** It rsyncs the whole `refactor/` tree,
 including the repo's stale `settings.json` files, over the Jetson's commissioned ones
-(debounce 5000 µs, scoreboard ADC cutoffs, 4 switches, vision settings). Copy files:
+(debounce 5000 µs, scoreboard ADC cutoffs, 4 switches, vision settings). Copy files
+from `src/` (same on macOS and Windows; replace `<jetson-address>`):
 
 ```sh
-J=jetson@<jetson-address>
-scp benchmarking/{benchmark_io,gantry_bench,detection_benchmark,movement_benchmark,move_decision_benchmark,arrival_benchmark,k5_replay,trajectory_capture,analyze_trajectory,jetson_decision_timing,analyze_movement}.py $J:benchmarking/
-scp tools/{compare_trajectories,trajectory_video_overlay}.py $J:tools/
-scp refactor/refactor-vision/vision.py $J:refactor/refactor-vision/
-scp refactor/run_continuous.sh $J:refactor/
-scp touchscreen/{record_timing,home_screen}.py $J:touchscreen/
+scp benchmarking/benchmark_io.py benchmarking/gantry_bench.py benchmarking/detection_benchmark.py benchmarking/movement_benchmark.py benchmarking/move_decision_benchmark.py benchmarking/arrival_benchmark.py benchmarking/k5_replay.py benchmarking/trajectory_capture.py benchmarking/analyze_trajectory.py benchmarking/jetson_decision_timing.py benchmarking/analyze_movement.py jetson@<jetson-address>:benchmarking/
+scp tools/compare_trajectories.py tools/trajectory_video_overlay.py jetson@<jetson-address>:tools/
+scp refactor/refactor-vision/vision.py jetson@<jetson-address>:refactor/refactor-vision/
+scp refactor/run_continuous.sh jetson@<jetson-address>:refactor/
+scp touchscreen/record_timing.py touchscreen/home_screen.py jetson@<jetson-address>:touchscreen/
 ```
 
 Restart `model-picker.service` while idle to load the new touchscreen code.
@@ -73,7 +73,7 @@ copied over.
 
 * **Sweep image:** the gameplay sketch with both benchmark flags, built on the Jetson
   so the headers come from its deployed `refactor-movement/settings.json` (debounce,
-  scoreboard ADC thresholds) and `gantry/homing_settings.json`:
+  scoreboard ADC thresholds) and `gantry/homing_settings.json`. On the Jetson (Linux):
 
   ```sh
   cd ~/refactor/refactor-movement
@@ -174,7 +174,7 @@ beside them in `summary.json` → `verdicts` and `strict_status`, and on the tou
 had p99 44.33 ms but one MOVE of 1,434 at 52.21 ms (detection 26.69 + MOVE write wait 24.23 ms).
 
 **K3a, Jetson: frame receipt → MOVE written ≤ 50 ms.** Run ≥ 60 s of real play with
-trajectory tracing, then analyze:
+trajectory tracing, then analyze. On the Jetson (Linux):
 
 ```sh
 cd ~/refactor
@@ -271,7 +271,7 @@ No puck and no other red objects on the table. Keep the full mallet front visibl
   else the puck bands. Checked on Dec 7: the mallet rim is magenta, hue 170–174, below the
   puck's 175–179 band, so the puck bands catch only fragments, and the arc fit fails. The
   orange arm (hue 4–7) covers part of the rim. Detection runs only in analysis, from the
-  saved video, so rerun it with a band rather than editing settings:
+  saved video, so rerun it with a band rather than editing settings (on the Jetson, Linux):
   ```bash
   python3 ~/benchmarking/analyze_trajectory.py RUN --radius-mm R \
     --mallet-hsv '[{"lower": [165, 130, 30], "upper": [179, 255, 255]}]' [--detector blob]
@@ -294,7 +294,7 @@ No puck and no other red objects on the table. Keep the full mallet front visibl
     visible. A free radius jumps between the base circle and the top rim, which parallax
     enlarges on the near row (y = 120, about 500 mm from the point under the camera).
   Parameters are in `RING` and recorded as `ring_parameters` in the summary. They were tuned
-  on run-01_1144, so check them on the next capture before relying on them.
+  on run-01_1144, so check them on the next capture before relying on them. On the Jetson (Linux):
   ```bash
   python3 ~/benchmarking/analyze_trajectory.py RUN --radius-mm 36.8   # ring, into RUN/k6-report
   ```
@@ -337,6 +337,8 @@ No puck and no other red objects on the table. Keep the full mallet front visibl
 
 ## Tests
 
+From `src/benchmarking/` (same on macOS and Windows):
+
 ```sh
-cd benchmarking && python3 -m pytest -q test_benchmark_runs.py test_motion_benchmarks.py
+python -m pytest -q test_benchmark_runs.py test_motion_benchmarks.py
 ```

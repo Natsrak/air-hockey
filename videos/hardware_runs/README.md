@@ -9,10 +9,18 @@ filename appears alongside the path legend at the bottom of the video.
 
 ## Watch in QuickTime Player
 
-From the repository root on your Mac, run:
+From the repository root.
 
-```bash
-open -a "QuickTime Player" benchmarks/trajectory-overlay-first.mp4
+macOS:
+
+```sh
+open -a "QuickTime Player" videos/hardware_runs/trajectory-overlay-first.mp4
+```
+
+Windows (PowerShell), in the default video player:
+
+```powershell
+Start-Process videos/hardware_runs/trajectory-overlay-first.mp4
 ```
 
 You can also open this folder in Finder and double-click the MP4. Press Space
@@ -24,7 +32,7 @@ shows the run in slow motion.
 
 The launcher accepts an exported RL model through the `MODEL` environment
 variable. List the models on the Jetson and set `model` to the one you want.
-Use an absolute path if the model is outside `~/models`.
+Use an absolute path if the model is outside `~/models`. On the Jetson (Linux):
 
 ```bash
 ls -1 "$HOME"/models/*.npz
@@ -55,35 +63,57 @@ MJPEG captures.
 
 ## Copy the run to your Mac
 
-From the repository root on your Mac, replace `trajectory-capture.ABC123`
+From `src/` on your laptop, replace `trajectory-capture.ABC123`
 with the folder name printed by the Jetson.
 
-```bash
+macOS:
+
+```sh
 run_name=trajectory-capture.ABC123
 mkdir -p build/trajectory-captures
+scp -r "jetson@192.168.55.1:benchmark-captures/$run_name" build/trajectory-captures/
+```
+
+Windows (PowerShell):
+
+```powershell
+$run_name = "trajectory-capture.ABC123"
+New-Item -ItemType Directory -Force build/trajectory-captures | Out-Null
 scp -r "jetson@192.168.55.1:benchmark-captures/$run_name" build/trajectory-captures/
 ```
 
 ## Export the overlay MP4 into this folder
 
 Before your first export, install OpenCV and Matplotlib in the repo's Python
-environment. This also fixes `No module named 'cv2'`.
+environment. This also fixes `No module named 'cv2'`. Same on macOS and Windows:
 
-```bash
-.venv/bin/python -m pip install opencv-python-headless matplotlib
+```sh
+python -m pip install opencv-python-headless matplotlib
 ```
 
-Keep using the same Mac terminal so `run_name` is still set.
+Keep using the same terminal, in `src/`, so `run_name` is still set.
 
-```bash
+macOS:
+
+```sh
 capture="build/trajectory-captures/$run_name"
 report="$capture/report"
-video="benchmarks/trajectory-overlay-${run_name#trajectory-capture.}.mp4"
+video="../videos/hardware_runs/trajectory-overlay-${run_name#trajectory-capture.}.mp4"
 
-.venv/bin/python tools/compare_trajectories.py "$capture/trajectory.jsonl" \
-  --video-capture "$capture/rink-video" --output-dir "$report" --video-speed 0.25 &&
+python tools/compare_trajectories.py "$capture/trajectory.jsonl" --video-capture "$capture/rink-video" --output-dir "$report" --video-speed 0.25 &&
 cp "$report/overlays.mp4" "$video" &&
 open -a "QuickTime Player" "$video"
+```
+
+Windows (PowerShell):
+
+```powershell
+$capture = "build/trajectory-captures/$run_name"
+$report = "$capture/report"
+$video = "../videos/hardware_runs/trajectory-overlay-$($run_name -replace '^trajectory-capture\.', '').mp4"
+
+python tools/compare_trajectories.py "$capture/trajectory.jsonl" --video-capture "$capture/rink-video" --output-dir "$report" --video-speed 0.25
+if ($LASTEXITCODE -eq 0) { Copy-Item "$report/overlays.mp4" $video; Start-Process $video }
 ```
 
 The CSV and plots stay in the run's report folder. Omit `--video-speed 0.25`
@@ -98,19 +128,20 @@ an exported RL model, then tap **Record 30 s**. Play once the countdown starts.
 425 MB of free space before a 30-second run. The actual file size varies by
 scene. The touchscreen and the latest
 refactor runner must both be deployed. The recorder can also be run directly
-on the Jetson:
+on the Jetson (Linux):
 
 ```sh
 python3 ~/touchscreen/record_benchmark.py \
   --launcher ~/refactor/run_continuous.sh --model ~/models/xy_i05_seed202.npz
 ```
 
-From the Mac repo root, import the latest completed capture and open the
+From `src/` on the Mac, import the latest completed capture and open the
 trajectory overlay in QuickTime. The importer uses OpenCV and MuJoCo in
-the local Python environment.
+the local Python environment. The command is the same on Windows; `--open`
+uses the macOS `open` command.
 
 ```sh
-.venv/bin/python tools/import_benchmark.py --open --video-speed 1
+python tools/import_benchmark.py --open --video-speed 1
 ```
 
 Use `--video-speed 0.5` for half speed, or omit the option for the default
@@ -145,13 +176,13 @@ comparison. Hardware and tracking faults are listed as diagnostics.
 
 ### Replay and train
 
-Copy `decision_making/rl/configs/match_2d_recorded.json` to a working config
+Copy `src/decision_making/rl/configs/match_2d_recorded.json` to a working config
 and replace its example `recorded_episodes` path with one or more nonempty
-episode files. Run these from the repo root:
+episode files. Run these from `src/` (same on macOS and Windows):
 
 ```sh
-.venv/bin/python -m decision_making.rl.recorded_shots path/to/working-config.json
-.venv/bin/python -m decision_making.rl.train_ppo --config path/to/working-config.json
+python -m decision_making.rl.recorded_shots path/to/working-config.json
+python -m decision_making.rl.train_ppo --config path/to/working-config.json
 ```
 
 The replay holds the robot's initial motion and reports the result. PPO
@@ -164,7 +195,7 @@ sets the initial puck and robot state. The physics engine advances the shot
 and resolves contacts.
 
 To fine-tune a compatible existing policy, use the
-[actor transfer command](../decision_making/rl/README.md) with its training
+[actor transfer command](../../src/decision_making/rl/README.md) with its training
 `.pt` checkpoint and the recorded-shot config. Match the policy's network,
 action mode, control period, workspace, and motion limits. The Jetson
 `.npz` is an inference export and does not contain the training checkpoint.

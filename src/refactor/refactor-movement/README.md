@@ -1,6 +1,6 @@
 # Movement and Pico firmware
 
-Run from `refactor/` to read and verify the current Pico CONFIG.
+Run from `refactor/` (`~/refactor` on the Jetson, `src/refactor/` in this repo) to read and verify the current Pico CONFIG. On a laptop with the venv active, use `python` instead of `python3`.
 
 ```sh
 python3 refactor-movement/movement.py inspect
@@ -20,7 +20,7 @@ At the start of HOME, the Pico releases held switches one axis at a time before 
 
 Use the gantry Pico and the teammate-verified wiring. J15 provides 3.3 V at the scoreboard, GP18 is RESET, GP19 is POWER, GP26 credits Robot, and GP27 credits Opponent. With motor power off, verify the J15 wiring and flash a diagnostic build with `scoreboard_power_adc` set to `null`. Both button lines stay in input mode in this build.
 
-Stop the launcher before using the read-only diagnostic. Take readings with the scoreboard off, on with both beams clear, and on with each beam held blocked.
+Stop the launcher before using the read-only diagnostic. Take readings with the scoreboard off, on with both beams clear, and on with each beam held blocked. On the Jetson (Linux), from `~/refactor`:
 
 ```sh
 python3 refactor-movement/movement.py scoreboard --port auto

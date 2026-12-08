@@ -1,6 +1,6 @@
 # Homing
 
-Run from `refactor/` to read Pico CONFIG and raw switch states.
+Run from `refactor/` (`~/refactor` on the Jetson, `src/refactor/` in this repo) to read Pico CONFIG and raw switch states. On a laptop with the venv active, use `python` instead of `python3`.
 
 ```sh
 python3 refactor-homing/homing.py

@@ -1,6 +1,6 @@
 # Interception
 
-Run the complete hardware pipeline from `refactor/`.
+Run the complete hardware pipeline from `refactor/`. On the Jetson (Linux):
 
 ```sh
 bash run_continuous.sh
@@ -25,7 +25,7 @@ With a 2D model, if either the paddle or the last puck fix is below Y = 150 mm, 
 
 If all reliable puck fixes stay within 15 mm of the first fix for 1.5 seconds, a 2D model's paddle sweeps toward the farther Y bound, settles, then sweeps toward the farther X bound. The stationary check needs at least two reliable fixes. A fix beyond 15 mm restarts the timer, and a majority of missing fixes takes priority as tracking loss. Both targets are inset from the workspace edges. X-only models sweep along X on their defensive line. After the sweep and hold, the model gets another 1.5 seconds to move the puck before another sweep can start.
 
-The launcher sets its listed options explicitly. Other settings, including tracking grace and goal-directed speed, come from `settings.json`. To use only JSON settings, call `python3 refactor-intercept/intercept.py` from the root and set `execute` in that file. With `execute` off, the runner uses a virtual stationary mallet and leaves the serial port closed. Relative model paths in JSON are resolved beside that JSON file. Workspace clamping is available for 2D policies and applies to execution targets while retaining trained observation and action scaling. `seconds: 0` allows continuous sessions until Ctrl+C. Keep `log` set to `null` for terminal-only output. Set `PRINT_DECISIONS="true"` in the launcher to see every policy decision.
+The launcher sets its listed options explicitly. Other settings, including tracking grace and goal-directed speed, come from `settings.json`. To use only JSON settings, call `python3 refactor-intercept/intercept.py` from `refactor/` and set `execute` in that file. With `execute` off, the runner uses a virtual stationary mallet and leaves the serial port closed. Relative model paths in JSON are resolved beside that JSON file. Workspace clamping is available for 2D policies and applies to execution targets while retaining trained observation and action scaling. `seconds: 0` allows continuous sessions until Ctrl+C. Keep `log` set to `null` for terminal-only output. Set `PRINT_DECISIONS="true"` in the launcher to see every policy decision.
 
 Set `PADDLE_ONLY="true"` in the launcher for paddle reports, a short READY line, and fault or recovery messages. Routine homing progress, calibration details, trial transitions, move acknowledgements, and policy decisions are hidden in this mode. Set it to `false` to restore routine runner output. This is a terminal filter and has no effect on control or optional file diagnostics.
 
@@ -51,18 +51,18 @@ Keep the gantry travel clear during a live session. If the same Pico reconnects 
 
 Follow the [Pico update instructions](../README.md#transfer-and-pico-update)
 to install the tracing firmware and runner. Then capture a live RL session on
-the Jetson. Use a fresh log name for each run.
+the Jetson. Use a fresh log name for each run. On the Jetson (Linux):
 
 ```sh
 bash run_continuous.sh --trace-trajectories --log trajectory-run.jsonl
 ```
 
-Copy the JSONL capture to your analysis machine. From the repository root, run
-the comparison with Matplotlib installed.
+Copy the JSONL capture to your analysis machine. From `src/`, run
+the comparison with Matplotlib installed (same on macOS and Windows).
 
 ```sh
-python3 tools/compare_trajectories.py trajectory-run.jsonl --output-dir trajectory-report
-python3 tools/compare_trajectories.py trajectory-run.jsonl --output-dir trajectory-report --plot-decision 42
+python tools/compare_trajectories.py trajectory-run.jsonl --output-dir trajectory-report
+python tools/compare_trajectories.py trajectory-run.jsonl --output-dir trajectory-report --plot-decision 42
 ```
 
 `decisions.csv` has one row per policy decision. It compares the decoded
@@ -92,18 +92,17 @@ The approach ends at arrival and the hold starts at the stop time.
 
 Add a new recording directory to the same Jetson command. The camera still
 feeds tracking at its configured frame rate. The recorder saves up to 60 fps
-as JPEG frames for analysis.
+as JPEG frames for analysis. On the Jetson (Linux):
 
 ```sh
 bash run_continuous.sh --seconds 30 --trace-trajectories --log trajectory-run.jsonl --record-video rink-video
 ```
 
 Copy both the JSONL and the entire recording directory to the analysis machine.
-With OpenCV and Matplotlib installed, run this from the repository root.
+With OpenCV and Matplotlib installed, run this from `src/` (same on macOS and Windows).
 
 ```sh
-python3 tools/compare_trajectories.py trajectory-run.jsonl --output-dir trajectory-report \
-  --video-capture rink-video --video-speed 0.25
+python tools/compare_trajectories.py trajectory-run.jsonl --output-dir trajectory-report --video-capture rink-video --video-speed 0.25
 ```
 
 Open `trajectory-report/overlays.mp4` in a video player. Omit `--video-speed`
@@ -126,7 +125,7 @@ preferred within 1 mm. The planner uses a fixed search grid and an approximate
 puck and rail model. The GPIO scoreboard supplies actual outcomes for a benchmark.
 
 From the deployed `refactor/` folder, validate without opening devices or run
-camera-only to inspect the predicted shots.
+camera-only to inspect the predicted shots. On the Jetson (Linux):
 
 ```sh
 CONTROLLER=deterministic bash run_continuous.sh validate --no-execute
@@ -160,13 +159,12 @@ launcher can pass those same environment variables. See the
 
 ### Paired comparison
 
-From the repository root, run the same seeded straight, banked, and stationary
-feeds against the deterministic controller and one or more exported models.
+From `src/`, run the same seeded straight, banked, and stationary
+feeds against the deterministic controller and one or more exported models
+(same on macOS and Windows).
 
 ```sh
-.venv/bin/python -m decision_making.rl.benchmark_deterministic \
-  --model decision_making/hardware/models/good/good_npz/CAMPAIGN_1/xy_i05_seed202.npz \
-  --seeds 10 --output comparison.json
+python -m decision_making.rl.benchmark_deterministic --model ../models/good/good_npz/CAMPAIGN_1/xy_i05_seed202.npz --seeds 10 --output comparison.json
 ```
 
 The report includes the initial state and per-feed outcomes. It uses common

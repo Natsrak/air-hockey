@@ -115,6 +115,8 @@ Measured (after subtracting 0.7 Ω probe): ~1.8 Ω half-coil, ~3.3 Ω full coil.
 
 ### Bench test (Uno, `gantry_uno_test/`)
 
+`gantry_uno_test/`, `pin_test/` and `corexy_pico/` were removed in the December cleanup; see [ARCHIVE.md](ARCHIVE.md). The game firmware `gantry/` is now `src/refactor/refactor-movement/gantry/`.
+
 Motor A: pin 9 → PUL+, pin 8 → DIR+. Motor B: pin 7 → PUL+, pin 6 → DIR+. PUL− and DIR− jumpered to Uno GND (not driver power GND). ENA unconnected.
 
 ### Pico W (`pin_test/`, `corexy_pico/`, `gantry/`)
@@ -142,14 +144,14 @@ Wire each as GPIO → switch **C** terminal, switch **NC** terminal → GND. Clo
 
 The firmware enables the Pico's internal pull-up (~50 kΩ), which is weak for long leads run beside motor cables. Add an external 4.7–10 kΩ pull-up from each pin to **3V3 (OUT, pin 36)**. **Never pull up to VBUS/5 V**: the RP2040's pins aren't 5 V tolerant. Twisting each switch's two wires together helps too.
 
-Turn each switch on (`on = true`) in `corexy_pico.ino` and `gantry/config.h` once it's wired. Check them with `corexy_pico`'s `l` command.
+Turn each switch on (`on = true`) in `corexy_pico.ino` and `src/refactor/refactor-movement/gantry/config.h` once it's wired. Check them with `corexy_pico`'s `l` command.
 
 **Floating inputs:** the Pico's GPIOs are inputs during reset, upload and boot, so the buffer inputs float and the outputs can toggle. Fit a 10 kΩ pull-down from each of 1A–4A to GND. Until those are on, keep the 36 V off while flashing.
 
 Bring-up order:
 1. `pin_test` with the drivers disconnected: each of 1Y–4Y should read ~5 V in turn, ~0 V otherwise.
 2. `corexy_pico` with the defaults (50 mm/s, 300 mm/s²). Check directions with small moves, then ramp `v` and `a` by hand.
-3. `gantry/` (the game firmware). The serial interface to the J1010 is in `docs/serial-protocol.md`.
+3. `src/refactor/refactor-movement/gantry/` (the game firmware). The serial interface to the J1010 is in [serial-protocol.md](serial-protocol.md).
 
 ---
 

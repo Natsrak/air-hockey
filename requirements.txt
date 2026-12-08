@@ -1,5 +1,14 @@
-numpy
-pyserial
-pytest
-torch
-optuna>=4,<6
+# Laptop / Duke-cluster environment: simulation, RL training, evaluation, tests.
+# Python 3.10 or newer (tested with 3.12). See SETUP.md.
+# The Jetson runtime (src/refactor) runs on the Jetson's system Python 3.6
+# with NumPy, OpenCV and pyserial only; see src/refactor/README.md.
+numpy>=1.24
+torch>=2.1
+gymnasium>=0.29
+mujoco>=3.1          # also installs glfw for the interactive viewers
+optuna>=4,<6         # hyperparameter sweeps
+matplotlib>=3.7      # scenario previews and benchmark plots
+opencv-python>=4.8   # benchmark capture and vision tests
+pyserial>=3.5        # USB serial to the Pico
+pytest>=7
+plotly>=5,<7         # optional: campaign dashboard (src/tools/campaign_dashboard)

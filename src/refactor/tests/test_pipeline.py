@@ -580,7 +580,7 @@ class PipelineTests(unittest.TestCase):
                 self.assertEqual(sum(p['cmd'] == 'HOME' for p in peer.sent), int(race))
 
     def test_motion_y_floor_clamps_targets_and_is_sent_to_pico(self):
-        model = ROOT.parent / 'decision_making/hardware/models/good/good_npz/CAMPAIGN_1/xy_i05_seed202.npz'
+        model = ROOT.parents[1] / 'models/good/good_npz/CAMPAIGN_1/xy_i05_seed202.npz'
         meta = intercept.Policy(model).meta
         limits = intercept.runtime_limits(meta, WORKSPACE, clamp=True)
         with self.assertRaisesRegex(RuntimeError, 'must support move_y_floor'):
@@ -667,7 +667,7 @@ class PipelineTests(unittest.TestCase):
             intercept.runtime_limits(legacy, workspace)
 
     def test_match_v4_maps_two_actions_to_xy_motion(self):
-        legacy_model = ROOT.parent / 'decision_making/hardware/models/good/good_npz/CAMPAIGN_1/xy_i05_seed202.npz'
+        legacy_model = ROOT.parents[1] / 'models/good/good_npz/CAMPAIGN_1/xy_i05_seed202.npz'
         meta = dict(intercept.Policy(legacy_model).meta, interface='match_2d_v4',
                     action_size=2, observation_size=12, observation_schema='goal_v1', hidden_sizes=[])
         meta['defense_y'] = .066
@@ -691,7 +691,7 @@ class PipelineTests(unittest.TestCase):
         self.assertEqual(peer.sent[-1]['v_mm_ms'], 0)
 
     def test_return_v4_uses_its_own_parking_line_and_twelve_observations(self):
-        legacy_model = ROOT.parent / 'decision_making/hardware/models/good/good_npz/CAMPAIGN_1/xy_i05_seed202.npz'
+        legacy_model = ROOT.parents[1] / 'models/good/good_npz/CAMPAIGN_1/xy_i05_seed202.npz'
         meta = dict(intercept.Policy(legacy_model).meta, interface='return_2d_v4', defense_y=.100,
                     action_size=2, observation_size=12, observation_schema='goal_v1', hidden_sizes=[])
         with tempfile.TemporaryDirectory() as temp:
@@ -710,7 +710,7 @@ class PipelineTests(unittest.TestCase):
                 intercept.Policy(model)
 
     def test_live_runner_rejects_model_that_requires_opponent_inputs(self):
-        legacy_model = ROOT.parent / 'decision_making/hardware/models/good/good_npz/CAMPAIGN_1/xy_i05_seed202.npz'
+        legacy_model = ROOT.parents[1] / 'models/good/good_npz/CAMPAIGN_1/xy_i05_seed202.npz'
         meta = dict(intercept.Policy(legacy_model).meta, interface='match_2d_velocity_v5',
                     action_size=4, observation_size=16, observation_schema='opponent_position_v1',
                     hidden_sizes=[])
@@ -796,7 +796,7 @@ class PipelineTests(unittest.TestCase):
                          {'shot_started', 'decision', 'puck_tracking_lost'})
 
     def test_continuous_policy_retains_one_dimensional_detector_exclusion(self):
-        model = ROOT.parent / 'decision_making/hardware/models/bad/interception_1d_banks_size_8.npz'
+        model = ROOT.parents[1] / 'models/bad/interception_1d_banks_size_8.npz'
         with patch.object(sys, 'argv', ['intercept.py', str(model), '--trigger-mode', 'continuous']):
             args = intercept.parse_args()
         policy, settings, _, _ = intercept.configure(args)
@@ -1160,7 +1160,7 @@ class PipelineTests(unittest.TestCase):
     def test_tracking_loss_discards_only_the_unsent_target(self):
         peer = SerialPeer()
         client = client_with(peer)
-        policy = intercept.Policy(ROOT.parent / 'decision_making/hardware/models/good/good_npz/CAMPAIGN_1/xy_i05_seed202.npz')
+        policy = intercept.Policy(ROOT.parents[1] / 'models/good/good_npz/CAMPAIGN_1/xy_i05_seed202.npz')
         state = dict(STATE, x_mm=330., y_mm=policy.meta['defense_y'] * 1000.)
         controller = Controller(client, policy.meta, state)
         self.assertTrue(controller.target((.32, policy.meta['defense_y']), decision_id=7))
@@ -1180,7 +1180,7 @@ class PipelineTests(unittest.TestCase):
         peer = SerialPeer()
         client = client_with(peer)
         clock = [10.]
-        policy = intercept.Policy(ROOT.parent / 'decision_making/hardware/models/good/good_npz/CAMPAIGN_1/xy_i05_seed202.npz')
+        policy = intercept.Policy(ROOT.parents[1] / 'models/good/good_npz/CAMPAIGN_1/xy_i05_seed202.npz')
         state = dict(STATE, x_mm=330., y_mm=620.)
         worker = Controller(client, policy.meta, state, workspace=WORKSPACE, clock=lambda: clock[0])
         self.assertIsNone(worker.search_forward(.025, 1))
@@ -1204,7 +1204,7 @@ class PipelineTests(unittest.TestCase):
         peer = SerialPeer()
         client = client_with(peer)
         clock = [10.]
-        model = intercept.Policy(ROOT.parent / 'decision_making/hardware/models/good/good_npz/CAMPAIGN_1/xy_i05_seed202.npz')
+        model = intercept.Policy(ROOT.parents[1] / 'models/good/good_npz/CAMPAIGN_1/xy_i05_seed202.npz')
         worker = Controller(client, model.meta, STATE, workspace=WORKSPACE, clock=lambda: clock[0])
         self.assertTrue(worker.target([.33, .30], goal=(.33, 1.35), arrival_speed=.2,
                                       arrival_deadline=10.30))
@@ -1456,7 +1456,7 @@ class PipelineTests(unittest.TestCase):
             log = root / 'trace.jsonl'
             recording = root / 'footage'
             settings = json.loads((ROOT / 'refactor-intercept/settings.json').read_text())
-            settings['model'] = str(ROOT.parent / 'decision_making/hardware/models/good/good_npz/CAMPAIGN_1/xy_i05_seed202.npz')
+            settings['model'] = str(ROOT.parents[1] / 'models/good/good_npz/CAMPAIGN_1/xy_i05_seed202.npz')
             settings['min_motion_y_mm'] = 200.
             settings_file = root / 'settings.json'
             settings_file.write_text(json.dumps(settings))
@@ -1599,7 +1599,7 @@ class PipelineTests(unittest.TestCase):
                 self.assertEqual([int(row['frame']) for row in csv.DictReader(stream)], [1, 2])
 
     def test_trace_preserves_velocity_and_timing_and_matches_replies_after_reconnect(self):
-        meta = intercept.Policy(ROOT.parent / 'decision_making/hardware/models/good/good_npz/CAMPAIGN_1/xy_i05_seed202.npz').meta
+        meta = intercept.Policy(ROOT.parents[1] / 'models/good/good_npz/CAMPAIGN_1/xy_i05_seed202.npz').meta
         events = [dict(event='trajectory_trace_started', version=1)]
         for generation, size in ((1, 4), (2, 5)):
             target = (.33, .25, .08, -.02)
