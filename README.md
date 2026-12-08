@@ -77,8 +77,8 @@ Each campaign started from the previous campaign's best model; every best model 
 | **2** | First-contact quality on slower feeds | `xy_campaign2_ppo00_original_reward_seed402` | 98.5% and 98.0% contact (seeds 401 and 402) on the 600-feed suite. Seed 402: 588/600 contacts, 60/600 returns at or above 1.5 m/s ([record](data/training/campaign5/README.md#project-history-and-why-we-are-here)) |
 | **3** | Two-mallet full-rally self-play against frozen opponents (192-task screen); 3.2 added corner recovery | `xy_selfplay185_task185_step000262144` (from 3.2) | Shortlisted tasks 047, 134 and 185; the first round did not show reliable improvement over frozen seed 402, so task 185 seeded 3.2 |
 | **4** | Self-play with hit-speed and aim bonuses against frozen Campaign 3.2 task 133 | `xy_campaign4_selfplay_task533_step000196608` | Screening, 80 rallies vs. frozen 133: 25 scored, 3 conceded (net +22), 13/80 hard returns; the frozen 133 baseline was 9–9 with 5/80 ([record](data/training/campaign5/README.md#provisional-campaign-4-screening-models-saved-on-the-mac)) |
-| **4 (fine-tuned)** | Karstan's forward-speed reward-cap sweep and full-rail bank-defense fine-tune of the Campaign 4 best | `rank01_task533_…_ft524000` (deployed; not yet in the repo) | *To be added* |
-| **5** | Alternating self-play and bank-shot drill cycles, from the Campaign 4 best | `xy_campaign5_banks_task386_cycle01_step000016384` | *To be added* ([method](data/training/campaign5/README.md)) |
+| **4 (fine-tuned)** | Karstan's forward-speed reward-cap sweep and full-rail bank-defense fine-tune of the Campaign 4 best | `rank01_task533_full_rail_speed_cap6_seed523000_ft524000` (NumPy export only) | The model selected for play on the real table. No simulation evaluation of it is recorded in this repo. |
+| **5** | Alternating self-play and bank-shot drill cycles, from the Campaign 4 best | `xy_campaign5_banks_task386_cycle01_step000016384` | Training was still running at the submission deadline, so there are no final results ([method](data/training/campaign5/README.md)) |
 
 ### Other experiments (simulation)
 

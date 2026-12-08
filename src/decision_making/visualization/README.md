@@ -29,7 +29,8 @@ Interactive mode supports 1D and 2D interception, continuous recovery,
 2D return, and the PPO match environment. Match checkpoints retain their
 configured opponent. In every interactive mode, a goal puts the puck at a
 random spot clear of the walls and mallets. It respawns at rest in the two
-manual modes.
+manual modes. A goal counts only when the puck crosses the line on its own, so
+a dragged puck stops on the goal line. Throw it in from there to score.
 
 ## Control the second mallet or watch two policies
 

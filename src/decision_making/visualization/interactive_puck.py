@@ -109,6 +109,13 @@ class PuckDrag:
         self.position_indices = [int(joint.qposadr[0]) for joint in joints]
         self.velocity_indices = [int(joint.dofadr[0]) for joint in joints]
         self.limits = np.stack([joint.range for joint in joints])
+        # A goal counts only when the puck crosses its line during a physics step. A
+        # puck carried past the line and released there never scores, so the pointer
+        # stops the puck's center on each goal line. Throw it in from there.
+        table = self.model.geom('table')
+        self.drag_limits = self.limits.copy()
+        self.drag_limits[1] = np.clip(table.pos[1] + np.array([-1., 1.]) * table.size[1],
+                                      *self.limits[1])
         self.geom_id = self.model.geom(f'{body_name}_geom').id
         self.radius = float(self.model.geom_size[self.geom_id, 0])
         self.probe = mujoco.MjData(self.model)
@@ -156,7 +163,7 @@ class PuckDrag:
         if not self.held:
             return
         start = self.position
-        target = np.clip(pointer + self.offset, self.limits[:, 0], self.limits[:, 1])
+        target = np.clip(pointer + self.offset, self.drag_limits[:, 0], self.drag_limits[:, 1])
         distance = np.linalg.norm(target - start)
         if distance > 1e-7 and not np.array_equal(pointer, self.last_pointer):
             self.probe.qpos[:] = self.data.qpos

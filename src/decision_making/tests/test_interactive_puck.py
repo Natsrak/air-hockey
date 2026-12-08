@@ -67,6 +67,28 @@ def test_drag_stops_at_rail_and_cannot_skip_through_mallet():
     puck.cancel()
 
 
+def test_drag_stops_on_goal_line_so_a_throw_from_there_scores():
+    # AI attribution: written with Claude Code (Dec 2026). See ATTRIBUTION.md.
+    physics = AirHockeyPhysics()
+    table = physics.model.geom('table')
+    far_line = table.pos[1] + table.size[1]
+    x = float(np.mean(physics.goal_puck_center_bounds('rail_end_pos')))
+    physics.reset(puck_position=(x, 1.2))
+    puck = PuckDrag(physics)
+    puck.press(puck.position, 0.)
+    for step, y in enumerate((1.3, 1.4, 1.45), start=1):
+        puck.move(np.array([x, y]), .02 * step)
+    assert puck.position[1] == pytest.approx(far_line)
+    assert physics.check_goal() is None
+    puck.release(np.array([x, 1.45]), .08)
+    assert puck_velocity(physics)[1] > 0.
+    goals = []
+    for _ in range(100):
+        physics.step()
+        goals.append(physics.check_goal())
+    assert goals[0] is None and 'opponent' in goals
+
+
 def test_goal_is_counted_once_and_new_puck_can_be_grabbed():
     config = load_config(DEFAULT_CONFIG)
     env = make_env(config)
@@ -98,7 +120,9 @@ def test_goal_is_counted_once_and_new_puck_can_be_grabbed():
         live.puck.move(runout, .6)
         live.puck.release(runout, .7)
         live.step()
-        assert env.physics.check_goal() == 'opponent'
+        # Carrying the puck stops it on the goal line (edited with Claude Code, Dec 2026).
+        assert live.puck.position[1] == pytest.approx(goal_line)
+        assert env.physics.check_goal() is None
         assert live.score == {'robot': 1, 'opponent': 0}
     finally:
         env.close()

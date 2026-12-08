@@ -15,7 +15,7 @@ Each campaign started from the previous campaign's best model.
 | `campaign_1/` | First-contact placement | `xy_first_contact_placement_seed103` |
 | `campaign_2/` | First-contact quality on slower feeds | `xy_campaign2_ppo00_original_reward_seed402` |
 | `campaign_3/` | Two-mallet full-rally self-play (this model is from the 3.2 follow-up against frozen opponents) | `xy_selfplay185_task185_step000262144` |
-| `campaign_4/` | Self-play with hit-speed and aim bonuses ([data/training/campaign4](../data/training/campaign4/README.md)) | `xy_campaign4_selfplay_task533_step000196608` |
+| `campaign_4/` | Self-play with hit-speed and aim bonuses ([data/training/campaign4](../data/training/campaign4/README.md)) | `xy_campaign4_selfplay_task533_step000196608`, and its fine-tune `rank01_task533_full_rail_speed_cap6_seed523000_ft524000` (`.npz` only) |
 | `campaign_5/` | Self-play and bank-shot drill cycles ([data/training/campaign5](../data/training/campaign5/README.md)) | `xy_campaign5_banks_task386_cycle01_step000016384` |
 
 ## Other runs
@@ -46,6 +46,6 @@ $env:PYTHONPATH = "src"; .venv\Scripts\python.exe -m decision_making.visualizati
 
 To put a model on the robot, copy the `.npz` to `~/models` on the Jetson and pick it on the touchscreen ([src/refactor/README.md](../src/refactor/README.md)).
 
-## Not in this folder
+## The model selected for play
 
-The model last selected for play on the table, `rank01_task533_full_rail_speed_cap6_seed523000_ft524000.npz`, is on the Jetson and in the cluster's campaign outputs, but not yet in this repo. Karstan fine-tuned it from the Campaign 4 best model (`campaign_4/xy_campaign4_selfplay_task533_step000196608`), through a forward-speed reward-cap sweep and a full-rail bank-defense fine-tune. When it's copied in, it belongs in `campaign_4/`.
+The model last selected for play on the table is `campaign_4/rank01_task533_full_rail_speed_cap6_seed523000_ft524000.npz`. Karstan fine-tuned it from the Campaign 4 best model (`campaign_4/xy_campaign4_selfplay_task533_step000196608`), through a forward-speed reward-cap sweep and a full-rail bank-defense fine-tune. Only its NumPy export is in the repo. Its PyTorch checkpoint is in the cluster's campaign outputs, so `view_policy` and `evaluate`, which load `.pt` files, can't open it. The Jetson runtime and `decision_making.hardware.policy.Policy` can.
