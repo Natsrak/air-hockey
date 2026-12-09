@@ -6,7 +6,12 @@
   "stream_hz": 20,
   "park_timeout_s": 10,
   "recovery_timeout_s": 60,
-  "limit_debounce_us": 2000,
-  "scoreboard_power_adc": null,
+  "limit_debounce_us": 5000,
+  "scoreboard_power_adc": {
+    "robot_off_edge": 3400,
+    "robot_on_edge": 1500,
+    "opponent_off_edge": 3400,
+    "opponent_on_edge": 1500
+  },
   "board": "rp2040:rp2040:rpipicow"
 }

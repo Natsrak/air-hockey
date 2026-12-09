@@ -58,8 +58,8 @@ Campaign 0's training curves are in [notebooks/campaign0_training_curves.ipynb](
 
 ## Video Links
 
-- **Project demo (3–5 min):** *TBD: link to be added*
-- **Technical walkthrough (5–10 min):** *TBD: link to be added*
+- **Project demo (4:24):** https://www.youtube.com/watch?v=Dk5R0mwvGyE
+- **Technical walkthrough (15:12):** https://www.youtube.com/watch?v=Yuqxo8Va94A
 - Hardware trajectory overlays (policy target vs. the gantry's planned path): [videos/hardware_runs/](videos/hardware_runs/)
 
 ## Evaluation

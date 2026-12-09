@@ -44,8 +44,10 @@ installed. If it is missing on the Jetson, every script still saves its data and
 ## Deploying to the Jetson
 
 **Do not use `refactor/deploy.py` for this.** It rsyncs the whole `refactor/` tree,
-including the repo's stale `settings.json` files, over the Jetson's commissioned ones
-(debounce 5000 µs, scoreboard ADC cutoffs, 4 switches, vision settings). Copy files
+settings files included, over the Jetson's copies. Since Dec 8 the repo's movement
+`settings.json` holds the commissioned values (debounce 5000 µs, scoreboard ADC cutoffs
+3400/1500) and `homing_settings.json` matches the flashed Pico (4 switches), but the
+vision settings have not been compared with the Jetson's. Copy files
 from `src/` (same on macOS and Windows; replace `<jetson-address>`):
 
 ```sh
@@ -66,9 +68,11 @@ Restart `model-picker.service` while idle to load the new touchscreen code.
 (matches the deployed `homing_settings.json`), `limit_debounce_us` 5000,
 `limit_recovery` `backoff_or_pause`, `motor_pulldowns` true, `scoreboard_version` 2.
 No flash is needed for the sweep. `arduino-cli` is **not installed on the Jetson**, so
-the build below has to run on a laptop with the Jetson's `homing_settings.json` and
-`settings.json` copied in (or `python3 movement.py generate` run first), then the UF2
-copied over.
+the build below has to run on a laptop, then the UF2 copied over. The repo's
+`homing_settings.json` and `settings.json` hold the commissioned values; check them
+against the Jetson's before building, and run `python3 movement.py generate` so the
+headers match. An image built without the scoreboard cutoffs comes up `uncalibrated`
+and never turns the scoreboard on.
 
 
 * **Sweep image:** the gameplay sketch with both benchmark flags, built on the Jetson

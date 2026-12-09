@@ -8,7 +8,7 @@ python3 refactor-movement/movement.py inspect
 
 For troubleshooting, `move --xy-mm X Y` requests one bounded move from a verified idle, switch-homed state. It checks acknowledgement, completion, and final position. `stop` requests STOP, checks its acknowledgement, and waits for idle. An explicit STOP can cancel firmware homing. Keep serial ownership with one command at a time.
 
-Edit `settings.json` for the serial connection, watchdog, timeouts, board, and `limit_debounce_us`. `movement.py build` regenerates both firmware headers from JSON, compiles the `gantry/` sketch, and creates `build/gantry.ino.uf2`. The separate homing debounce remains in `gantry/homing_settings.json`. On the Jetson, `movement.py flash --motor-power-off` builds and flashes over USB. Add `--uf2 PATH` to use an image prepared on another machine. See the [pipeline README](../README.md) for the sync-and-flash command.
+Edit `settings.json` for the serial connection, watchdog, timeouts, board, and `limit_debounce_us`. `movement.py build` regenerates both firmware headers from JSON, compiles the `gantry/` sketch, and creates `build/gantry.ino.uf2`. The separate homing debounce remains in `gantry/homing_settings.json`. The repository's `settings.json` holds the project table's commissioned values (`limit_debounce_us` 5000 and the scoreboard cutoffs below), so an image built from it is ready to play. `arduino-cli` is not installed on the Jetson: build on a laptop, then flash on the Jetson with `movement.py flash --motor-power-off --uf2 PATH`, or flash from the laptop with the Pico plugged in there. See the [pipeline README](../README.md) for the sync-and-flash command.
 
 The interception launcher detects a single Pico USB serial device automatically. If multiple Picos are connected, select the gantry Pico using its `/dev/serial/by-id/` path. Linux can assign a different `ttyACM` number after a disconnect. The host waits up to `usb_reconnect_timeout_s` for the port at startup and for the same device after a lost connection. If a USB reset cleared the home reference, the interception runner can HOME automatically once it has verified the reconnected Pico and confirmed it is idle.
 
@@ -18,7 +18,7 @@ At the start of HOME, the Pico releases held switches one axis at a time before 
 
 ## Commission the scoreboard
 
-Use the gantry Pico and the teammate-verified wiring. J15 provides 3.3 V at the scoreboard, GP18 is RESET, GP19 is POWER, GP26 credits Robot, and GP27 credits Opponent. With motor power off, verify the J15 wiring and flash a diagnostic build with `scoreboard_power_adc` set to `null`. Both button lines stay in input mode in this build.
+Use the gantry Pico and the teammate-verified wiring. J15 provides 3.3 V at the scoreboard, GP18 is RESET, GP19 is POWER, GP26 credits Robot, and GP27 credits Opponent. With motor power off, verify the J15 wiring and flash a diagnostic build with `scoreboard_power_adc` set to `null` for that build only. Both button lines stay in input mode in this build.
 
 Stop the launcher before using the read-only diagnostic. Take readings with the scoreboard off, on with both beams clear, and on with each beam held blocked. On the Jetson (Linux), from `~/refactor`:
 
@@ -26,9 +26,9 @@ Stop the launcher before using the read-only diagnostic. Take readings with the 
 python3 refactor-movement/movement.py scoreboard --port auto
 ```
 
-Set `scoreboard_power_adc` in the deployed movement settings to an object with four measured 12-bit ADC cutoffs. Use `robot_off_edge` and `robot_on_edge` for GP26, and `opponent_off_edge` and `opponent_on_edge` for GP27. Each edge is the boundary nearest the gap between the two states. On a scoreboard that reads higher while off, the off edge is a minimum and the on edge is a maximum. Leave margin around the observed readings, including blocked beams. Keep the feature disabled if the readings overlap. The Pico requires both channels to agree for 100 ms before treating the power reading as stable.
+Set `scoreboard_power_adc` in `settings.json` to an object with four measured 12-bit ADC cutoffs. Use `robot_off_edge` and `robot_on_edge` for GP26, and `opponent_off_edge` and `opponent_on_edge` for GP27. Each edge is the boundary nearest the gap between the two states. On a scoreboard that reads higher while off, the off edge is a minimum and the on edge is a maximum. Leave margin around the observed readings, including blocked beams. Keep the feature disabled if the readings overlap. The Pico requires both channels to agree for 100 ms before treating the power reading as stable.
 
-On the project table, both standby readings were about 4,000 counts, clear readings were 214–254, and blocked readings briefly reached 837–846. The commissioned table uses an off edge of 3,400 and an on edge of 1,500 on both channels. Measure again before using those cutoffs on another board.
+On the project table, both standby readings were about 4,000 counts, clear readings were 214–254, and blocked readings briefly reached 837–846. The commissioned table uses an off edge of 3,400 and an on edge of 1,500 on both channels; these are the values in `settings.json`. Measure again before using those cutoffs on another board. A build with `null` leaves the Pico `uncalibrated`: it never presses POWER, and the touchscreen waits for a score.
 
 Rebuild with the commissioned settings and flash with motor power off. On the bench, verify that a cold boot powers and resets the display once, and that booting the Pico with the display already on sends neither pulse. Both lines return to input after each 150 ms pulse. The Jetson restores the last recorded score from `~/.local/state/ece459/scoreboard.jsonl` when a powered display needs its totals restored. A USB reconnect to the same running Pico reads its existing totals. If a powered display has no saved totals, use its physical RESET to establish 0–0. Goals scored while the Pico is down cannot be reconstructed from the display.
 

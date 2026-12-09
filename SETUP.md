@@ -89,7 +89,7 @@ A window opens with two frozen policies playing each other. Drag the puck with t
 
 ## 6. Watch a recorded video
 
-The recordings are in [videos/](videos/). To open one in QuickTime Player (macOS) or the default video player (Windows):
+The demo and technical walkthrough are on YouTube ([demo](https://www.youtube.com/watch?v=Dk5R0mwvGyE), [technical walkthrough](https://www.youtube.com/watch?v=Yuqxo8Va94A)). The hardware recordings are in [videos/](videos/). To open one in QuickTime Player (macOS) or the default video player (Windows):
 
 macOS:
 
