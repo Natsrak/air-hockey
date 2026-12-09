@@ -19,9 +19,11 @@ from .ppo_agent import PPOAgent
 
 
 def load_dataset(directory, config):
+    """Load a demonstration dataset after checking provenance, coverage and splits."""
     directory = Path(directory)
     meta = read(directory/'dataset.json')
     require_qualification(meta['qualification'], config)
+    # Hashes must match the qualification, data file, contract and code.
     if (checksum(meta['qualification']) != meta['qualification_sha256']
             or checksum(directory/'demonstrations.npz') != meta['dataset_sha256']
             or meta['contract_hash'] != digest(contract(config))
@@ -29,13 +31,15 @@ def load_dataset(directory, config):
         raise ValueError('Dataset provenance/hash mismatch')
     with np.load(directory/'demonstrations.npz', allow_pickle=False) as archive:
         data = {k:archive[k].copy() for k in archive.files}
+    # Only the base (non-DAgger) dataset must cover every scenario.
     if meta['aggregation'] is None:
         coverage=meta['coverage']
         required={'direct','left_bank','right_bank','stationary','drifting','boundary'}
-        if config['environment']=='return_2d':required.add('recovery')
-        if any(not coverage.get(k,0) for k in required):
+        if config['environment']=='return_2d':required.add('recovery')  # return task also needs recovery
+        if any(not coverage.get(k,0) for k in required):  # a required scenario is missing
             raise ValueError('Dataset lacks required scenario or boundary coverage')
     n = len(data['observations'])
+    # Check shapes, finite values, bounded actions and the three splits.
     if (data['observations'].shape != (n, 8 if config['environment']=='interception_2d' else 12)
             or data['actions'].shape != (n,4) or not n
             or not np.isfinite(data['observations']).all() or not np.isfinite(data['actions']).all()
@@ -44,6 +48,7 @@ def load_dataset(directory, config):
             or set(data['splits']) != {0,1,2}):
         raise ValueError('Invalid dataset observation/action/split contract')
     ids = [set(data['episode_ids'][data['splits']==i]) for i in range(3)]
+    # No episode may appear in more than one split.
     if any(ids[i] & ids[j] for i in range(3) for j in range(i)):
         raise ValueError('Episode leakage between dataset splits')
     return data,meta
@@ -51,18 +56,21 @@ def load_dataset(directory, config):
 
 def fit_actor(agent, observations, actions, splits, *, seed, epochs=50, patience=5, batch_size=256):
     """Bounded-action MSE; separate Adam never owns critic or log_std."""
+    # Only the fixed comparison hyperparameters are allowed.
     if not 1 <= epochs <= 50 or patience != 5 or batch_size != 256:
         raise ValueError('Expected <=50 epochs, patience 5, batch size 256')
     x = torch.as_tensor(observations,dtype=torch.float32,device=agent.device)
     y = torch.as_tensor(actions,dtype=torch.float32,device=agent.device)
     train=np.flatnonzero(splits==0);val=np.flatnonzero(splits==1)
-    if not len(train) or not len(val):
+    if not len(train) or not len(val):  # both splits must be non-empty
         raise ValueError('Training and validation frames required')
     optimizer=torch.optim.Adam(agent.network.actor.parameters(),lr=3e-4)
     rng=np.random.default_rng(seed)
     best=float('inf');stale=0;history=[];weights=None
+    # Train with early stopping on validation loss.
     for epoch in range(epochs):
         order=rng.permutation(train)
+        # Shuffled minibatches over the training split.
         for start in range(0,len(order),batch_size):
             indices=order[start:start+batch_size]
             loss=torch.mean((torch.tanh(agent.network.actor(x[indices]))-y[indices])**2)
@@ -70,11 +78,12 @@ def fit_actor(agent, observations, actions, splits, *, seed, epochs=50, patience
         with torch.no_grad():
             loss=float(torch.mean((torch.tanh(agent.network.actor(x[val]))-y[val])**2))
         history.append(loss)
+        # Keep the best actor weights; count epochs without improvement.
         if loss < best:
             best=loss;weights=copy.deepcopy(agent.network.actor.state_dict());stale=0
         else:
             stale+=1
-        if stale >= patience:
+        if stale >= patience:  # early stop
             break
     agent.network.actor.load_state_dict(weights)
     return dict(validation_losses=history,best_validation_loss=best,epochs=len(history),
@@ -82,11 +91,13 @@ def fit_actor(agent, observations, actions, splits, *, seed, epochs=50, patience
 
 
 def initialize(config, dataset, output, *, parent=None, epochs=50, seed_base=2200000):
+    """Clone the teacher into a fresh actor with two DAgger rounds, then gate it closed-loop."""
     output=Path(output)
-    if output.exists():
+    if output.exists():  # never overwrite a previous run
         raise FileExistsError(output)
     data,meta=load_dataset(dataset,config) # gate BEFORE optimizer construction
     qualification=require_qualification(meta['qualification'],config)
+    # The comparison is fixed to one network shape and starting noise.
     if config['network']['hidden_sizes'] != [128]*4 or config['network'].get('initial_std') != .1:
         raise ValueError('Comparison requires 4x128 and initial_std .1')
     caller_rng=_capture_rng_state()
@@ -95,6 +106,7 @@ def initialize(config, dataset, output, *, parent=None, epochs=50, seed_base=220
         random.seed(config['seed']);np.random.seed(config['seed']);torch.manual_seed(config['seed'])
         agent=PPOAgent(env.observation_space.shape[0],4,config)
         parent_state=None
+        # Optionally start the actor from a parent checkpoint before cloning.
         if parent is not None:
             from .transfer import select_adapter,copy_actor
             from .evaluate import load_agent
@@ -114,10 +126,11 @@ def initialize(config, dataset, output, *, parent=None, epochs=50, seed_base=220
         used=set(map(int,data['episode_ids']))
         used.update(range(qualification['seed_start'],qualification['seed_start']+300))
         x,y,splits=data['observations'],data['actions'],data['splits']
+        # Two DAgger rounds: label learner states with the teacher and refit.
         for round_index in range(2):
             start=seed_base+round_index*100000
             seeds=range(start,start+1000)
-            if used.intersection(seeds):
+            if used.intersection(seeds):  # DAgger seeds must be unseen
                 raise ValueError('DAgger schedule overlaps previous data/development')
             _,rows=rollout(config,seeds,agent=agent,collect=True,cap=50000)
             directory=output/f'dagger_{round_index+1}'
@@ -133,6 +146,7 @@ def initialize(config, dataset, output, *, parent=None, epochs=50, seed_base=220
             datasets.append(dict(path=str(directory.resolve()),sha256=emeta['dataset_sha256']))
             used.update(seeds)
         eval_start=seed_base+200000
+        # Closed-loop evaluation seeds must not overlap any data.
         if used.intersection(range(eval_start,eval_start+300)):
             raise ValueError('Closed-loop evaluation overlaps data')
         teacher,_=rollout(config,range(eval_start,eval_start+300))
@@ -164,6 +178,7 @@ def initialize(config, dataset, output, *, parent=None, epochs=50, seed_base=220
 
 
 def main(argv=None):
+    """Parse the command line and run supervised actor initialization."""
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--config',type=Path,required=True);p.add_argument('--dataset',type=Path,required=True)
     p.add_argument('--output',type=Path,required=True);p.add_argument('--parent',type=Path)
@@ -172,5 +187,6 @@ def main(argv=None):
     print('Closed-loop qualification:',report['passed'])
 
 
+# Run as a script.
 if __name__=='__main__':
     main()

@@ -23,12 +23,14 @@ class AirHockeyPhysics:
 
     def __init__(self, model_path: str | Path = DEFAULT_MODEL_PATH, *, two_mallets=False,
                  opponent_mode='scripted'):
+        """Load the model, trimming or hiding the opponent mallet as requested."""
         self.model_path = Path(model_path).expanduser().resolve()
         self.step_backend = None
         self.puck_probe = None
         self.accelerated_contacts = None
         self.two_mallets = two_mallets
         self.stationary_opponent = two_mallets and opponent_mode == 'stationary'
+        # Two live mallets use the XML as-is; otherwise edit it first.
         if two_mallets and not self.stationary_opponent:
             self.model = mujoco.MjModel.from_xml_path(str(self.model_path))
         else:
@@ -37,19 +39,23 @@ class AirHockeyPhysics:
             root = ET.parse(self.model_path).getroot()
             world = root.find('worldbody')
             opponent = world.find("body[@name='opponent']")
+            # Strip or freeze the opponent only if the XML defines one.
             if opponent is not None:
                 actuators = root.find('actuator')
                 opponent_actuators = [a for a in actuators if a.get('joint', '').startswith('opponent_')]
+                # Stationary opponent: keep its geometry as a fixed mocap body.
                 if self.stationary_opponent:
                     by_name = {a.get('name'): a for a in opponent_actuators}
                     self.opponent_bounds = np.array([
                         [float(v) for v in by_name[f'opponent_{axis}_target'].get('ctrlrange').split()]
                         for axis in ('x', 'y')])
                     opponent.set('mocap', 'true')
+                    # Drop its joints so it no longer moves.
                     for joint in opponent.findall('joint'):
                         opponent.remove(joint)
                 else:
                     world.remove(opponent)
+                # Remove the opponent's position actuators.
                 for actuator in opponent_actuators:
                     actuators.remove(actuator)
                 # Runtime reset establishes state; keyframes contain two-player vectors.
@@ -58,9 +64,11 @@ class AirHockeyPhysics:
                     root.remove(keyframes)
             self.model = mujoco.MjModel.from_xml_string(ET.tostring(root, encoding='unicode'))
         self.data = mujoco.MjData(self.model)
+        # Read the movable opponent's target ranges from its actuators.
         if two_mallets and not self.stationary_opponent:
             self.opponent_bounds = np.array([
                 self.model.actuator(f'opponent_{axis}_target').ctrlrange for axis in ('x', 'y')])
+            # 'none' mode keeps the opponent but makes it invisible and non-colliding.
             if opponent_mode == 'none':
                 geom = self.model.geom('opponent_geom').id
                 self.model.geom_contype[geom] = self.model.geom_conaffinity[geom] = 0
@@ -68,23 +76,30 @@ class AirHockeyPhysics:
         self._bodies = ('puck', 'mallet', 'opponent') if two_mallets else ('puck', 'mallet')
         self._qpos, self._dof, self._actuator = {}, {}, {}
         self._body_ids = {}
+        # Cache joint, DOF and actuator indices for each body.
         for body in self._bodies:
             body_id = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_BODY, body)
+            # Fail fast on a model missing an expected body.
             if body_id < 0:
                 raise ValueError(f'Missing body: {body}')
             self._body_ids[body] = body_id
+            # A stationary opponent is a mocap body with no joints.
             if body == 'opponent' and self.stationary_opponent:
                 self._opponent_mocap = int(self.model.body_mocapid[body_id])
                 continue
+            # Each body has one slide joint per table axis.
             for axis in ('x', 'y'):
                 name = f'{body}_{axis}'
                 joint = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_JOINT, name)
+                # Fail fast on a missing joint.
                 if joint < 0:
                     raise ValueError(f'Missing joint: {name}')
                 self._qpos[name] = int(self.model.jnt_qposadr[joint])
                 self._dof[name] = int(self.model.jnt_dofadr[joint])
+                # Only mallets are actuated; the puck moves freely.
                 if body != 'puck':
                     actuator = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_ACTUATOR, name+'_target')
+                    # Fail fast on a missing actuator.
                     if actuator < 0:
                         raise ValueError(f'Missing actuator: {name}_target')
                     self._actuator[name+'_target'] = actuator
@@ -118,9 +133,11 @@ class AirHockeyPhysics:
         self._set_velocity("mallet_y", mallet_velocity[1])
         self.data.ctrl[self._actuator["mallet_x_target"]] = self.data.qpos[self._qpos["mallet_x"]]
         self.data.ctrl[self._actuator["mallet_y_target"]] = self.data.qpos[self._qpos["mallet_y"]]
+        # Place the opponent: mocap pose, or joint state plus matching target.
         if self.stationary_opponent:
             self.data.mocap_pos[self._opponent_mocap, :2] = opponent_position
         elif self.two_mallets:
+            # Set the opponent's joints and hold its actuator at the new position.
             for axis, position, velocity in zip(('x', 'y'), opponent_position, opponent_velocity):
                 name = f'opponent_{axis}'
                 self._set_joint(name, position)
@@ -140,34 +157,45 @@ class AirHockeyPhysics:
         ``mallet_target`` is an (x, y) position in metres. The model's actuator
         control ranges constrain the target to the configured workspace.
         """
+        # Need at least one physics step.
         if n_steps < 1:
             raise ValueError("n_steps must be at least 1")
+        # Only a movable opponent accepts targets.
         if opponent_target is not None and (not self.two_mallets or self.stationary_opponent):
             raise ValueError('Opponent target requires a movable opponent')
+        # Clip each mallet target into its actuator range.
         for body, target in (('mallet', mallet_target), ('opponent', opponent_target)):
+            # Leave this mallet's previous target in place.
             if target is None:
                 continue
+            # Reject malformed or non-finite targets.
             if np.asarray(target).shape != (2,) or not np.isfinite(target).all():
                 raise ValueError('Targets must be finite XY pairs')
+            # Write one actuator target per axis.
             for axis, value in zip(('x', 'y'), target):
                 actuator = self._actuator[f'{body}_{axis}_target']
                 lo, hi = self.model.actuator_ctrlrange[actuator]
                 self.data.ctrl[actuator] = np.clip(value, lo, hi)
+        # Plain MuJoCo stepping unless an accelerated backend is attached.
         if self.step_backend is None:
+            # Integrate the requested number of physics steps.
             for _ in range(n_steps):
                 mujoco.mj_step(self.model, self.data)
             # Refresh derived positions/velocities after integration, before observation.
             mujoco.mj_forward(self.model, self.data)
         else:
+            # Let the attached backend advance one step at a time.
             for _ in range(n_steps):
                 self.step_backend(self)
         return self.get_state()
 
     def set_puck_state(self, position, velocity=(0., 0.)) -> None:
         """Place the puck without resetting the mallets or simulation clock."""
+        # Reject malformed or non-finite puck state.
         if any(np.asarray(xy).shape != (2,) or not np.isfinite(xy).all()
                for xy in (position, velocity)):
             raise ValueError('Puck position and velocity must be finite XY pairs')
+        # Write the puck's joint position and velocity per axis.
         for axis, coordinate, speed in zip(('x', 'y'), position, velocity):
             name = f'puck_{axis}'
             self._set_joint(name, coordinate)
@@ -179,6 +207,7 @@ class AirHockeyPhysics:
     @property
     def puck_contacts(self):
         """Contact records used by puck-based reward and termination logic."""
+        # Prefer contacts reported by an accelerated backend.
         if self.accelerated_contacts is not None:
             return self.accelerated_contacts
         return self.data.contact
@@ -186,6 +215,7 @@ class AirHockeyPhysics:
     def get_state(self) -> dict[str, float]:
         """Return planar positions, velocities, and simulation time."""
         state = {"time": float(self.data.time)}
+        # Report position and velocity for every tracked body.
         for body_name, body_id in self._body_ids.items():
             state[f"{body_name}_x"] = float(self.data.xpos[body_id, 0])
             state[f"{body_name}_y"] = float(self.data.xpos[body_id, 1])
@@ -218,13 +248,16 @@ class AirHockeyPhysics:
         radius = float(self.model.geom('puck_geom').size[0])
         table = self.model.geom('table')
         low_y, high_y = table.pos[1]-table.size[1], table.pos[1]+table.size[1]
+        # Test each end's goal line for a full puck crossing.
         for side, prefix, crossed in (
             ('robot', 'rail_end_neg', puck_y + radius < low_y),
             ('opponent', 'rail_end_pos', puck_y - radius > high_y),
         ):
+            # Skip ends the puck has not fully crossed.
             if not crossed:
                 continue
             opening_min, opening_max = self.goal_puck_center_bounds(prefix)
+            # Count it only if the puck went through the goal mouth.
             if opening_min <= puck_x <= opening_max:
                 return side
         return None
@@ -238,9 +271,11 @@ class AirHockeyPhysics:
                 float(right.pos[0]-right.size[1]-right.size[0])-radius)
 
     def _set_joint(self, name: str, value: float) -> None:
+        """Set a joint position, clamped to its range."""
         joint_id = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_JOINT, name)
         lo, hi = self.model.jnt_range[joint_id]
         self.data.qpos[self._qpos[name]] = np.clip(value, lo, hi)
 
     def _set_velocity(self, name: str, value: float) -> None:
+        """Set a joint velocity."""
         self.data.qvel[self._dof[name]] = float(value)

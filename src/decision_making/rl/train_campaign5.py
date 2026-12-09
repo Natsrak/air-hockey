@@ -53,18 +53,21 @@ class Settings:
 
     @classmethod
     def smoke(cls):
+        """Return tiny budgets for a wiring check."""
         return cls(self_play_steps=16, check_every=8, bank_steps=16,
                    retry_steps=8, defense_steps=16, gate_rallies=4,
                    retention_rallies=4, feeds_per_suite=4)
 
 
 def checkpoint(path):
+    """Record a checkpoint's path and hash."""
     return dict(path=str(path), sha256=checksum(path))
 
 
 def restore(record, device):
+    """Load a recorded checkpoint as a frozen agent after checking its hash."""
     path = Path(record['path'])
-    if checksum(path) != record['sha256']:
+    if checksum(path) != record['sha256']:  # file changed since it was recorded
         raise ValueError(f'Checkpoint changed: {path}')
     agent, config = load_agent(path, device=device)
     agent.network.requires_grad_(False)
@@ -73,23 +76,26 @@ def restore(record, device):
 
 def rally_schedule(start, count):
     """Mirror both ends for each seed, alternating who serves in each pair."""
-    if count <= 0 or count % 2:
+    if count <= 0 or count % 2:  # each seed is played from both ends
         raise ValueError('Rally suites require a positive even count')
+    # One seed per mirrored pair of rallies.
     for index in range(count // 2):
-        for far in (False, True):
+        for far in (False, True):  # learner at the near end, then the far end
             yield start + index, dict(learner_far=far, serve_far=far ^ bool(index % 2))
 
 
 def match(candidate, frozen, seed, count):
+    """Play a mirrored rally suite of the candidate against a frozen opponent and count goals."""
     agent, config = candidate
     env = Campaign5SelfPlayEnv(agent, config, *frozen)
     results = Counter()
     try:
+        # Play each scheduled rally to its end.
         for rally_seed, options in rally_schedule(seed, count):
             obs, _ = env.reset(seed=rally_seed, options=options)
-            while True:
+            while True:  # step until the rally ends
                 obs, _, terminated, truncated, info = env.step(agent.predict(obs))
-                if terminated or truncated:
+                if terminated or truncated:  # record the outcome
                     results[info['outcome']] += 1
                     break
     finally:
@@ -100,11 +106,13 @@ def match(candidate, frozen, seed, count):
 
 
 def feed_metrics(candidate, seed, count, *, banks, specialist=False):
+    """Count saves on held-out bank or direct feeds, broken down by speed and angle."""
     agent, config = candidate
     env = Campaign5FeedEnv(config, specialist=specialist, play_out=True, training_feeds=False)
     by_type = {kind: Counter() for kind in (('left_bank', 'right_bank') if banks else ('direct',))}
     by_angle = {kind: {} for kind in by_type}
     try:
+        # One seeded feed each, alternating rails for bank suites.
         for index in range(count):
             kind = ('left_bank' if index % 2 == 0 else 'right_bank') if banks else 'direct'
             obs, info = env.reset(seed=seed + index, options={'shot_type': kind})
@@ -112,9 +120,9 @@ def feed_metrics(candidate, seed, count, *, banks, specialist=False):
                     'medium' if info['shot']['launch_speed'] < 3. else 'fast')
             angle = abs(info['shot']['launch_angle_deg'])
             angle_band = 'below_35_deg' if angle < 35 else '35_to_60_deg' if angle < 60 else '60_deg_and_up'
-            while True:
+            while True:  # play the feed out
                 obs, _, terminated, truncated, info = env.step(agent.predict(obs))
-                if terminated or truncated:
+                if terminated or truncated:  # feed finished
                     break
             row = by_type[kind]
             row['feeds'] += 1
@@ -135,6 +143,7 @@ def feed_metrics(candidate, seed, count, *, banks, specialist=False):
 
 
 def self_play_pass(reports, settings):
+    """Return whether both the screening and confirmation matches cleared their margins."""
     return (len(reports) == 2 and reports[0]['net_goals'] >= settings.screen_margin
             and reports[1]['net_goals'] >= settings.confirm_margin)
 
@@ -144,9 +153,10 @@ def train_phase(root, initial, opponent, *, phase, seed, settings, device, smoke
     """Complete and record a single phase. Interrupted phases restart from their source."""
     root.mkdir(parents=True, exist_ok=True)
     output = root / 'result.json'
+    # A finished phase is reused if its inputs match and its checkpoint is intact.
     if output.exists():
         result = read(output)
-        if (result['initial'], result['opponent'], result['phase'], result['seed']) != (
+        if (result['initial'], result['opponent'], result['phase'], result['seed']) != (  # inputs changed
                 initial, opponent, phase, seed):
             raise ValueError(f'Phase inputs changed: {output}')
         restore(result['checkpoint'], device)
@@ -155,7 +165,7 @@ def train_phase(root, initial, opponent, *, phase, seed, settings, device, smoke
     base, source_config = restore(initial, device)
     config = deepcopy(source_config)
     config['seed'] = seed
-    if smoke:
+    if smoke:  # tiny PPO batches for smoke runs
         config['ppo'].update(rollout_steps=8, batch_size=4, update_epochs=1)
     budgets = {
         'self_play': (0, settings.self_play_steps),
@@ -167,12 +177,13 @@ def train_phase(root, initial, opponent, *, phase, seed, settings, device, smoke
     limits = budgets[phase]
     serial_batch = config['ppo']['rollout_steps']
     bank_batch = settings.bank_batch_steps or serial_batch
-    if phase == 'defense':
+    if phase == 'defense':  # defense drill keeps the checkpoint's rollout size
         bank_batch = serial_batch
     bank_workers = settings.simulators if phase == 'defense' else settings.bank_workers
     torch.manual_seed(seed)
     agent = PPOAgent(8, 2, config, device=device)
     agent.network.actor.load_state_dict(base.network.actor.state_dict())
+    # Grow the buffer when a feed phase uses larger batches.
     if limits[0] and bank_batch > agent.buffer.capacity:
         # Keep the checkpoint's regular rollout size for subsequent self-play.
         agent.buffer = RolloutBuffer(bank_batch)
@@ -186,39 +197,44 @@ def train_phase(root, initial, opponent, *, phase, seed, settings, device, smoke
         rollouts = {}
         batches = {}
         make_kernel = None
-        if settings.physics_backend == 'mjx':
+        if settings.physics_backend == 'mjx':  # GPU/CPU batched MuJoCo kernels
             from decision_making.physics.mjx_physics import MjxKernels
             make_kernel = MjxKernels(settings.physics_device)
+        # Feed phases: batched MJX tables, worker processes, or one serial table.
         if limits[0]:
             factory = partial(Campaign5FeedEnv, config, specialist=phase == 'defense')
-            if make_kernel is not None:
+            if make_kernel is not None:  # pick the rollout backend
                 batches[0] = TableRollouts(factory, bank_workers, seed, make_kernel=make_kernel)
             elif bank_workers > 1:
                 batches[0] = RolloutWorkers(config, bank_workers,
                                             env_factory=partial(Campaign5FeedEnv, specialist=phase == 'defense'))
             else:
                 envs[0] = factory()
-            if 0 in batches:
+            if 0 in batches:  # close batched rollouts on exit
                 stack.callback(batches[0].close)
+        # Self-play against the frozen opponent: batched tables or one serial table.
         if limits[1]:
             factory = partial(Campaign5SelfPlayEnv, agent, config, *restore(opponent, device),
                               varied_starts=True)
-            if make_kernel is not None or settings.simulators > 1:
+            if make_kernel is not None or settings.simulators > 1:  # batched tables
                 batches[1] = TableRollouts(factory, settings.simulators, seed + 1, make_kernel=make_kernel)
                 stack.callback(batches[1].close)
             else:
                 envs[1] = factory()
+        # Reset each serial environment and start its rollout state.
         for key, env in envs.items():
             stack.callback(env.close)
             obs, _ = env.reset(seed=seed + key)
             rollouts[key] = obs, 0., 0
 
+        # Collect and update until the phase budget is spent or the self-play gate passes.
         while tuple(counts) != limits:
             key = int(phase == 'self_play')
             stride = min(bank_batch if key == 0 else serial_batch, limits[key] - counts[key])
-            if phase == 'self_play':
+            if phase == 'self_play':  # stop each rollout at the next gate check
                 stride = min(stride, settings.check_every - counts[key] % settings.check_every)
             collection_start = perf_counter() if batch_observer else None
+            # Batched rollouts collect themselves; serial ones carry state between calls.
             if key in batches:
                 finished = batches[key].collect(agent, stride)
             else:
@@ -227,17 +243,18 @@ def train_phase(root, initial, opponent, *, phase, seed, settings, device, smoke
             outcomes.update(row['outcome'] for row in finished)
             optimization_start = perf_counter() if batch_observer else None
             agent.update()
-            if batch_observer:
+            if batch_observer:  # report collection and optimization time
                 batch_observer(stride, optimization_start - collection_start,
                                perf_counter() - optimization_start)
             counts[key] += stride
             updates += 1
             steps = sum(counts)
+            # Run the promotion gate every check interval and at the end.
             if probe and (steps % settings.check_every == 0 or tuple(counts) == limits):
                 report = probe((agent, config), steps)
                 evaluations.append(report)
                 print(f'{root.name} at {steps} steps: {report}', flush=True)
-                if self_play_pass(report['tests'], settings):
+                if self_play_pass(report['tests'], settings):  # stop early once the gate passes
                     break
 
     training_physics = dict(backend=settings.physics_backend,
@@ -248,7 +265,7 @@ def train_phase(root, initial, opponent, *, phase, seed, settings, device, smoke
     result = dict(phase=phase, seed=seed, initial=initial, opponent=opponent,
                   steps=dict(feed=counts[0], match=counts[1]), outcomes=outcomes,
                   checkpoint=checkpoint(path), evaluations=evaluations, physics=training_physics)
-    if phase in ('banks', 'retry', 'short_retry'):
+    if phase in ('banks', 'retry', 'short_retry'):  # record bank rollout layout
         result['bank_rollout'] = dict(workers=bank_workers, batch_steps=bank_batch)
     write(output, result)
     print(f'{phase}: saved {path} after {sum(counts)} learner steps', flush=True)
@@ -256,10 +273,12 @@ def train_phase(root, initial, opponent, *, phase, seed, settings, device, smoke
 
 
 def evaluate_promotion(root, pre, post, frozen, seed, settings, device):
+    """Promote the post-bank checkpoint only if it beats the frozen opponent by the bank margin."""
     path = root / 'promotion.json'
+    # Reuse a recorded decision if its inputs match.
     if path.exists():
         report = read(path)
-        if (report['pre'], report['post'], report['opponent']) != (pre, post, frozen):
+        if (report['pre'], report['post'], report['opponent']) != (pre, post, frozen):  # inputs changed
             raise ValueError(f'Promotion inputs changed: {path}')
         return report
     opponent = restore(frozen, device)
@@ -273,9 +292,11 @@ def evaluate_promotion(root, pre, post, frozen, seed, settings, device):
 
 
 def write_benchmark(path, candidate, starter, settings, device, seed):
+    """Record a retention match of the candidate against the original starter."""
+    # Reuse a recorded benchmark if its inputs match.
     if path.exists():
         report = read(path)
-        if (report['candidate'], report['opponent']) != (candidate, starter):
+        if (report['candidate'], report['opponent']) != (candidate, starter):  # inputs changed
             raise ValueError(f'Benchmark inputs changed: {path}')
         return report
     report = dict(candidate=candidate, opponent=starter,
@@ -286,6 +307,7 @@ def write_benchmark(path, candidate, starter, settings, device, seed):
 
 
 def run_cycle(root, starter, settings, device, smoke, seed):
+    """Alternate self-play and bank training, promoting the frozen opponent after each passing cycle."""
     current = starter
     cycles = []
     progress = root / 'progress.json'
@@ -295,17 +317,19 @@ def run_cycle(root, starter, settings, device, smoke, seed):
                     benchmark_seed)
     number = 1
     restart = 0
+    # Run cycles until a gate fails (or forever, restarting, if restart_on_failure).
     for attempt in count(1):
         folder = root / f'cycle-{number:02d}'
-        if restart:
+        if restart:  # restarts get their own subfolder
             folder /= f'restart-{restart:02d}'
         offset = seed + attempt * 100_000
         frozen = restore(current, device)
 
         def probe(candidate, steps):
+            """Screen against the frozen opponent, then confirm on fresh seeds if screening passes."""
             screen = match(candidate, frozen, offset + 1000, settings.gate_rallies)
             tests = [screen]
-            if screen['net_goals'] >= settings.screen_margin:
+            if screen['net_goals'] >= settings.screen_margin:  # confirm only after a passing screen
                 tests.append(match(candidate, frozen, offset + 2000 + steps // settings.check_every * 100,
                                    settings.gate_rallies))
             return dict(steps=steps, tests=tests)
@@ -314,11 +338,12 @@ def run_cycle(root, starter, settings, device, smoke, seed):
                                 seed=offset, settings=settings, device=device, smoke=smoke, probe=probe)
         cycle = dict(cycle=number, frozen=current, self_play=self_play, attempts=[])
         cycles.append(cycle)
+        # Self-play never cleared the gate: stop, or restart from the current opponent.
         if not self_play_pass(self_play['evaluations'][-1]['tests'], settings):
             stop_reason = 'self_play_gate'
             cycle['stop_reason'] = stop_reason
             write(folder / 'result.json', cycle)
-            if settings.restart_on_failure:
+            if settings.restart_on_failure:  # retry with a fresh seed
                 restart += 1
                 print(f'Cycle {number}: self-play gate failed; restarting from {current["path"]}', flush=True)
                 continue
@@ -326,6 +351,7 @@ def run_cycle(root, starter, settings, device, smoke, seed):
 
         pre = self_play['checkpoint']
         cycle['rollback'] = pre
+        # Try bank training, then shorter retries, each from the self-play checkpoint.
         for index, phase in enumerate(('banks', 'retry', 'short_retry')):
             attempt_root = folder / phase
             attempt_seed = offset + (index + 1) * 10_000
@@ -334,19 +360,21 @@ def run_cycle(root, starter, settings, device, smoke, seed):
             result = evaluate_promotion(attempt_root, pre, bank['checkpoint'], current,
                                         offset + 11_000, settings, device)
             cycle['attempts'].append(result)
+            # Promote: the new checkpoint becomes the next frozen opponent.
             if result['promoted']:
                 current = result['post']
                 cycle['promoted'] = current
-                if number >= published_cycle:
+                if number >= published_cycle:  # never roll back published progress
                     write(progress, dict(cycle=number, accepted=current))
                 cycle['benchmark'] = write_benchmark(folder / 'benchmark.json', current, starter,
                                                      settings, device, benchmark_seed)
                 break
+        # No bank attempt was promoted: stop, or restart the cycle.
         if 'promoted' not in cycle:
             stop_reason = 'bank_promotion'
             cycle['stop_reason'] = stop_reason
             write(folder / 'result.json', cycle)
-            if settings.restart_on_failure:
+            if settings.restart_on_failure:  # retry with a fresh seed
                 restart += 1
                 print(f'Cycle {number}: bank promotion failed; restarting from {current["path"]}', flush=True)
                 continue
@@ -358,9 +386,11 @@ def run_cycle(root, starter, settings, device, smoke, seed):
 
 
 def run_defense(root, starter, settings, device, smoke, seed):
+    """Train the defense specialist and compare it with the starter on held-out feeds."""
     phase = train_phase(root / 'defense', starter, None, phase='defense', seed=seed,
                         settings=settings, device=device, smoke=smoke)
     comparison = {}
+    # Score the starter and the specialist on the same bank and direct feeds.
     for label, record in (('baseline', starter), ('specialist', phase['checkpoint'])):
         candidate = restore(record, device)
         comparison[label] = dict(checkpoint=record,
@@ -372,6 +402,7 @@ def run_defense(root, starter, settings, device, smoke, seed):
 
 
 def main(argv=None):
+    """Validate options, freeze the starter checkpoint and run the cycle or defense drill once."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('stage', choices=('cycle', 'defense'))
     parser.add_argument('--starter', type=Path, default=STARTER, help='trusted local XY checkpoint')
@@ -395,6 +426,7 @@ def main(argv=None):
     parser.add_argument('--bank-workers', type=int, help='override the main cycle bank table count')
     parser.add_argument('--bank-batch-steps', type=int, help='total bank actions per PPO rollout')
     args = parser.parse_args(argv)
+    # Reject inconsistent command-line options.
     if args.seed < 0:
         parser.error('--seed must be nonnegative')
     if args.self_play_steps is not None and (args.self_play_steps < 1 or args.stage != 'cycle'):
@@ -402,10 +434,12 @@ def main(argv=None):
     if args.restart_on_failure and (args.stage != 'cycle' or args.smoke):
         parser.error('--restart-on-failure requires a full cycle run')
     margins = args.screen_margin, args.confirm_margin, args.bank_margin
+    # Margins must be reachable within one gate suite and only override the main cycle.
     if not all(1 <= margin <= Settings().gate_rallies for margin in margins):
         parser.error('screening, confirmation, and bank margins must be between 1 and 80')
     if args.stage != 'cycle' and margins != (SCREEN_MARGIN, CONFIRM_MARGIN, BANK_MARGIN):
         parser.error('margin overrides apply only to the main cycle')
+    # Simulator, bank rollout and physics options must be consistent.
     if (args.simulators < 1 or (args.bank_workers is not None and args.bank_workers < 1)
             or (args.bank_batch_steps is not None and args.bank_batch_steps < 1)):
         parser.error('simulator counts and bank batch steps must be positive')
@@ -414,6 +448,7 @@ def main(argv=None):
     if args.physics_backend == 'cpu' and args.physics_device is not None:
         parser.error('--physics-device requires --physics-backend mjx')
     physics_device = args.physics_device or 'gpu'
+    # Fail fast if the MJX device is unavailable.
     if args.physics_backend == 'mjx':
         from decision_making.physics.mjx_physics import MjxKernels
         try:
@@ -424,7 +459,7 @@ def main(argv=None):
     torch.use_deterministic_algorithms(True)
     device = str(validate_device(args.device))
     defaults = Settings.smoke() if args.smoke else Settings()
-    if args.stage == 'defense' and not args.smoke:
+    if args.stage == 'defense' and not args.smoke:  # match recorded defense manifests
         # These cycle-only fields were recorded in existing defense manifests.
         defaults = replace(defaults, self_play_steps=2_097_152, gate_rallies=30)
     settings = replace(defaults, self_play_steps=args.self_play_steps or defaults.self_play_steps,
@@ -435,7 +470,7 @@ def main(argv=None):
                        bank_batch_steps=args.bank_batch_steps, simulators=args.simulators,
                        physics_backend=args.physics_backend, physics_device=physics_device)
     source = checkpoint(args.starter.expanduser().resolve())
-    if Path(source['path']) == STARTER and source['sha256'] != STARTER_SHA256:
+    if Path(source['path']) == STARTER and source['sha256'] != STARTER_SHA256:  # bundled starter must be unchanged
         parser.error('Campaign 4 task 533 checksum changed')
     root = args.output.expanduser().resolve()
     root.mkdir(parents=True, exist_ok=True)
@@ -446,41 +481,44 @@ def main(argv=None):
             parser.error(f'Another process is using {root}')
         manifest = root / 'manifest.json'
         recorded_settings = asdict(settings)
+        # Drop default-valued newer options so older run manifests still match.
         if not args.restart_on_failure:
             del recorded_settings['restart_on_failure']
         if margins[:2] == (SCREEN_MARGIN, CONFIRM_MARGIN):
             # Default-margin run manifests predate these two options.
             del recorded_settings['screen_margin'], recorded_settings['confirm_margin']
-        if args.bank_margin == BANK_MARGIN:
+        if args.bank_margin == BANK_MARGIN:  # default bank margin
             del recorded_settings['bank_margin']
-        if settings.bank_workers == 1 and args.bank_batch_steps is None:
+        if settings.bank_workers == 1 and args.bank_batch_steps is None:  # default bank rollout
             del recorded_settings['bank_workers'], recorded_settings['bank_batch_steps']
-        if args.simulators == 1:
+        if args.simulators == 1:  # default simulator count
             del recorded_settings['simulators']
-        if args.physics_backend == 'cpu':
+        if args.physics_backend == 'cpu':  # default physics backend
             del recorded_settings['physics_backend'], recorded_settings['physics_device']
         identity = dict(version=9 if args.stage == 'cycle' else 8,
                         stage=args.stage, source=source, seed=args.seed, smoke=args.smoke,
                         device=device, settings=recorded_settings)
-        if manifest.exists() and read(manifest) != identity:
+        if manifest.exists() and read(manifest) != identity:  # refuse to mix runs
             parser.error('Output directory belongs to a different run')
         frozen_path = root / 'starter.pt'
+        # First run: copy the starter into the run folder atomically, then write the manifest.
         if not manifest.exists():
             temporary = root / 'starter.pt.tmp'
             shutil.copyfile(source['path'], temporary)
-            if checksum(temporary) != source['sha256']:
+            if checksum(temporary) != source['sha256']:  # source changed mid-copy
                 raise ValueError('Source checkpoint changed while freezing it')
             temporary.replace(frozen_path)
             write(manifest, identity)
         starter = dict(path=str(frozen_path), sha256=source['sha256'])
-        if checksum(frozen_path) != starter['sha256']:
+        if checksum(frozen_path) != starter['sha256']:  # frozen copy must be intact
             raise ValueError('Frozen starter checkpoint changed')
         summary = root / 'summary.json'
-        if not summary.exists():
+        if not summary.exists():  # skip if the run already finished
             run = run_cycle if args.stage == 'cycle' else run_defense
             write(summary, run(root, starter, settings, device, args.smoke, args.seed))
         print(f'{args.stage}: {summary}', flush=True)
 
 
+# Run as a script.
 if __name__ == '__main__':
     main()

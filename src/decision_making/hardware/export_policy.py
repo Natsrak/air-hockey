@@ -9,6 +9,7 @@ import numpy as np
 
 
 def export(checkpoint_path, output_path):
+    """Convert a PPO checkpoint's actor to a NumPy .npz and verify output parity."""
     import torch
     from decision_making.rl.networks import ActorCritic
     from decision_making.rl.train_ppo import make_env, _resolve_config
@@ -28,6 +29,7 @@ def export(checkpoint_path, output_path):
                    and kw['defense_mode'] == 'learned')
     supported = xy_goal or patricks_xy or (version in (3, 5, 6)
                             and environment in ('interception_1d', 'interception_2d', 'return_2d', 'match_2d'))
+    # Only single-shot or goal-aware XY environments can be exported
     if (checkpoint.get('format_version') != 1 or not supported or kw.get('continuous', False)
             or any(kw.get('initial_recovery_seconds', [0, 0]))):
         raise ValueError('Unsupported checkpoint for single-shot policy export or goal-aware XY export')
@@ -35,6 +37,7 @@ def export(checkpoint_path, output_path):
     try:
         action_size = env.action_space.shape[0]
         observation_size = env.observation_space.shape[0]
+        # Environment sizes must match a supported hardware schema
         if (observation_size not in (8, 12, 16) or env.action_space.shape != (action_size,)
                 or (xy_goal and (observation_size, action_size) != (12, 2))
                 or (patricks_xy and (observation_size, action_size) != (8, 2))):
@@ -52,12 +55,13 @@ def export(checkpoint_path, output_path):
                     hidden_sizes=config['network']['hidden_sizes'],
                     defense_y=getattr(env, 'defense_y', .207645), episode_seconds=env.episode_seconds,
                     control_period=env.dt*env.frame_skip, **vars(env.limits))
-        if patricks_xy:
+        if patricks_xy:  # record the original training environment
             meta.update(training_environment=environment, defense_mode=kw['defense_mode'])
-        if checkpoint.get('transfer_provenance') is not None:
+        if checkpoint.get('transfer_provenance') is not None:  # fine-tuned from another policy
             meta['initialization_provenance'] = checkpoint['transfer_provenance']
-        if config['interface_version'] == 6:
+        if config['interface_version'] == 6:  # timed actions need their range
             meta['arrival_time_range_s'] = env.arrival_time_range_s
+        # 2D policies record the Y range and contact radius
         if action_size >= 2:
             meta.update(y_min=float(env.bounds[1, 0]), y_max=float(env.bounds[1, 1]),
                         contact_radius=float(getattr(env, 'contact_radius', .066)))
@@ -65,16 +69,19 @@ def export(checkpoint_path, output_path):
         network = ActorCritic(observation_size, action_size, tuple(meta['hidden_sizes']))
         network.load_state_dict(checkpoint['agent']['network'])
         network.eval()
+        # Record parity-test observations from 10 seeded episodes
         for seed in range(10):
             obs, _ = env.reset(seed=seed)
+            # Up to 150 policy steps per episode
             for _ in range(150):
                 observations.append(obs)
                 with torch.no_grad():
                     action = torch.tanh(network.actor(torch.tensor(obs))).numpy()
                 obs, _, done, truncated, _ = env.step(action)
-                if done or truncated:
+                if done or truncated:  # episode over
                     break
         arrays = {'metadata': np.array(json.dumps(meta))}
+        # Linear layers sit at every other index (activations between)
         for i, layer in enumerate(network.actor[::2]):
             arrays['w'+str(i)] = layer.weight.detach().numpy()
             arrays['b'+str(i)] = layer.bias.detach().numpy()
@@ -95,7 +102,7 @@ def export(checkpoint_path, output_path):
             actual = np.array([policy.predict(obs) for obs in observations]).reshape(-1, action_size)
             mean_inference_ms = (time.perf_counter()-inference_started)*1000/len(observations)
             error = float(np.max(np.abs(actual-expected)))
-            if error > 2e-6:
+            if error > 2e-6:  # NumPy must reproduce PyTorch's actions
                 raise ValueError('NumPy/PyTorch mismatch: '+str(error))
             output = Path(output_path)
             output.parent.mkdir(parents=True, exist_ok=True)
@@ -108,6 +115,7 @@ def export(checkpoint_path, output_path):
 
 
 def main():
+    """Export a checkpoint from the command line and print the summary."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('checkpoint', type=Path)
     parser.add_argument('output', type=Path)
@@ -115,5 +123,5 @@ def main():
     print(json.dumps(export(args.checkpoint, args.output), indent=2))
 
 
-if __name__ == '__main__':
+if __name__ == '__main__':  # run as a script
     main()

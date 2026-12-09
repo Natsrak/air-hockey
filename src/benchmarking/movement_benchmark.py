@@ -51,39 +51,45 @@ K4 measurement procedure
 
 
 def offsets_from(readings):
-    if len(readings) == 2:
+    """Signed (dx, dy) mm from either "dx dy" or the four caliper gaps "L R N F"."""
+    if len(readings) == 2:  # offsets entered directly
         return readings[0], readings[1]
     left, right, near, far = readings
     return (right - left) / 2, (far - near) / 2
 
 
 def target_state(client, reference, target):
+    """Checked Pico STATE, failing unless its position is within 0.1 mm of target."""
     state = checked_state(client, reference)
+    # The Pico's own position must match the commanded target.
     if any(abs(state[axis + '_mm'] - value) > POSITION_TOLERANCE_MM for axis, value in zip('xy', target)):
         raise RuntimeError('Pico did not reach the commanded target {}: {}'.format(target, state))
     return state
 
 
 def run_route(client, settings, points, reference, repetitions, writer, arrival, panel=False):
+    """Drive the square route, asking for the measured offset at each stop; (rows, completed)."""
     timeout = settings['park_timeout_s']
     rows = []
     stops = repetitions * (len(ROUTE) - 1)
+    # Each repetition walks the whole route, one MOVE per leg.
     for repetition in range(1, repetitions + 1):
         for start, end in zip(ROUTE, ROUTE[1:]):
             target = points[end]
-            if panel:
+            if panel:  # touchscreen shows "moving"
                 panel_event('benchmark_phase', phase='moving')
             try:
                 accepted, timing = collect_move(client, target, timeout, arrival=arrival)
                 state = target_state(client, reference, target)
             except (Exception, KeyboardInterrupt):
+                # Stop the gantry before propagating any failure.
                 try:
                     client.stop(confirm=True)
                 except Exception as error:
                     print('Could not confirm STOP: {}'.format(error), file=sys.stderr)
                 raise
             label = 'r{} {}->{}'.format(repetition, start, end)
-            if panel:
+            if panel:  # ask on the touchscreen, else in the terminal
                 # The touchscreen asks for the four caliper gaps; Done sends quit.
                 panel_event('benchmark_prompt', mode='xy', labels=['L', 'R', 'N', 'F'], done='Done',
                             title='Stop {}/{} at {}'.format(len(rows) + 1, stops, end),
@@ -92,7 +98,7 @@ def run_route(client, settings, points, reference, repetitions, writer, arrival,
             else:
                 readings = read_numbers('{} target {} ({:g}, {:g}) mm. Enter L R N F or dx dy (or quit): '.format(
                     label, end, target[0], target[1]), (2, 4))
-            if readings is None:
+            if readings is None:  # operator quit: run incomplete
                 return rows, False
             dx, dy = offsets_from(readings)
             planned = (timing or {}).get('planned_arrival_us')
@@ -107,35 +113,39 @@ def run_route(client, settings, points, reference, repetitions, writer, arrival,
 
 
 def stats(values):
+    """Mean, max absolute and sample std dev (mm) of a list of offsets."""
     return dict(mean_mm=statistics.mean(values), max_abs_mm=max(map(abs, values)),
                 std_mm=statistics.stdev(values) if len(values) > 1 else None)
 
 
 def summarize(rows, complete, repetitions):
-    if not rows:
+    """Aggregate stop offsets, per-corner repeatability and arrival timing; grade K4."""
+    if not rows:  # no stops measured
         return dict(count=0), 'invalid' if not complete else 'fail'
     result = dict(count=len(rows), complete=complete, repetitions_planned=repetitions,
                   x=stats([r['offset_x_mm'] for r in rows]), y=stats([r['offset_y_mm'] for r in rows]),
                   radial=stats([r['radial_mm'] for r in rows]),
                   over_20_mm=sum(r['radial_mm'] > LIMIT_MM for r in rows))
     spread = {}
+    # Repeatability: offset spread of all stops at each corner.
     for corner in 'ABCD':
         stops = [r for r in rows if r['move'].endswith(corner)]
-        if len(stops) > 1:
+        if len(stops) > 1:  # std dev needs two stops
             spread[corner] = dict(count=len(stops),
                                   std_x_mm=statistics.stdev(r['offset_x_mm'] for r in stops),
                                   std_y_mm=statistics.stdev(r['offset_y_mm'] for r in stops))
     result['spread_by_corner'] = spread
     timing = [r['arrival_error_us'] for r in rows if r['arrival_error_us'] is not None]
-    if timing:
+    if timing:  # only with arrival-timing firmware
         result['arrival_error_us'] = dict(min=min(timing), max=max(timing))
-    if not complete:
+    if not complete:  # stopped early: not gradable
         return result, 'invalid'
     return result, 'pass' if result['over_20_mm'] == 0 else 'fail'
 
 
 def headline(result):
-    if not result.get('count'):
+    """One-line K4 result summary for the run record."""
+    if not result.get('count'):  # nothing measured
         return 'no stops measured'
     return '{} stops; radial mean {:.2f} max {:.2f} mm; |x| max {:.2f}, |y| max {:.2f} mm; {} over 20 mm'.format(
         result['count'], result['radial']['mean_mm'], result['radial']['max_abs_mm'], result['x']['max_abs_mm'],
@@ -143,6 +153,7 @@ def headline(result):
 
 
 def read_rows(path):
+    """Read a saved K4 CSV, converting offsets and targets to floats."""
     with Path(path).open(newline='') as stream:
         return [dict(row, offset_x_mm=float(row['offset_x_mm']), offset_y_mm=float(row['offset_y_mm']),
                      target_x_mm=float(row['target_x_mm']), target_y_mm=float(row['target_y_mm']))
@@ -153,12 +164,12 @@ def plot(directory):
     """Targets with each stop's error vector (scaled up so millimeters are visible)."""
     plt = pyplot()
     paths = sorted(Path(directory).glob('movement_square*.csv'))
-    if plt is None or not paths:
+    if plt is None or not paths:  # no matplotlib or no data
         return None
     rows = read_rows(paths[-1])
     figure, (route, errors) = plt.subplots(1, 2, figsize=(10, 4.6))
     scale = 5
-    for row in rows:
+    for row in rows:  # target mark plus scaled error arrow per stop
         route.plot(row['target_x_mm'], row['target_y_mm'], 'k+')
         route.arrow(row['target_x_mm'], row['target_y_mm'], row['offset_x_mm'] * scale,
                     row['offset_y_mm'] * scale, color='C3', width=.6, length_includes_head=True)
@@ -184,6 +195,7 @@ def plot(directory):
 
 
 def main():
+    """Run K4: set the reference, drive the route, record offsets, grade and plot."""
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--port', default='auto', help='Pico serial device path, or auto')
     parser.add_argument('--mode', choices=('homed', 'set-pos'), default='homed')
@@ -196,7 +208,7 @@ def main():
     parser.add_argument('--panel', action='store_true', help=argparse.SUPPRESS)  # touchscreen prompts
     add_run_arguments(parser)
     args = parser.parse_args()
-    if args.repetitions < 1:
+    if args.repetitions < 1:  # need at least one lap
         parser.error('--repetitions must be at least 1')
     print(PROCEDURE)
     try:
@@ -206,18 +218,20 @@ def main():
             # the gantry's normal safety configuration.
             config, workspace, home = preflight(client, settings)
             arrival = config.get('move_arrival_result') is True
+            # Homed runs default corner A; set-pos asks where the mallet sits.
             if args.mode == 'homed':
                 origin = tuple(args.origin) if args.origin else DEFAULT_ORIGIN
             else:
                 origin = tuple(args.origin) if args.origin else read_pair(
                     'Place the mallet at A. Enter its table x y in mm (or quit): ')
-                if origin is None:
+                if origin is None:  # operator quit
                     return 0
             points = square(origin, workspace, args.side_mm)
             directory = open_run(args, 'k4', mode=args.mode, pico_config=config, workspace=workspace,
                                  targets_mm=points, repetitions=args.repetitions)
+            # Home on the switches and park at A, or declare A with SET_POS.
             if args.mode == 'homed':
-                if args.panel:
+                if args.panel:  # confirm on the touchscreen, else the terminal
                     panel_event('benchmark_prompt', mode='continue', title='Home the gantry', button='Home',
                                 detail='Motor power ON. Clear the table, then tap Home.')
                     input()
@@ -253,5 +267,5 @@ def main():
         return 1
 
 
-if __name__ == '__main__':
+if __name__ == '__main__':  # run as a script
     sys.exit(main())

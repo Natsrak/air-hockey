@@ -49,38 +49,45 @@ static bool lineOverflow = false;
 
 // ---------- output
 
+// Write one JSON line to USB serial.
 static void send(JsonDocument &d) {
   serializeJson(d, Serial);
   Serial.println();
 }
 
+// Send a status reply; id and reason are optional.
 static void reply(long id, const char *status, const char *reason = nullptr) {
   JsonDocument d;
-  if (id >= 0) d["id"] = id;
+  if (id >= 0) d["id"] = id;  // unsolicited messages carry no id
   d["status"] = status;
   if (reason) d["reason"] = reason;
   send(d);
 }
 
+// Round to 2 / 4 decimals for compact JSON numbers.
 static float round2(float v) { return roundf(v * 100) / 100; }
 static float round4(float v) { return roundf(v * 10000) / 10000; }
 
 // ---------- trajectory bookkeeping
 
+// Trajectory core 1 is following at time now.
 static const Trajectory &effective(uint64_t now) {
   return now >= submitted.startUs ? submitted : running;
 }
 
+// Commanded position and velocity of tr at Pico time us.
 static void stateAt(const Trajectory &tr, uint64_t us, Vec2 *p, Vec2 *v) {
   float t = us > tr.startUs ? (us - tr.startUs) * 1e-6f : 0;
   tr.eval(t, p, v);
 }
 
+// True while HOME or limit recovery is queued or running.
 static bool homeBusy() {
   auto h=motionHomeSnapshot();
   return limitRecoveryPending || homeCommandPending || h.status==HomeStatus::Queued || h.status==HomeStatus::Running;
 }
 
+// True while homing, or until the submitted trajectory has finished braking.
 static bool moving(uint64_t now) {
   if (homeBusy()) return true;
   if (now < submitted.startUs) return true;  // something is about to start
@@ -91,6 +98,7 @@ static bool moving(uint64_t now) {
 static uint64_t handoff(Vec2 *p, Vec2 *v) {
   uint64_t now = time_us_64();
   uint64_t start;
+  // Replace a not-yet-started submission, else start LEAD_SEGS segments from now
   if (submitted.startUs > now + SEG_US) {
     // Last submission hasn't started: replace it, keeping its start time
     start = submitted.startUs;
@@ -106,14 +114,16 @@ static uint64_t handoff(Vec2 *p, Vec2 *v) {
 static long measuredId = -1;
 static uint64_t measuredRx, measuredPlan, measuredRequest, nextArrivalPollUs;
 
+// Benchmark: send the ARRIVAL report for the measured MOVE, once.
 static void reportArrival(const char *outcome, uint64_t observed = 0) {
-  if (measuredId < 0) return;
+  if (measuredId < 0) return;  // nothing being measured
   JsonDocument report;
   report["id"] = measuredId;
   report["status"] = "ARRIVAL";
   report["outcome"] = outcome;
   report["rx_us"] = measuredRx;
   report["planned_arrival_us"] = measuredPlan;
+  // Optional fields: requested deadline and observed arrival
   if (measuredRequest) report["requested_arrival_us"] = measuredRequest;
   if (observed) report["observed_arrival_us"] = observed;
   report["faults"] = motionFaults();
@@ -121,6 +131,7 @@ static void reportArrival(const char *outcome, uint64_t observed = 0) {
   send(report);
 }
 
+// Benchmark: report core 1's arrival result if it is for the measured MOVE.
 static void readArrival() {
   MotionArrival result;
   if (measuredId >= 0 && motionTakeArrival(result) && result.id == measuredId)
@@ -128,6 +139,7 @@ static void readArrival() {
 }
 #endif
 
+// Hand tr to core 1 at start, preempting the MOVE in progress.
 static void commit(Trajectory &tr, uint64_t start, long id, long arrivalId = -1,
                    const char *previousOutcome = "preempted") {
   #ifdef COREXY_BENCH_MOTION_TIMING
@@ -137,7 +149,7 @@ static void commit(Trajectory &tr, uint64_t start, long id, long arrivalId = -1,
   (void)previousOutcome;
   #endif
   tr.startUs = start;
-  if (moveId >= 0) reply(moveId, "PREEMPTED");
+  if (moveId >= 0) reply(moveId, "PREEMPTED");  // previous MOVE never finished
   submitted = tr;
   moveId = id;
   motionSubmit(tr, arrivalId);
@@ -145,12 +157,14 @@ static void commit(Trajectory &tr, uint64_t start, long id, long arrivalId = -1,
 
 // ---------- commands
 
+// MOVE: plan from the handoff state to the goal state and commit it, or reject.
 static void cmdMove(JsonDocument &d, long id, uint64_t rxUs) {
+  // Send an ERROR reply (with decision timing in the benchmark build)
   auto reject = [id, rxUs](const char *reason) {
     #ifdef COREXY_BENCH_MOVE_DECISION
     uint32_t elapsedUs = uint32_t(time_us_64() - rxUs);
     JsonDocument out;
-    if (id >= 0) out["id"] = id;
+    if (id >= 0) out["id"] = id;  // id only if the command had one
     out["status"] = "ERROR";
     out["reason"] = reason;
     out["decision_elapsed_us"] = elapsedUs;
@@ -160,6 +174,7 @@ static void cmdMove(JsonDocument &d, long id, uint64_t rxUs) {
     reply(id, "ERROR", reason);
     #endif
   };
+  // Motion requires idle homing, no latched fault or trip, and a known position
   if (homeBusy()) return reject("homing_busy");
   if (!home_settings::ENABLED) return reject("safety_not_configured");
   if (recoveryFailed) return reject("recovery_requires_home");
@@ -173,9 +188,10 @@ static void cmdMove(JsonDocument &d, long id, uint64_t rxUs) {
   Vec2 vGoal = {speed * cosf(heading), speed * sinf(heading)};
   float tMs = d["t_ms"] | 0.0f;  // after receipt; 0 or absent = as fast as possible
   Limits moveLimits=lim;
+  // Optional per-MOVE Y floor, strictly inside the Y soft walls
   if (!d["min_y_mm"].isNull()) {
     const float floor=d["min_y_mm"].as<float>();
-    if (!d["min_y_mm"].is<float>() || !isfinite(floor) || floor<lim.yMin || floor>=lim.yMax)
+    if (!d["min_y_mm"].is<float>() || !isfinite(floor) || floor<lim.yMin || floor>=lim.yMax)  // bad floor
       return reject("invalid_move_y_floor");
     moveLimits.yMin=floor;
     moveLimits.strictYMin=true;
@@ -184,31 +200,33 @@ static void cmdMove(JsonDocument &d, long id, uint64_t rxUs) {
   Vec2 p0, v0;
   uint64_t start = handoff(&p0, &v0);
   float T = 0;
+  // Timed MOVE: convert arrival from receipt time to time after the handoff
   if (tMs > 0) {
     T = tMs * 1e-3f - (start - rxUs) * 1e-6f;
-    if (T <= 0) return reject("too_late");
+    if (T <= 0) return reject("too_late");  // deadline before the handoff
   }
   Trajectory tr = {};
   PlanResult r = planMove(p0, v0, goal, vGoal, T, moveLimits, &tr);
-  if (r != PLAN_OK) return reject(planResultName(r));
+  if (r != PLAN_OK) return reject(planResultName(r));  // limits or walls violated
   activeYFloor=moveLimits.strictYMin ? moveLimits.yMin : NAN;
   long arrivalId = -1;
   #ifdef COREXY_BENCH_MOTION_TIMING
   bool measure = id >= 0 && (d["measure_arrival"] | false);
-  if (measure && speed == 0 && hypotf(v0.x, v0.y) < .001f) arrivalId = id;
+  if (measure && speed == 0 && hypotf(v0.x, v0.y) < .001f) arrivalId = id;  // rest-to-rest only
   #endif
   commit(tr, start, id, arrivalId);
   #ifdef COREXY_BENCH_MOVE_DECISION
   uint32_t elapsedUs = uint32_t(time_us_64() - rxUs);
   #endif
   #ifdef COREXY_BENCH_MOTION_TIMING
+  // Benchmark: remember what to report for this MOVE's arrival
   if (measure) {
     measuredId = id;
     measuredRx = rxUs;
     measuredPlan = start + uint64_t(tr.arriveS * 1e6f);
     nextArrivalPollUs = measuredPlan;
     measuredRequest = tMs > 0 ? rxUs + uint64_t(tMs * 1000.f) : 0;
-    if (arrivalId < 0) reportArrival("unmeasurable");
+    if (arrivalId < 0) reportArrival("unmeasurable");  // not a rest-to-rest move
   }
   #endif
 
@@ -219,6 +237,7 @@ static void cmdMove(JsonDocument &d, long id, uint64_t rxUs) {
   #ifdef COREXY_BENCH_MOVE_DECISION
   out["decision_elapsed_us"] = elapsedUs;
   #endif
+  // Optionally attach the committed pieces as hex for host-side checking
   if (d["trace_trajectory"] | false) {
     JsonObject trace = out["trajectory"].to<JsonObject>();
     trace["version"] = 1;
@@ -227,14 +246,14 @@ static void cmdMove(JsonDocument &d, long id, uint64_t rxUs) {
     JsonArray pieces = trace["pieces"].to<JsonArray>();
     // Keep each string alive until send() completes.
     char encoded[Trajectory::MAX_PIECES][81];
-    for (int i = 0; i < tr.n; ++i) {
+    for (int i = 0; i < tr.n; ++i) {  // one hex string per piece
       encodeTracePiece(tr.piece[i], encoded[i]);
       pieces.add(static_cast<const char *>(encoded[i]));
     }
     // Buffer the larger trace reply so USB does not flush each JSON token.
     char frame[512];
     size_t length = serializeJson(out, frame, sizeof(frame));
-    if (length < sizeof(frame)) {
+    if (length < sizeof(frame)) {  // fits: one write; else fall back to streaming
       frame[length++] = '\n';
       Serial.write(reinterpret_cast<const uint8_t *>(frame), length);
       return;
@@ -245,41 +264,46 @@ static void cmdMove(JsonDocument &d, long id, uint64_t rxUs) {
   send(out);
 }
 
+// STOP: cancel recovery or homing, or brake straight to a stop inside the walls.
 static void cmdStop(long id, bool preserveLimitRecovery) {
+  // Caller asked not to interrupt an active limit recovery
   if (preserveLimitRecovery && (limitRecoveryPending || automaticLimitBackoff || motionLimitTrip()))
     return reply(id, "ERROR", "limit_recovery_active");
+  // Recovery not started yet: cancel it, which requires a re-home
   if (limitRecoveryPending) {
     limitRecoveryPending=false; recoveryFailed=true;
     recoveryPhase="failed"; lastHomeError="cancelled_before_home";
     reply(id,"ACCEPTED"); return;
   }
-  if (homeBusy()) { motionHomeStop(); reply(id,"ACCEPTED"); return; }
+  if (homeBusy()) { motionHomeStop(); reply(id,"ACCEPTED"); return; }  // cancel homing
   Vec2 p, v;
   uint64_t start = handoff(&p, &v);
   Trajectory tr = {};
   Limits stopLimits=lim;
-  if (isfinite(activeYFloor)) {
+  if (isfinite(activeYFloor)) {  // braking must respect the current MOVE's Y floor
     stopLimits.yMin=activeYFloor;
     stopLimits.strictYMin=true;
   }
-  if (planStop(p, v, stopLimits, &tr) != PLAN_OK) {
+  if (planStop(p, v, stopLimits, &tr) != PLAN_OK) {  // braking line leaves the walls
     // Braking straight would hit a wall; the current path already ends
     // stopped inside the walls, so let it finish
     return reply(id, "ERROR", "stop_leaves_bounds");
   }
-  if (moveId >= 0) reply(moveId, "ABORTED");
+  if (moveId >= 0) reply(moveId, "ABORTED");  // tell the host its MOVE was cut short
   moveId = -1;
   commit(tr, start, -1, -1, "aborted");
   reply(id, "ACCEPTED");
 }
 
+// SET_POS: declare the current position without moving (marks homed).
 static void cmdSetPos(JsonDocument &d, long id) {
+  // Only when idle, with no limit latched, and inside the walls
   if (recoveryFailed) return reply(id,"ERROR","recovery_requires_home");
   if (motionLimitTrip() || motionSwitchInputs()) return reply(id,"ERROR","limit_requires_home");
   if (moving(time_us_64())) return reply(id, "ERROR", "moving");
   if (!d["x_mm"].is<float>() || !d["y_mm"].is<float>()) return reply(id, "ERROR", "missing_xy");
   Vec2 p = {d["x_mm"].as<float>(), d["y_mm"].as<float>()};
-  if (p.x < lim.xMin || p.x > lim.xMax || p.y < lim.yMin || p.y > lim.yMax)
+  if (p.x < lim.xMin || p.x > lim.xMax || p.y < lim.yMin || p.y > lim.yMax)  // outside soft walls
     return reply(id, "ERROR", "out_of_bounds");
   Vec2 pIgnored, vIgnored;
   uint64_t start = handoff(&pIgnored, &vIgnored);
@@ -292,14 +316,17 @@ static void cmdSetPos(JsonDocument &d, long id) {
   reply(id, "ACCEPTED");
 }
 
+// LIMITS: update speed/acceleration limits (wire units, clamped to hard caps) and echo them.
 static void cmdLimits(JsonDocument &d, long id) {
-  if (moving(time_us_64())) return reply(id, "ERROR", "moving");
+  if (moving(time_us_64())) return reply(id, "ERROR", "moving");  // only change limits at rest
+  // Axis accelerations, if given, must be in (0, 0.02] mm/ms^2
   for (const char *key : {"ax_mm_ms2", "ay_mm_ms2"}) {
     if (!d[key].isNull() && (!d[key].is<float>() ||
         !isfinite(d[key].as<float>()) || d[key].as<float>() <= 0 ||
         d[key].as<float>() > HARD_AXIS_A_MAX * 1e-6f))
       return reply(id, "ERROR", "axis_acceleration_range_0_to_0.02");
   }
+  // Apply each limit that was given, converting to mm/s and mm/s^2
   if (!d["ax_mm_ms2"].isNull()) lim.axMax = d["ax_mm_ms2"].as<float>() * 1e6f;
   if (!d["ay_mm_ms2"].isNull()) lim.ayMax = d["ay_mm_ms2"].as<float>() * 1e6f;
   if (d["v_mm_ms"].is<float>())
@@ -307,7 +334,7 @@ static void cmdLimits(JsonDocument &d, long id) {
   if (d["a_mm_ms2"].is<float>())
     lim.aMax = constrain(d["a_mm_ms2"].as<float>() * 1e6f, 1.0f, HARD_A_MAX);
   JsonDocument out;
-  if (id >= 0) out["id"] = id;
+  if (id >= 0) out["id"] = id;  // id only if the command had one
   out["status"] = "ACCEPTED";
   out["v_mm_ms"] = lim.vMax * 1e-3f;
   out["a_mm_ms2"] = lim.aMax * 1e-6f;
@@ -316,9 +343,10 @@ static void cmdLimits(JsonDocument &d, long id) {
   send(out);
 }
 
+// CONFIG: report firmware identity, limits, walls and safety features.
 static void cmdConfig(long id) {
   JsonDocument d;
-  if (id >= 0) d["id"] = id;
+  if (id >= 0) d["id"] = id;  // id only if the command had one
   d["status"] = "CONFIG";
   #ifdef COREXY_BENCH_MOTION_TIMING
   d["move_arrival_result"] = true;
@@ -327,6 +355,7 @@ static void cmdConfig(long id) {
   #ifdef COREXY_BENCH_MOVE_DECISION
   d["move_decision_timing"] = true;
   #endif
+  // Text-demo builds identify as a different firmware
   #ifdef COREXY_TEXT_DEMO
   d["firmware"]="corexy_pico";
   #else
@@ -363,23 +392,25 @@ static void cmdConfig(long id) {
 static bool tripReported = false;
 static bool limitBackoffEligible = false;
 
+// Run every loop: handle a new limit trip from core 1 once.
 static void checkLimitTrip() {
-  if (homeBusy()) return;
+  if (homeBusy()) return;  // homing handles its own switch events
   uint32_t trip = motionLimitTrip();
-  if (!trip) {
+  if (!trip) {  // no trip: re-arm the report
     tripReported = false;
     return;
   }
-  if (tripReported) return;
+  if (tripReported) return;  // already handled
   tripReported = true;
   #ifdef COREXY_BENCH_MOTION_TIMING
   reportArrival("faulted");
   #endif
 
   JsonDocument d;
-  if (moveId >= 0) d["id"] = moveId;
+  if (moveId >= 0) d["id"] = moveId;  // blame the MOVE in progress
   d["status"] = "ERROR";
   d["reason"] = "limit_switch";
+  // Name the tripped switch
   for (int i = 0; i < NUM_LIMIT_SWITCHES; i++)
     if (trip & (1u << LIMIT_SWITCHES[i].pin)) d["switch"] = LIMIT_SWITCHES[i].name;
   send(d);
@@ -397,6 +428,7 @@ static void checkLimitTrip() {
   positionSource="unknown";
   activeYFloor=NAN;
   lastLimitMask=trip;
+  // Start settling for one automatic recovery, else stay blocked until HOME
   if (limit_safety::shouldRecover(homeBusy(),recoveryFailed,motionFaults()) && home_settings::ENABLED) {
     // Keep the latch asserted until the inputs settle and select one endpoint.
     limitRecoveryPending=true; recoveryPhase="settling"; lastHomeError=nullptr;
@@ -408,15 +440,17 @@ static void checkLimitTrip() {
   }
 }
 
+// Once switch inputs settle after a trip, start the back-off or mark recovery failed.
 static void processLimitRecovery() {
-  if (!limitRecoveryPending) return;
+  if (!limitRecoveryPending) return;  // no recovery waiting
   auto settled=recoverySettle.update(millis(),motionSwitchInputs());
-  if (settled==limit_safety::Settled::Waiting) return;
+  if (settled==limit_safety::Settled::Waiting) return;  // inputs still changing
   limitRecoveryPending=false;
   lastLimitMask=motionLimitTrip();
   const uint32_t settledInputs=motionSwitchInputs();
   const bool canBackOff=limitBackoffEligible &&
       motionCanBackOffLimit(lastLimitMask,settledInputs);
+  // Back off only if settled, unambiguous, fault-free and core 1 accepts it
   if (settled==limit_safety::Settled::Ready && canBackOff && !motionFaults() && motionHomeStart(true)) {
     automaticLimitBackoff=true; homeCommandPending=true; homeCommandId=-1;
     recoveryPhase="homing";
@@ -438,8 +472,9 @@ static void processLimitRecovery() {
 // Bit i set = LIMIT_SWITCHES[i] is enabled and open (pressed or unwired)
 static uint32_t limitInputs() { return motionSwitchInputs(); }
 
+// Protocol name for a homing phase.
 static const char *homePhaseName(homing::Phase phase) {
-  switch (phase) {
+  switch (phase) {  // one name per phase
     case homing::Phase::Seek:return "seek";
     case homing::Phase::Release:return "release";
     case homing::Phase::Latch:return "latch";
@@ -450,6 +485,7 @@ static const char *homePhaseName(homing::Phase phase) {
     default:return "idle";
   }
 }
+// SWITCHES: report each limit switch's GPIO, enabled flag and raw state.
 static void cmdSwitches(long id) {
   JsonDocument d; d["id"]=id; d["status"]="SWITCHES";
   d["homing_enabled"]=home_settings::ENABLED;
@@ -457,16 +493,19 @@ static void cmdSwitches(long id) {
   d["limit_recovery"]="backoff_or_pause";
   uint32_t inputs=motionSwitchInputs();
   JsonArray switches=d["switches"].to<JsonArray>();
+  // One entry per configured switch
   for (int i=0;i<NUM_LIMIT_SWITCHES;i++) {
     const auto &s=LIMIT_SWITCHES[i];
     JsonObject entry=switches.add<JsonObject>();
     entry["name"]=s.name; entry["gpio"]=s.pin; entry["enabled"]=s.on;
-    if (s.on) entry["pressed"]=bool(inputs&(1u<<s.pin));
+    if (s.on) entry["pressed"]=bool(inputs&(1u<<s.pin));  // null for unwired switches
     else entry["pressed"]=nullptr;
   }
   send(d);
 }
+// HOME: start a manual homing run if idle and fault-free.
 static void cmdHome(long id) {
+  // Refuse if unconfigured, moving, faulted or already homing
   if (!home_settings::ENABLED) return reply(id,"ERROR","homing_not_configured");
   if (moving(time_us_64())) return reply(id,"ERROR","moving");
   if (motionFaults()) return reply(id,"ERROR","step_timing_fault");
@@ -481,21 +520,23 @@ static void cmdHome(long id) {
   homed=false; positionSource="unknown"; moveId=-1; homeCommandId=id; homeCommandPending=true;
   reply(id,"ACCEPTED");
 }
+// Add the mask and names of switches that fired unexpectedly during homing.
 static void addHomeSwitches(JsonDocument &d,uint32_t mask) {
   d["unexpected_switch_mask"]=mask;
   JsonArray switches=d["unexpected_switches"].to<JsonArray>();
-  for (const auto &s:LIMIT_SWITCHES) {
+  for (const auto &s:LIMIT_SWITCHES) {  // list each switch in the mask
     if (!(mask & (1u<<s.pin))) continue;
     JsonObject entry=switches.add<JsonObject>();
     entry["name"]=s.name; entry["gpio"]=s.pin;
   }
 }
+// Run every loop: report homing progress, warnings and the final result.
 static void checkHoming() {
-  if (!homeCommandPending) return;
+  if (!homeCommandPending) return;  // no HOME in progress
   auto h=motionHomeSnapshot(true);
   static int lastAxis=-1,lastPhase=-1;
-  if (h.status==HomeStatus::Queued) { lastAxis=lastPhase=-1; return; }
-  if (h.warningMask) {
+  if (h.status==HomeStatus::Queued) { lastAxis=lastPhase=-1; return; }  // core 1 not started
+  if (h.warningMask) {  // a switch glitched but settled
     JsonDocument d; d["type"]="homing"; d["id"]=homeCommandId;
     d["event"]="unexpected_home_switch_cleared";
     char axis[2]={home_settings::AXES[h.warningAxis].axis,0};
@@ -503,8 +544,9 @@ static void checkHoming() {
     addHomeSwitches(d,h.warningMask);
     send(d);
   }
+  // Still running: report each new axis or phase once
   if (h.status==HomeStatus::Running) {
-    if (int(h.axisIndex)!=lastAxis || int(h.phase)!=lastPhase) {
+    if (int(h.axisIndex)!=lastAxis || int(h.phase)!=lastPhase) {  // changed since last report
       JsonDocument d; d["type"]="homing"; d["id"]=homeCommandId;
       char axis[2]={home_settings::AXES[h.axisIndex].axis,0};
       d["axis"]=axis; d["phase"]=homePhaseName(h.phase); send(d);
@@ -512,7 +554,7 @@ static void checkHoming() {
     }
     return;
   }
-  if (h.status!=HomeStatus::Done && h.status!=HomeStatus::Error) return;
+  if (h.status!=HomeStatus::Done && h.status!=HomeStatus::Error) return;  // not finished
   int32_t a,b; motionReadSteps(&a,&b); Vec2 p=stepsToXY(a,b);
   planHold(p,&running); running.startUs=0; running.resetSteps=false; submitted=running;
   homeCommandPending=false;
@@ -520,6 +562,7 @@ static void checkHoming() {
   positionSource=homed?"switch_homing":"unknown";
   lastHomeError=homed?nullptr:(h.error?h.error:"homing_failed");
   recoveryPhase=homed?(automaticLimitBackoff?"backoff_complete":"complete"):"failed";
+  // Reply DONE, or ERROR with the failing axis, phase and switches
   if (homed) reply(homeCommandId,"DONE");
   else {
     JsonDocument d; d["id"]=homeCommandId; d["status"]="ERROR";
@@ -529,6 +572,7 @@ static void checkHoming() {
     addHomeSwitches(d,h.unexpectedSwitchMask);
     send(d);
   }
+  // Automatic recovery reports a safety event; a failed manual HOME blocks motion
   if (automaticLimitBackoff) {
     recoveryFailed=!homed;
     JsonDocument event; event["type"]="safety";
@@ -539,6 +583,7 @@ static void checkHoming() {
   } else if (!homed) recoveryFailed=true;
 }
 
+// Send a state message: steps, position, velocity and safety status.
 static void sendState(uint64_t now,long responseId=-1) {
   int32_t a, b;
   motionReadSteps(&a, &b);
@@ -546,11 +591,11 @@ static void sendState(uint64_t now,long responseId=-1) {
   Vec2 pCmd, v;
   stateAt(effective(now), now, &pCmd, &v);  // velocity from the plan
   auto home=motionHomeSnapshot();
-  if (homeBusy()) v=home.velocity;
+  if (homeBusy()) v=home.velocity;  // homing velocity instead of the plan's
 
   JsonDocument d;
   d["type"] = "state";
-  if (responseId>=0) d["id"]=responseId;
+  if (responseId>=0) d["id"]=responseId;  // reply to STATE vs. streamed
   d["t_ms"] = (uint32_t)(now / 1000);
   d["a"] = a;
   d["b"] = b;
@@ -565,6 +610,7 @@ static void sendState(uint64_t now,long responseId=-1) {
   d["limit_recovery_phase"]=recoveryPhase;
   d["recovery_failed"]=recoveryFailed;
   d["last_limit_mask"]=lastLimitMask;
+  // Optional fields, included only when set
   if (lastHomeError) d["last_home_error"]=lastHomeError;
   if (homeBusy()) d["home_phase"]=homePhaseName(home.phase);
   if (moveId >= 0) d["move_id"] = moveId;
@@ -572,22 +618,25 @@ static void sendState(uint64_t now,long responseId=-1) {
   if (sw) d["limits"] = sw;
   uint32_t f = motionFaults();
   if (f) d["faults"] = f;
-  if (responseId < 0 && Serial) scoreboardAppendEvent(d.as<JsonObject>());
+  if (responseId < 0 && Serial) scoreboardAppendEvent(d.as<JsonObject>());  // goal events ride the stream
   send(d);
 }
 
+// STREAM: set the state stream rate in Hz (0 = off, max 1000).
 static void cmdStream(JsonDocument &d, long id) {
   uint32_t hz = d["hz"] | 0;
-  if (hz > 1000) hz = 1000;
+  if (hz > 1000) hz = 1000;  // cap at one per ms
   streamPeriodUs = hz ? 1000000 / hz : 0;
   reply(id, "ACCEPTED");
 }
 
+// Parse one JSON command line and dispatch it.
 static void handleLine(const char *s, uint64_t rxUs) {
   JsonDocument d;
-  if (deserializeJson(d, s)) return reply(-1, "ERROR", "bad_json");
+  if (deserializeJson(d, s)) return reply(-1, "ERROR", "bad_json");  // not valid JSON
   long id = d["id"] | -1L;
   const char *cmd = d["cmd"] | "";
+  // Scoreboard commands work at any time, even while homing
   if (!strcmp(cmd,"SCORE_STATE")) {
     JsonDocument score;
     score["type"] = "scoreboard";
@@ -595,21 +644,22 @@ static void handleLine(const char *s, uint64_t rxUs) {
     scoreboardSnapshot(score.as<JsonObject>());
     return send(score);
   }
-  if (!strcmp(cmd, "SCORE_SET")) {
+  if (!strcmp(cmd, "SCORE_SET")) {  // restore a known score
+    // Both values must be unsigned and accepted by the scoreboard
     if (!d["robot"].is<unsigned>() || !d["opponent"].is<unsigned>())
       return reply(id, "ERROR", "bad_score");
     if (!scoreboardRestore(d["robot"].as<unsigned>(), d["opponent"].as<unsigned>()))
       return reply(id, "ERROR", "score_restore_rejected");
     return reply(id, "ACCEPTED");
   }
-  if (!strcmp(cmd, "SCORE_RESET")) {
-    if (!scoreboardReset()) return reply(id, "ERROR", "score_reset_rejected");
+  if (!strcmp(cmd, "SCORE_RESET")) {  // press RESET for a new game
+    if (!scoreboardReset()) return reply(id, "ERROR", "score_reset_rejected");  // not ready for a new game
     return reply(id, "ACCEPTED");
   }
 
-  if (!strcmp(cmd, "MOVE")) return cmdMove(d, id, rxUs);
+  if (!strcmp(cmd, "MOVE")) return cmdMove(d, id, rxUs);  // MOVE does its own busy checks
   #ifdef COREXY_BENCH_MOTION_TIMING
-  if (!strcmp(cmd, "BENCH_CLOCK")) {
+  if (!strcmp(cmd, "BENCH_CLOCK")) {  // benchmark: echo the receive time on the Pico clock
     JsonDocument out;
     out["id"] = id;
     out["status"] = "BENCH_CLOCK";
@@ -619,9 +669,11 @@ static void handleLine(const char *s, uint64_t rxUs) {
   }
   #endif
 
+  // While homing, only read-only commands and STOP are allowed
   if (homeBusy() && strcmp(cmd,"STOP") && strcmp(cmd,"STATE") && strcmp(cmd,"SWITCHES") && strcmp(cmd,"CONFIG") && strcmp(cmd,"STREAM"))
     return reply(id,"ERROR","homing_busy");
 
+  // Dispatch the remaining commands by name
   if      (!strcmp(cmd, "HOME"))    cmdHome(id);
   else if (!strcmp(cmd, "SWITCHES")) cmdSwitches(id);
   else if (!strcmp(cmd, "STOP"))    cmdStop(id, d["preserve_limit_recovery"] | false);
@@ -637,15 +689,17 @@ static void handleLine(const char *s, uint64_t rxUs) {
 #include "text_demo.h"
 #endif
 
+// Read available serial bytes and handle each complete line.
 static void pollSerial() {
-  while (Serial.available()) {
+  while (Serial.available()) {  // drain the USB receive buffer
     char c = Serial.read();
+    // End of line: handle it; otherwise buffer the byte up to 255 chars
     if (c == '\n' || c == '\r') {
       if (lineOverflow) reply(-1, "ERROR", "line_too_long");
-      else if (lineLen) {
+      else if (lineLen) {  // ignore empty lines
         line[lineLen] = 0;
         #ifdef COREXY_TEXT_DEMO
-        if (line[0]!='{') demoLine(line);
+        if (line[0]!='{') demoLine(line);  // non-JSON lines are demo text
         else handleLine(line,time_us_64());
         #else
         handleLine(line, time_us_64());
@@ -663,11 +717,12 @@ static void pollSerial() {
 
 // ---------- core 0
 
+// Core 0 setup: scoreboard, serial, wait for core 1, adopt the homing walls.
 void setup() {
   scoreboardSetup();
   Serial.begin(BAUD);
-  while (!motionReady()) {}
-  if (home_settings::ENABLED) {
+  while (!motionReady()) {}  // wait for core 1's setup
+  if (home_settings::ENABLED) {  // walls come from the homing config
     lim.xMin=home_settings::XMIN; lim.xMax=home_settings::XMAX;
     lim.yMin=home_settings::YMIN; lim.yMax=home_settings::YMAX;
   }
@@ -681,27 +736,29 @@ void setup() {
   #endif
 }
 
+// Core 0 loop: scoreboard, safety, serial commands, DONE replies, state stream.
 void loop() {
   scoreboardPoll();
   checkHoming();
   #ifdef COREXY_TEXT_DEMO
-  if (motionLimitTrip() || homeBusy()) demoCancel();
+  if (motionLimitTrip() || homeBusy()) demoCancel();  // safety events stop the demo
   #endif
   checkLimitTrip();
   processLimitRecovery();
   pollSerial();
   uint64_t now = time_us_64();
   #ifdef COREXY_BENCH_MOTION_TIMING
-  if (measuredId >= 0 && now >= nextArrivalPollUs) {
+  if (measuredId >= 0 && now >= nextArrivalPollUs) {  // poll core 1 once per segment
     nextArrivalPollUs = now + SEG_US;
     readArrival();
   }
   #endif
+  // MOVE reached its goal state: reply DONE
   if (moveId >= 0 && now >= submitted.startUs + (uint64_t)(submitted.arriveS * 1e6f)) {
     reply(moveId, "DONE");
     moveId = -1;
   }
-  if (streamPeriodUs && now >= nextStreamUs) {
+  if (streamPeriodUs && now >= nextStreamUs) {  // streaming on and due
     sendState(now);
     nextStreamUs = now + streamPeriodUs;
   }
@@ -712,5 +769,6 @@ void loop() {
 
 // ---------- core 1
 
+// Core 1 entry points: step generation only.
 void setup1() { motionCore1Setup(); }
 void loop1() { motionCore1Loop(); }

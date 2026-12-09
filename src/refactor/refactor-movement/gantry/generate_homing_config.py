@@ -3,6 +3,7 @@ import argparse
 import hashlib
 import json
 from pathlib import Path
+# Import relative to the package, or directly when run as a script
 if __package__:
     from .validate_homing import validate
 else:
@@ -10,6 +11,7 @@ else:
 
 
 def render(settings):
+    """Return (header text, validation errors); invalid settings render a disabled header."""
     errors=validate(settings)
     enabled=not errors
     switches=settings.get('switches',[])
@@ -20,6 +22,7 @@ def render(settings):
            'constexpr bool REQUIRE_ALL_REFERENCE='+str(settings.get('paired_switch_policy')=='require_both_at_first_contact').lower()+';',
            'constexpr const char *DIGEST="'+hashlib.sha256(json.dumps(settings,sort_keys=True).encode()).hexdigest()[:16]+'";',
            'const LimitSwitch SWITCHES[] = {']
+    # One LimitSwitch initializer per switch; bad GPIOs fall back to 0
     for s in switches:
         pin=s.get('gpio'); pin=pin if type(pin)==int and 0<=pin<=28 else 0
         axis=s.get('axis','x'); direction=s.get('guards_direction',-1)
@@ -31,17 +34,20 @@ def render(settings):
                   'const AxisConfig AXES[] = {'])
     by_name={s['name']:s for s in switches}
     def mask(names):
+        """Return the GPIO bit mask for the named switches (0 when disabled)."""
         return sum(1<<by_name[n]['gpio'] for n in names) if enabled else 0
     def number(value):
+        """Format a value as a C float literal."""
         text=format(float(value or 0),'.9g')
-        if '.' not in text and 'e' not in text.lower(): text+='.0'
+        if '.' not in text and 'e' not in text.lower(): text+='.0'  # C needs a decimal point before f
         return text+'f'
     order=settings.get('homing_order',['x','y'])
-    if sorted(order)!=['x','y']: order=['x','y']
+    if sorted(order)!=['x','y']: order=['x','y']  # fall back to X then Y
+    # One AxisConfig per axis in homing order
     for axis in order:
         a=settings.get('axes',{}).get(axis,{})
         endpoint=a.get('home_endpoint')
-        if not endpoint:
+        if not endpoint:  # infer the endpoint from the home switch's direction
             s=by_name.get(a.get('home_switch'))
             endpoint=axis+('_min' if not s or s['guards_direction']<0 else '_max')
         direction=-1 if endpoint.endswith('_min') else 1
@@ -53,20 +59,21 @@ def render(settings):
         lines.append('  {%s, %du, %du, {%s, %du, %du}},'%(repr(axis),mask(reference),mask(opposite),numeric,int((a.get('phase_timeout_s') or 0)*1000),int(a.get('debounce_ms') or 0)))
     w=settings.get('measured_safe_workspace_mm',{})
     lines+=['};']
+    # Measured safe workspace as C constants
     for name in ['xmin','xmax','ymin','ymax']: lines.append('constexpr float '+name.upper()+'='+number(w.get(name))+';')
     lines+=['} // namespace home_settings','']
     return '\n'.join(lines),errors
 
 
-if __name__=='__main__':
+if __name__=='__main__':  # command-line entry point
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--settings',type=Path,default=Path(__file__).with_name('homing_settings.json'))
     parser.add_argument('--output',type=Path,default=Path(__file__).with_name('homing_config_generated.h'))
     parser.add_argument('--disabled-template',action='store_true',help='Allow writing a disabled header while settings are incomplete')
     args=parser.parse_args()
     text,errors=render(json.loads(args.settings.read_text()))
-    if errors and not args.disabled_template:
+    if errors and not args.disabled_template:  # keep the old header unless asked
         raise SystemExit('Header not changed. Resolve:\n'+'\n'.join(errors))
     args.output.write_text(text)
     print('Wrote '+str(args.output)+(' (DISABLED; incomplete settings)' if errors else ' (enabled)'))
-    if errors: print('\n'.join(errors))
+    if errors: print('\n'.join(errors))  # list what is still missing

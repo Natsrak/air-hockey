@@ -37,6 +37,8 @@ class RolloutBatch:
 
 class RolloutBuffer:
     def __init__(self, capacity: int):
+        """Create an empty buffer holding up to capacity steps."""
+        # A rollout needs room for at least one step.
         if capacity <= 0:
             raise ValueError("capacity must be positive")
         
@@ -47,18 +49,22 @@ class RolloutBuffer:
     
 
     def __len__(self) -> int:
+        """Return the number of stored steps."""
         return len(self.transitions)
 
     @property
     def full(self) -> bool:
+        """Whether the rollout has reached capacity."""
         return len(self) >= self.capacity
     
     def clear(self) -> None:
+        """Drop all steps and any computed advantages."""
         self.transitions.clear()
         self.advantages = None
         self.returns = None
 
     def add(self, transition: Transition) -> None:
+        """Store a copy of one step and invalidate old advantages."""
         # Do not store autograd graphs or overwrite old-policy statistics.
         if self.full:
             raise ValueError("Rollout buffer is full")
@@ -89,6 +95,7 @@ class RolloutBuffer:
         Compute returns = unnormalized_advantages + old_values FIRST.
         Then optionally normalize actor advantages over the entire rollout.
         """
+        # Validate the buffer and discount parameters.
         if len(self) == 0:
             raise ValueError("Cannot compute advantages for an empty buffer")
     
@@ -102,6 +109,7 @@ class RolloutBuffer:
         returns = np.zeros(len(self),dtype=np.float32)
         next_advantages = {}
 
+        # Walk backwards so each step sees its successor's advantage, per environment.
         for t in reversed(range(len(self))):
             current = self.transitions[t]
             # A true terminal state has no future reward to estimate.
@@ -118,6 +126,7 @@ class RolloutBuffer:
 
             next_advantages[current.environment_id] = advantage
 
+        # Normalizing needs at least two samples for a std.
         if normalize and len(advantages) > 1:
             advantages = ((advantages - advantages.mean())/ (advantages.std() + 1e-8))
 
@@ -127,8 +136,10 @@ class RolloutBuffer:
 
     def minibatches(self, batch_size: int, device: torch.device,
                     rng: np.random.Generator) -> Iterator[RolloutBatch]:
+        """Yield shuffled minibatches covering the whole rollout once."""
         # Convert selected data to tensors on device. Scalar fields have [B]
         # shape, never [B, 1], to avoid accidental broadcasting in the loss.
+        # Sampling needs a valid batch size, data and computed advantages.
         if batch_size <= 0:
             raise ValueError("batch_size must be positive")
 
@@ -140,6 +151,7 @@ class RolloutBuffer:
         
         indices = rng.permutation(len(self))
         
+        # Slice the shuffled order into consecutive batches.
         for start in range(0, len(self), batch_size):
             batch_indices = indices[start:start + batch_size]
 
@@ -154,5 +166,6 @@ class RolloutBuffer:
                 )
 
     def to_tensor(self, data, device):
+        """Convert data to a float32 tensor on the device."""
         return torch.as_tensor(data, dtype=torch.float32, device=device)
         

@@ -6,6 +6,7 @@ source_root=$(realpath "$1")
 output=$(realpath -m "$2")
 mkdir "$output"
 batch=decision_making/cluster/varied_serve.sbatch
+# Baselines and training both start after prepare; the report waits for both
 prep=$(sbatch --parsable --job-name=varied-prep "$batch" prepare "$output" "$source_root")
 echo "$prep" > "$output/prepare.job"
 baseline=$(sbatch --parsable --job-name=varied-base --kill-on-invalid-dep=yes --dependency="afterok:$prep" --array=0-2 "$batch" baseline "$output" "$source_root")

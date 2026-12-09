@@ -9,15 +9,18 @@ export SCRIPTED_CAMPAIGN_MODULE=decision_making.rl.train_full_rail
 batch=decision_making/cluster/scripted_curriculum.sbatch
 ledger="$output/jobs.tsv"
 
+# Submit one Slurm stage (optionally an array, optionally after a dependency) and log its job ID
 submit() {
     local stage=$1 range=$2 dependency=$3
     shift 3
     local log_id=%j returned job
     local args=(--parsable --kill-on-invalid-dep=yes --job-name="full-rail-$stage")
+    # Array jobs log per task
     if [[ -n $range ]]; then
         log_id=%A_%a
         args+=(--array="$range")
     fi
+    # Start only after the dependency succeeds
     if [[ -n $dependency ]]; then
         args+=(--dependency="afterok:$dependency")
     fi
@@ -28,6 +31,7 @@ submit() {
     printf '%s\n' "$job"
 }
 
+# pilot: calibrate, freeze and smoke-test, then queue the training dispatch; train: dispatch training once
 case "$action" in
     pilot)
         inputs=$(realpath "${3:?Specify the campaign input directory}")
@@ -59,6 +63,7 @@ if not (json.loads((root / 'manifest.json').read_text())['pilot']['passed']
         and json.loads((root / 'smoke/report.json').read_text())['passed']):
     sys.exit('Full training requires passing calibration and smoke checks.')
 PY
+        # Refuse to dispatch training twice
         if awk '$1 == "train" {found = 1} END {exit !found}' "$ledger"; then
             printf '%s\n' "Training has already been dispatched for $output" >&2
             exit 1

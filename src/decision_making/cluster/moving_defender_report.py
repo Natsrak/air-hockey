@@ -10,11 +10,13 @@ from .serve_timing_study import totals
 
 
 def table(columns, rows):
+    """Format rows as Markdown table lines."""
     return ['| '+' | '.join(columns)+' |','|'+'---|'*len(columns),
             *['| '+' | '.join(map(str,r))+' |' for r in rows],'']
 
 
 def suite(folder, name, n):
+    """Load a saved suite's rows and check their seed and side order."""
     rows = load(folder/f'{name}.json')
     start = SUITES[name.split('_')[0]][0]
     sides = ('robot','opponent') if name in ('original','stronger') else ('left','right')
@@ -23,6 +25,7 @@ def suite(folder, name, n):
 
 
 def matches(rows):
+    """Total match results plus incoming-contact and opening-goal counts."""
     c = totals(rows)
     incoming = totals(rows,'opponent')
     c.update(incoming=incoming['opening_contact'], deliveries=incoming['opening_opportunity'],
@@ -31,31 +34,38 @@ def matches(rows):
 
 
 def report(root):
+    """Write report.md and decision.json comparing stationary vs moving-defender practice."""
     drills, development, games, modes, replay_notes = [], [], [], [], []
     scores = {}
     opening_notes = []
     metrics = ('goals','opening_contact','opening_crossing','direct','opponent_save')
+    # Gather parent, arm, phase and replay results per seed
     for seed in SEEDS:
         parent = root/'parents'/str(seed)
+        # Parent drill results at each defender speed
         for speed in SPEEDS:
             c = totals(suite(parent,f'historical_{int(100*speed)}',100))
             drills.append([seed,f'{speed:.0%}',*[c[k] for k in metrics]])
         scores[seed,'parent','original'] = matches(suite(parent,'original',300))
+        # Each arm's training exposure, phase drills and final matches
         for arm in ARMS:
             folder = root/arm/str(seed)
             summary, = folder.glob('*/summary.json')
             usage = load(summary)['episode_modes']
             assert sum(m['transitions'] for m in usage.values())==245760
             modes.append([seed,arm,*[usage[m][k] for m in ('practice','live') for k in ('attempts','transitions')]])
+            # Development drills at each phase checkpoint, still and full speed
             for step in STEPS:
                 for pct in (0,100):
                     c = totals(suite(folder/str(step),f'development_{pct}',100))
                     development.append([seed,arm,step,pct,*[c[k] for k in metrics]])
+            # Final checkpoint against the original and stronger opponents
             for name,n in [('original',300),('stronger',100)]:
                 scores[seed,arm,name] = matches(suite(folder/str(STEPS[-1]),name,n))
         replay = load(parent/'matched_replays.json')
         saved = 0
         a,b = [suite(parent,f'historical_{pct}',100) for pct in (0,int(100*replay['speed']))]
+        # Count lost goals where the moving defender made a save
         for i in replay['lost']:
             saved += bool(b[i]['counts'].get('opponent_save'))
         rep = replay['parent_pairs'][0]
@@ -64,13 +74,16 @@ def report(root):
         replay_notes.append(f"Seed {seed} lost {len(replay['lost'])} stationary goals and gained {len(replay['gained'])} at {replay['speed']:.0%} speed. The defender saved a crossing on {saved} of the lost keys. On key {y['seed']} ({y['side']}), its lateral displacement reached {displaced:.3f} m. [Matched trajectories](parents/{seed}/matched_replays.json)")
         reversal = next((cur for prev,cur in zip(y['samples'],y['samples'][1:])
                          if cur[2] > y['samples'][0][6] * .8 and prev[4]>0>cur[4]),None)
+        # Describe the reversal if the stationary run scored
         if reversal and x['goal']=='opponent':
             replay_notes.append(f"On that serve the stationary goal came at {x['samples'][-1][0]:.2f} s. With the defender moving, the puck reversed at {reversal[0]:.2f} s with puck x {reversal[1]:.3f} m and defender x {reversal[5]:.3f} m.")
+        # One example drill/match pair per arm, a scoring drill if any
         for arm in ARMS:
             pairs = [p for p in replay['final_pairs'] if p['arm'] == arm]
             idx = next((i for i,p in enumerate(pairs) if p['drill']['goal']=='opponent'),0)
             pair = pairs[idx]
             def describe(row):
+                """Summarize a replay as touch/crossing/direct/save/goal counts."""
                 c = row['counts']
                 return '/'.join(str(c.get(k,0)) for k in ('opening_contact','opening_crossing','direct','opponent_save')) + '/' + str(int(row['goal']=='opponent'))
             drill,match = pair['drill'],pair['match']
@@ -78,6 +91,7 @@ def report(root):
                                   f"{drill['samples'][0][5]:.3f} / {match['samples'][0][5]:.3f}",
                                   describe(drill),describe(match)])
     def pool(arm):
+        """Sum an actor's original-opponent results over all seeds."""
         return sum((scores[s,arm,'original'] for s in SEEDS),Counter())
     base,treat,parent = [pool(a) for a in (*ARMS,'parent')]
     diff = treat['incoming']/treat['deliveries']-base['incoming']/base['deliveries']
@@ -85,8 +99,10 @@ def report(root):
     advance = gains>=2 and treat['goals']>base['goals'] and treat['wins']>=base['wins'] and abs(diff)<=.05+1e-10
     winner = max(SEEDS,key=lambda s:(scores[s,'parent','original']['goals'],scores[s,'parent','original']['wins'],-scores[s,'parent','original']['conceded']))
     decision = ('Advance moving-defender practice.' if advance else 'Moving-defender practice did not meet the advancement criteria.')
+    # If neither arm beat the parents, recommend the best parent
     if max(base['goals'],treat['goals']) < parent['goals']:
         decision += f' Retain the 256k parent for seed {winner} as the match candidate (goals, then wins, then fewest conceded).'
+    # Match table rows; parents were only run against the original opponent
     for name in ('original','stronger'):
         for seed in SEEDS:
             for arm in (('parent',*ARMS) if name=='original' else ARMS):
@@ -96,12 +112,14 @@ def report(root):
     final_drills = {arm:sum(r[4] for r in development if r[1]==arm and r[2]==STEPS[-1] and r[3]==100)
                     for arm in ARMS}
     stationary_goals, shots, crossings = {}, {}, {}
+    # Final-checkpoint drill totals per arm
     for arm in ARMS:
         final = [r for r in development if r[1]==arm and r[2]==STEPS[-1]]
         stationary_goals[arm] = sum(r[4] for r in final if r[3]==0)
         crossings[arm] = sum(r[6] for r in final if r[3]==100)
         shots[arm] = sum(r[7] for r in final if r[3]==100)
     first_speeds = []
+    # First defender speed where each parent scored less than when stationary
     for seed in SEEDS:
         rows = [r for r in drills if r[0]==seed]
         first_speeds.append(next((r[1] for r in rows[1:] if r[2]<rows[0][2]), 'none'))
@@ -128,6 +146,7 @@ def report(root):
                                     parent_goals=parent['goals'],stationary_goals=base['goals'],moving_goals=treat['goals']))
 
 
+# Run as a script
 if __name__=='__main__':
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('root',type=Path)

@@ -16,15 +16,18 @@ MEASURES = ('contact_rate', 'opponentward_hit_rate', 'projected_goal_mouth_hit_r
 
 
 def configuration(checkpoint, *, smoke=False):
+    """Build the first-contact campaign input from the default campaign template."""
     template = read(REPO / 'decision_making/cluster/campaign.json')
     evaluation = template['evaluation']
     # Keep these episodes disjoint from the parent's 90,000,000 development suite.
     for index, stage in enumerate(('development', 'validation', 'test'), start=1):
         evaluation[stage]['seed_start'] = 91_000_000 + 10_000 * index
+        # Smoke runs use their own tiny suites
         if smoke:
             evaluation[stage].update(seed_start=91_900_000 + 10_000 * index, episodes=6)
     stages = ['pilot' if smoke else 'interception-confirm', 'validation', 'test']
     slurm = dict(template['slurm'], concurrency=0)
+    # Short time limit for smoke jobs
     if smoke:
         slurm['time'] = '00:15:00'
     return dict(workflow=dict(type=WORKFLOW, stages=stages, smoke_only=smoke),
@@ -35,13 +38,16 @@ def configuration(checkpoint, *, smoke=False):
 
 
 def resolve(campaign):
+    """Build the shaped training config and the unshaped evaluation config from the frozen actor."""
     from decision_making.rl.train_ppo import _resolve_config
     from .pool import validate_interface
 
     parent = campaign['source']
+    # Only the agreed XY actor, with exploration reset
     if parent['source_sha256'] != SOURCE_SHA256 or not parent['reset_exploration']:
         raise ValueError('The campaign requires the agreed XY actor and fresh exploration')
     original = _resolve_config(source_config(parent), checkpoint=True)
+    # Parent must be the 32x32 interception policy on interface v3
     if (original['environment'], original['interface_version'], original['network']['hidden_sizes']) != (
             'interception_2d', 3, [32, 32]):
         raise ValueError('Unexpected checkpoint architecture or task interface')
@@ -64,9 +70,11 @@ def resolve(campaign):
 
 
 def build_tasks(campaign, root, stage):
+    """Train one fine-tune per seed, then evaluate each candidate (plus the frozen parent) separately."""
     from .campaign import stage_result
 
     training, validation, test = campaign['workflow']['stages']
+    # Training stage, or pick the candidates to evaluate
     if stage == training:
         return [dict(kind='train', config=dict(campaign['config'], seed=seed), seed=seed,
                      condition='first_contact_placement', initialization=campaign['source'],
@@ -91,8 +99,10 @@ def build_tasks(campaign, root, stage):
 
 
 def collect(campaign, root, stage, outputs):
+    """Collect training runs, or compare evaluated policies to the frozen parent per 100 shots."""
     from .campaign import training_collection
 
+    # Training stage: every run must be complete and evaluated
     if stage == campaign['workflow']['stages'][0]:
         candidates = [row for output in outputs for row in output['candidates']]
         for row in candidates:
@@ -106,12 +116,15 @@ def collect(campaign, root, stage, outputs):
     evaluations = [output['evaluation'] for output in outputs]
     suite = evaluations[0]['suite']
     candidates = [row for evaluation in evaluations for row in evaluation['candidates']]
+    # All tasks must have used the same suite
     if (any(evaluation['suite'] != suite for evaluation in evaluations)
             or len({row['evaluation_suite_id'] for row in candidates}) != 1):
         raise ValueError('First-contact evaluation must share one suite')
     frozen = next(row['validation'] for row in candidates if row['id'] == 'frozen')
     comparisons = []
+    # Compare each fine-tuned policy with the frozen parent
     for row in candidates:
+        # Skip the parent itself
         if row['id'] == 'frozen':
             continue
         metrics = row['validation']
@@ -124,6 +137,7 @@ def collect(campaign, root, stage, outputs):
 
 
 def main():
+    """Write a first-contact campaign input file."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--source', required=True, type=Path)
     parser.add_argument('--output', required=True, type=Path)
@@ -132,5 +146,6 @@ def main():
     write(args.output, configuration(args.source, smoke=args.smoke))
 
 
+# Run as a script
 if __name__ == '__main__':
     main()

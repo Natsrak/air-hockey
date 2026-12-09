@@ -7,16 +7,20 @@ import statistics
 
 
 def read_timings(path):
+    """Read move labels and predicted/observed Pico arrival times (ms) from a CSV."""
     required = {'move', 'predicted_arrival_ms', 'pico_arrival_ms'}
     with path.open(encoding='utf-8-sig', newline='') as stream:
         reader = csv.DictReader(stream)
+        # Older runs predate the firmware's arrival timing columns.
         if not required <= set(reader.fieldnames or ()):
             raise ValueError(f'{path.name} has no Pico arrival timings. Collect a run with the updated firmware.')
         moves, predicted, observed = [], [], []
+        # One row per completed move.
         for row in reader:
             try:
                 estimate = float(row['predicted_arrival_ms'])
                 done = float(row['pico_arrival_ms'])
+                # Reject unlabeled moves and non-positive or non-finite durations.
                 if not row['move'] or not all(math.isfinite(t) and t > 0 for t in (estimate, done)):
                     raise ValueError
             except (TypeError, ValueError):
@@ -24,12 +28,13 @@ def read_timings(path):
             moves.append(row['move'])
             predicted.append(estimate)
             observed.append(done)
-    if not moves:
+    if not moves:  # nothing to analyze
         raise ValueError(f'{path.name} contains no completed moves')
     return moves, predicted, observed
 
 
 def plot_timings(path, moves, predicted, observed, differences):
+    """Plot predicted vs observed durations and their difference per move to a PNG."""
     import matplotlib
 
     matplotlib.use('Agg')
@@ -63,11 +68,12 @@ def plot_timings(path, moves, predicted, observed, differences):
     error.set_xticklabels([f'{i:02d}  {move.replace("->", "→")}'
                            for i, move in enumerate(moves, 1)], rotation=45, ha='right')
     error.set_xlim(.45, len(moves) + .55)
+    # Shared minimal styling for both panels.
     for axis in (duration, error):
         axis.set_axisbelow(True)
         axis.grid(axis='y', color='#dfe6ee', linewidth=.8)
         axis.tick_params(axis='both', length=0, colors=ink, pad=5)
-        for spine in axis.spines.values():
+        for spine in axis.spines.values():  # hide the frame
             spine.set_visible(False)
     try:
         figure.savefig(path, dpi=300, facecolor='white')
@@ -76,6 +82,7 @@ def plot_timings(path, moves, predicted, observed, differences):
 
 
 def main():
+    """Summarize arrival-time error, write the plot and summary CSV, print stats."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('csv_file', type=Path, help='Movement benchmark CSV to analyze')
     args = parser.parse_args()
@@ -106,11 +113,12 @@ def main():
         parser.exit(1, f'{error}\n')
 
     print(f'{len(moves)} moves')
+    # Print each statistic as an aligned table row.
     for label, value in stats:
         formatted = '—' if value is None else str(value) if isinstance(value, int) else f'{value:.3f}'
         print(f'{label:<37} {formatted:>8}')
     print(f'Plot: {plot_path}\nSummary: {summary_path}')
 
 
-if __name__ == '__main__':
+if __name__ == '__main__':  # run as a script
     main()

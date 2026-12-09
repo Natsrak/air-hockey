@@ -13,10 +13,11 @@ inline void encodeTracePiece(const Piece &piece, char (&encoded)[81]) {
                           piece.c[3].x, piece.c[3].y};
   const char digits[] = "0123456789abcdef";
   char *next = encoded;
+  // Append each float's raw bits as hex
   for (float value : values) {
     uint32_t bits;
     memcpy(&bits, &value, sizeof(bits));
-    for (int shift = 28; shift >= 0; shift -= 4) {
+    for (int shift = 28; shift >= 0; shift -= 4) {  // most significant nibble first
       *next++ = digits[(bits >> shift) & 0xf];
     }
   }

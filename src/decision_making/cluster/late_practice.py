@@ -20,9 +20,11 @@ ARMS = ('original_schedule','retained_practice')
 
 
 def branch(parent, destination, seed, probability):
+    """Copy a 486,400-step parent checkpoint with only its late-practice probability changed."""
     state = torch.load(parent,map_location='cpu',weights_only=False)
     cfg = deepcopy(state['config'])
     kw = cfg['environment_kwargs']
+    # Parent must be the expected serve-curriculum checkpoint; arm is 0 or 0.2
     if (state['environment_steps'] != PARENT or cfg['seed'] != seed or not kw.get('serve_curriculum')
             or kw.get('late_practice_probability',0.) != 0 or cfg['training']['total_steps'] != FINAL
             or cfg['execution'] != dict(rollout_workers=4,evaluation_workers=8)
@@ -40,9 +42,11 @@ def branch(parent, destination, seed, probability):
 
 
 def shard(job):
+    """Evaluate one slice of a suite's episodes in a worker process."""
     path,suite,indices = job
     torch.set_num_threads(1)
     agent,cfg = load_agent(path)
+    # Stronger suite: opponent 25% faster and quicker to accelerate
     if suite == 'stronger':
         for key in ('opponent_speed','opponent_acceleration'):
             cfg['environment_kwargs'][key] *= 1.25
@@ -50,6 +54,7 @@ def shard(job):
 
 
 def run(root,source,index):
+    """Run one arm/seed continuation (index 0-5) to 1M steps and evaluate its checkpoints."""
     seed = SEEDS[index%3]
     arm = ARMS[index//3]
     folder = root/arm/str(seed)
@@ -59,12 +64,14 @@ def run(root,source,index):
     write(folder/'provenance.json',dict(parent=str(parent.resolve()),sha256=hashlib.sha256(parent.read_bytes()).hexdigest(),
                                         seed=seed,suites=SUITES,late_probability=cfg['environment_kwargs']['late_practice_probability']))
     summaries = list(folder.glob('*/summary.json'))
+    # Reuse a finished continuation; otherwise train it
     if summaries:
         summary, = summaries
         run_dir = summary.parent
     else:
         run_dir = train(cfg,resume=derived,output_root=folder,checkpoint_steps=(750000,))
     summary = load(run_dir/'summary.json')
+    # Continuation must cover exactly the remaining transition budget
     if (summary['session_environment_steps'] != FINAL-PARENT
             or sum(c['transitions'] for c in summary['episode_modes'].values()) != FINAL-PARENT
             or sum(c['transitions'] for c in summary['late_episode_modes'].values()) != 500000):
@@ -73,23 +80,28 @@ def run(root,source,index):
     mid = PARENT+((750000-PARENT+rollout-1)//rollout)*rollout
     stages = [('parent',parent),('midpoint',run_dir/'checkpoints'/f'step_{mid:09d}.pt'),('final',run_dir/'checkpoints/latest.pt')]
     with ProcessPoolExecutor(max_workers=8,mp_context=mp.get_context('spawn')) as pool:
+        # Evaluate parent, midpoint and final checkpoints on each suite
         for stage,path in stages:
             for suite,(start,n) in SUITES.items():
+                # Only the final checkpoint plays the match suites
                 if stage != 'final' and suite != 'practice':
                     continue
                 output = folder/f'{stage}_{suite}.json'
+                # Already evaluated
                 if output.exists():
                     continue
                 width = (n+7)//8
                 jobs = [(path,suite,range(i,min(i+width,n))) for i in range(0,n,width)]
                 rows = [r for chunk in pool.map(shard,jobs) for r in chunk]
                 sides = ('left','right') if suite=='practice' else ('robot','opponent')
+                # Every seed and side must be present, in order
                 if [(r['seed'],r['side']) for r in rows] != [(start+i//2,sides[i%2]) for i in range(n)]:
                     raise ValueError('Incomplete evaluation suite')
                 write(output,rows)
 
 
 def report(root):
+    """Write the late-practice tables and the advance decision for retained practice."""
     practice = ['| Seed | Schedule | Checkpoint | Touches | Crossings | Direct shots | Goals | Paddle m/s at contact |',
                 '|---:|---|---|---:|---:|---:|---:|---:|']
     matches = ['| Seed | Schedule | Opponent | Games | Goals for / against | Wins | Incoming touches / deliveries | Goals on opening robot serve |',
@@ -98,6 +110,7 @@ def report(root):
              '|---:|---|---:|---:|']
     scores = {}
     gains = []
+    # Tabulate each seed's two arms
     for seed in SEEDS:
         parent_counts = None
         for arm in ARMS:
@@ -106,9 +119,11 @@ def report(root):
             counts = load(summary)['late_episode_modes']
             starts = sum(mode['attempts'] for mode in counts.values())
             usage.append(f"| {seed} | {arm} | {counts['practice']['attempts']}/{starts} | {counts['practice']['transitions']} |")
+            # Practice-suite counts at each checkpoint
             for stage in ('parent','midpoint','final'):
                 rows = load(folder/f'{stage}_practice.json')
                 c = totals(rows)
+                # Both arms share a parent, so its outcomes must match
                 if stage=='parent':
                     identity = [(r['seed'],r['side'],r['counts'].get('direct',0),r['counts']['goals'],r['counts'].get('opening_contact',0)) for r in rows]
                     if parent_counts is not None and parent_counts != identity:
@@ -116,8 +131,10 @@ def report(root):
                     parent_counts = identity
                 speed = f"{c['first_paddle_speed_sum']/c['opening_contact']:.3f}" if c['opening_contact'] else '—'
                 practice.append(f"| {seed} | {arm} | {stage} | {c['opening_contact']} | {c['opening_crossing']} | {c['direct']} | {c['goals']} | {speed} |")
+                # Keep final practice totals for scoring
                 if stage=='final':
                     scores[seed,arm,'practice'] = c
+            # Final checkpoint's match results against both opponents
             for suite in ('original','stronger'):
                 rows = load(folder/f'final_{suite}.json')
                 c = totals(rows)

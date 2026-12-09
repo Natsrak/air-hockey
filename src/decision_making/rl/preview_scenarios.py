@@ -7,6 +7,7 @@ from .train_ppo import load_config, make_env
 
 
 def main():
+    """Draw one panel per reset scenario and save the figure."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--config', type=Path, required=True)
     parser.add_argument('--output', type=Path, required=True)
@@ -20,8 +21,10 @@ def main():
              ('possession', None), ('recovery', None)]
     fig, axes = plt.subplots(1, len(cases), figsize=(16, 6), constrained_layout=True)
     try:
+        # Reset into each scenario with its own seed and plot it.
         for index, ((kind, band), ax) in enumerate(zip(cases, axes)):
             options = dict(scenario=kind)
+            # Fast serves pick a speed band.
             if band is not None:
                 options['fast_band'] = band
             _, info = env.reset(seed=100+index, options=options)
@@ -29,6 +32,7 @@ def main():
             ax.add_patch(Rectangle((0, 0), .6564, 1.358, fill=False))
             low, high = env.bounds[:, 0], env.bounds[:, 1]
             ax.add_patch(Rectangle(low, *(high-low), fill=False, edgecolor='green', linestyle='--'))
+            # Draw puck and mallet with a velocity arrow.
             for body, color in [('puck', 'tab:red'), ('mallet', 'tab:blue')]:
                 p = [s[body+'_x'], s[body+'_y']]
                 radius = float(env.physics.model.geom(body+'_geom').size[0])
@@ -46,5 +50,6 @@ def main():
         plt.close(fig)
 
 
+# Run as a script.
 if __name__ == '__main__':
     main()

@@ -6,6 +6,7 @@ import time
 
 
 def pulse_scoreboard(device, protocol):
+    """Pulse scoreboard power once and wait up to 2 s for the Pico's confirmation."""
     import serial
 
     command_id = 1
@@ -17,19 +18,22 @@ def pulse_scoreboard(device, protocol):
             # The button-test sketch can wait up to three seconds for USB serial.
             time.sleep(3)
             port.reset_input_buffer()
-            if port.write(command) != len(command):
+            if port.write(command) != len(command):  # partial write: fail loudly
                 raise OSError("Incomplete scoreboard command")
             deadline = time.monotonic() + 2
+            # Read replies until confirmed or the 2 s deadline passes.
             while time.monotonic() < deadline:
                 line = port.readline().strip()
+                # Button-test sketch replies in plain text; the main sketch in JSON.
                 if protocol == "button-test":
-                    if line == b"Pico released POWER":
+                    if line == b"Pico released POWER":  # power button released: done
                         return
                 else:
                     try:
                         reply = json.loads(line)
                     except (ValueError, UnicodeDecodeError):
                         continue
+                    # Only the reply to our command counts; DONE or reject.
                     if isinstance(reply, dict) and reply.get("id") == command_id:
                         if reply.get("status") == "DONE":
                             return

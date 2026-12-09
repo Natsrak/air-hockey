@@ -46,11 +46,12 @@ STAGES = (('receipt_to_detection_ms', 'Receipt to detection done'),
 
 
 def read_events(path):
+    """Parse the JSON event lines of a runner log, skipping other output and bad lines."""
     events = []
     with Path(path).open() as stream:
-        for line in stream:
+        for line in stream:  # one event per line
             line = line.strip()
-            if line.startswith('{'):
+            if line.startswith('{'):  # only JSON lines are events
                 try:
                     events.append(json.loads(line))
                 except ValueError:
@@ -59,14 +60,16 @@ def read_events(path):
 
 
 def stats(values):
+    """Count, median, p95, p99, max and mean (ms) of the non-missing values."""
     values = sorted(value for value in values if value is not None)
-    if not values:
+    if not values:  # nothing to summarize
         return dict(count=0)
     return dict(count=len(values), median_ms=nearest_rank(values, .5), p95_ms=nearest_rank(values, .95),
                 p99_ms=nearest_rank(values, .99), maximum_ms=values[-1], mean_ms=sum(values) / len(values))
 
 
 def run_info(events):
+    """Controller, model and camera settings from the runner's ready event."""
     ready = next((e for e in events if e.get('event') == 'ready'), {})
     camera = (ready.get('vision_settings') or {}).get('camera') or {}
     return dict(controller=ready.get('controller'), model=ready.get('model'), model_sha256=ready.get('sha256'),
@@ -76,14 +79,16 @@ def run_info(events):
 
 
 def analyze(events):
+    """Per-MOVE stage latencies and the run summary from runner log events."""
     decisions = {e['decision_id']: e for e in events if e.get('event') == 'decision' and 'decision_id' in e}
     dispatches = {e['decision_id']: e for e in events if e.get('event') == 'trajectory_dispatch'}
     skips = {e['decision_id']: e.get('reason') for e in events if e.get('event') == 'trajectory_skip'}
     replies = [e for e in events if e.get('event') == 'trajectory_reply']
     rows = []
+    # One row per dispatched MOVE, in send order.
     for ident, dispatch in sorted(dispatches.items(), key=lambda item: item[1]['monotonic_s']):
         decision = decisions.get(ident)
-        if decision is None or decision.get('frame_age_ms') is None:
+        if decision is None or decision.get('frame_age_ms') is None:  # no frame receipt time
             continue
         received = decision['monotonic_s'] - decision['frame_age_ms'] / 1000
         policy = decision.get('queue_requested_monotonic_s')
@@ -101,6 +106,7 @@ def analyze(events):
                       if isinstance(reply.get('reply'), dict) and reply['reply'].get('status') == 'ERROR')
     answered = statuses.get('ACCEPTED', 0) + statuses.get('ERROR', 0)
     unsent = Counter()
+    # Count decisions that never sent a MOVE, by reason.
     for ident, decision in decisions.items():
         if ident not in dispatches:
             unsent[decision.get('timing_skipped') or skips.get(ident)
@@ -125,22 +131,24 @@ def analyze(events):
 
 
 def headline(summary):
-    if not summary['dispatched']:
+    """One-line K3a result summary for the run record."""
+    if not summary['dispatched']:  # nothing to report
         return 'no traced dispatches in the log'
     text = ('{dispatched} MOVEs over {seconds_spanned:.0f} s ({not_dispatched} decisions sent nothing); '
             'receipt->MOVE median {median_ms:.2f} p95 {p95_ms:.2f} p99 {p99_ms:.2f} max {maximum_ms:.2f} ms; '
             '{within_limit_percent:.1f}% within 50 ms; Pico rejections {rejection_rate_percent:.1f}%').format(
                 **dict(summary, rejection_rate_percent=summary['rejection_rate_percent'] or 0.))
     verdicts = summary.get('verdicts')
-    if verdicts:
+    if verdicts:  # append all three rule outcomes once graded
         text += '; p99 rule {}, every-MOVE rule {}, one-frame rule {}'.format(
             verdicts['p99']['status'], verdicts['strict']['status'], verdicts['legacy_one_frame']['status'])
     return text
 
 
 def plot(directory, rows):
+    """Save a latency histogram and a per-stage box plot for the run."""
     plt = pyplot()
-    if plt is None or not rows:
+    if plt is None or not rows:  # no matplotlib or no data
         return
     figure, (left, right) = plt.subplots(1, 2, figsize=(10, 3.8), gridspec_kw=dict(width_ratios=(3, 2)))
     left.hist([row['receipt_to_move_ms'] for row in rows], bins=60, color='C0')
@@ -163,17 +171,19 @@ def plot(directory, rows):
 
 
 def write_rows(directory, rows):
+    """Write the per-MOVE rows to k3_jetson.csv."""
     with open_csv('k3_jetson', tuple(rows[0]) if rows else ('decision_id',), directory) as writer:
-        for row in rows:
+        for row in rows:  # one CSV row per MOVE
             writer.writerow(tuple(row.values()))
 
 
 def verdicts(rows, summary, min_seconds):
     """All three K3a rules. p99 is the pass rule; strict and the one-frame rule are reported beside it."""
     def status(ok):
-        if not rows:
+        """Grade one rule: invalid with no MOVEs, inconclusive if play was too short."""
+        if not rows:  # no MOVEs measured
             return 'invalid'
-        if summary['seconds_spanned'] < min_seconds:
+        if summary['seconds_spanned'] < min_seconds:  # too little play
             return 'inconclusive'
         return 'pass' if ok else 'fail'
 
@@ -184,10 +194,12 @@ def verdicts(rows, summary, min_seconds):
 
 
 def verdict(rows, summary, min_seconds):
+    """The K3a pass/fail status: the p99 rule."""
     return verdicts(rows, summary, min_seconds)['p99']['status']
 
 
 def main():
+    """Analyze a runner log (or re-score a saved run), grade K3a, and save CSV and plots."""
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('log', type=Path, nargs='?', help='Runner JSONL from --trace-trajectories --log')
     parser.add_argument('--rescore', type=Path, metavar='RUN',
@@ -195,12 +207,13 @@ def main():
     parser.add_argument('--min-seconds', type=float, default=60.)
     add_run_arguments(parser)
     args = parser.parse_args()
+    # Re-score an existing run in place, or start a new run from a log.
     if args.rescore:
         directory = args.rescore
-        if not read_meta(directory):
+        if not read_meta(directory):  # not a run folder
             parser.error('{} is not a benchmark run folder'.format(directory))
         rows, summary = analyze(read_events(directory / 'runner.jsonl'))
-        if (directory / 'k3_jetson.csv').exists():
+        if (directory / 'k3_jetson.csv').exists():  # rewritten below
             (directory / 'k3_jetson.csv').unlink()  # derived; runner.jsonl is the raw data
     elif args.log:
         rows, summary = analyze(read_events(args.log))
@@ -218,5 +231,5 @@ def main():
     return 0 if status == 'pass' else 2
 
 
-if __name__ == '__main__':
+if __name__ == '__main__':  # run as a script
     sys.exit(main())

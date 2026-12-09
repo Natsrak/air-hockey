@@ -34,6 +34,7 @@ def apply_theme(model, *, near_color=ROBOT_COLOR, far_color=OPPONENT_COLOR):
     """
     model.geom('table').rgba[:] = TABLE_COLOR
     model.geom('puck_visual').rgba[:] = PUCK_COLOR
+    # Paint each mallet its player's color.
     for name, color in (('mallet_geom', near_color), ('opponent_geom', far_color)):
         try:
             geom = model.geom(name)
@@ -41,9 +42,12 @@ def apply_theme(model, *, near_color=ROBOT_COLOR, far_color=OPPONENT_COLOR):
             continue
         hidden = geom.rgba[3] == 0.
         geom.rgba[:] = color
+        # Keep a hidden mallet invisible.
         if hidden:
             geom.rgba[3] = 0.
+    # Paint every rail, corner and nub geom.
     for geom in range(model.ngeom):
+        # Only boundary geoms get the rail color.
         if model.geom(geom).name.startswith(RAIL_PREFIXES):
             model.geom_rgba[geom] = RAIL_COLOR
 
@@ -55,6 +59,7 @@ def rink_geoms(model, near_color=ROBOT_COLOR, far_color=OPPONENT_COLOR):
     half_width, half_length = table.size[:2]
     box = mujoco.mjtGeom.mjGEOM_BOX
     geoms = [(box, (20., 20., .01), (x, y, -.065), BACKDROP_COLOR)]
+    # Center line plus a colored goal mark at each end.
     for width, center_y, color in ((half_width - .02, y, CENTER_LINE_COLOR),
                                    (.075, y - half_length + .018, near_color),
                                    (.075, y + half_length - .018, far_color)):
@@ -65,7 +70,9 @@ def rink_geoms(model, near_color=ROBOT_COLOR, far_color=OPPONENT_COLOR):
 def paint_rink(scene, model, *, near_color=ROBOT_COLOR, far_color=OPPONENT_COLOR):
     """Append the rink markings to a scene (call after each ``mjv_updateScene``)."""
     axes = np.eye(3).ravel()
+    # Add each marking as a render-only scene geom.
     for kind, size, pos, rgba in rink_geoms(model, near_color, far_color):
+        # Stop if the scene has no room left.
         if scene.ngeom >= scene.maxgeom:
             return
         geom = scene.geoms[scene.ngeom]
@@ -80,6 +87,7 @@ def style_passive_viewer(viewer, model):
     with viewer.lock():
         apply_theme(model)
         user = getattr(viewer, 'user_scn', None)
+        # Draw markings in the viewer's user scene when it has one.
         if user is not None:
             user.ngeom = 0
             paint_rink(user, model)

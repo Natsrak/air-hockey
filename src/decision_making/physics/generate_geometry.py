@@ -19,14 +19,18 @@ END = '        <!-- END GENERATED TABLE BOUNDARY -->'
 
 
 def generate(xml: str, config: dict) -> str:
+    """Return the XML with its rail, corner and nub block rebuilt from measurements."""
     expected = {'corner_inner_radius_mm', 'corner_segments', 'corner_material_extent_mm',
                 'nub_center_from_corner_mm', 'nub_width_mm', 'nub_protrusion_mm'}
+    # Require exactly the known measurement keys.
     if set(config) != expected:
         raise ValueError(f'Expected configuration keys: {sorted(expected)}')
+    # Every measurement must be a finite positive number.
     if any(isinstance(v, bool) or not isinstance(v, (int, float)) or
            not math.isfinite(v) or v <= 0 for v in config.values()):
         raise ValueError('All geometry values must be finite positive numbers')
     segments = config['corner_segments']
+    # Corner arcs need a sensible segment count.
     if not isinstance(segments, int) or not 4 <= segments <= 256:
         raise ValueError('corner_segments must be an integer between 4 and 256')
     radius = config['corner_inner_radius_mm'] / 1000
@@ -41,10 +45,13 @@ def generate(xml: str, config: dict) -> str:
     # Preserve the existing goal endpoints, including their capsule end caps.
     goal_left = float(root.find("./worldbody/geom[@name='rail_end_neg_left']").get('fromto').split()[3])
     goal_right = float(root.find("./worldbody/geom[@name='rail_end_neg_right']").get('fromto').split()[0])
+    # Nubs must be wide enough to model as capsules.
     if width <= 2 * protrusion:
         raise ValueError('Nub width must exceed twice its protrusion for the capsule approximation')
+    # Corner material must end before the goal mouth and midline.
     if not radius < extent < min(goal_left, w - goal_right, length / 2):
         raise ValueError('Corner material extent must lie between the radius and the goal/half-length')
+    # Nubs must sit on the straight rail between the curve and the goal.
     if not radius < center - width / 2 < center + width / 2 < min(goal_left, w - goal_right, length / 2):
         raise ValueError('Nubs must fit on the straight portions between curve and goal/half-length')
     puck_z = float(root.find("./worldbody/body[@name='puck']").get('pos').split()[2])
@@ -52,6 +59,7 @@ def generate(xml: str, config: dict) -> str:
              '             Edit measurements in JSON; contact settings remain in XML defaults. -->']
 
     def geom(name, cls, a, b, size=None):
+        """Append one capsule geom line from point a to point b."""
         attrs = f' size="{size:.9f}"' if size is not None else ''
         coords = ' '.join(f'{v:.9f}' for v in (*a, *b))
         lines.append(f'        <geom name="{name}" class="{cls}"{attrs} fromto="{coords}"/>')
@@ -59,19 +67,23 @@ def generate(xml: str, config: dict) -> str:
     z = .001
     geom('rail_left_straight', 'rail', (-rail_radius, extent, z), (-rail_radius, length-extent, z))
     geom('rail_right_straight', 'rail', (w+rail_radius, extent, z), (w+rail_radius, length-extent, z))
+    # End rails on both goal ends, split around the goal mouth.
     for end, y in [('neg', -rail_radius), ('pos', length+rail_radius)]:
         geom(f'rail_end_{end}_left', 'rail', (extent,y,z), (goal_left,y,z))
         geom(f'rail_end_{end}_right', 'rail', (goal_right,y,z), (w-extent,y,z))
 
+    # Build the curved corner, its straight stubs and its nubs at each corner.
     for corner, x, y, sx, sy in [('ul',0,length,1,-1), ('ur',w,length,-1,-1),
                                  ('ll',0,0,1,1), ('lr',w,0,-1,1)]:
         def point(u, v, height=z):
+            """Map local inward (u, v) corner coordinates to table coordinates."""
             return (x + sx*u, y + sy*v, height)
         # Arc center is (radius,radius) in local inward coordinates. Offset
         # capsule centerlines outward by rail_radius to retain the inside radius.
         points = [point(radius-(radius+rail_radius)*math.cos(i*math.pi/(2*segments)),
                         radius-(radius+rail_radius)*math.sin(i*math.pi/(2*segments)))
                   for i in range(segments+1)]
+        # One capsule per arc segment.
         for i, (a,b) in enumerate(zip(points, points[1:])):
             geom(f'corner_{corner}_{i}', 'corner', a, b)
         geom(f'corner_{corner}_side_straight', 'corner', point(-rail_radius,radius), point(-rail_radius,extent))
@@ -80,6 +92,7 @@ def generate(xml: str, config: dict) -> str:
         geom(f'nub_{corner}_end', 'corner_nub', point(center-half,0,puck_z), point(center+half,0,puck_z), protrusion)
         geom(f'nub_{corner}_side', 'corner_nub', point(0,center-half,puck_z), point(0,center+half,puck_z), protrusion)
     lines.append(END)
+    # Replace the generated block, or the hand-written one on first run.
     if START in xml:
         start, end = xml.index(START), xml.index(END) + len(END)
     else:
@@ -92,6 +105,7 @@ def generate(xml: str, config: dict) -> str:
 
 
 def main():
+    """Regenerate the table boundary in the XML, or just check it with --check."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--config', type=Path, default=HERE/'table_geometry.json')
     parser.add_argument('--xml', type=Path, default=HERE/'air_hockey.xml')
@@ -99,7 +113,9 @@ def main():
     args = parser.parse_args()
     original = args.xml.read_text()
     updated = generate(original, json.loads(args.config.read_text()))
+    # Check mode compares only; otherwise back up and write.
     if args.check:
+        # Stale XML fails the check.
         if updated != original:
             parser.exit(1, 'XML geometry is stale; run generate_geometry.py\n')
         print('XML geometry matches measurements.')
@@ -107,6 +123,7 @@ def main():
         backup_stem = f'{args.xml.stem}_{date.today().isoformat()}'
         backup = args.xml.with_name(f'{backup_stem}{args.xml.suffix}')
         number = 1
+        # Claim the first unused dated backup name.
         while True:
             try:
                 backup_file = backup.open('xb')
@@ -122,5 +139,6 @@ def main():
         print(f'Updated geometry in {args.xml}')
 
 
+# Run as a script.
 if __name__ == '__main__':
     main()

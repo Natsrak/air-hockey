@@ -16,12 +16,14 @@ from decision_making.visualization.theme import style_passive_viewer
 
 
 def main():
+    """Bounce a puck around the policy-free table in a themed viewer."""
     physics = AirHockeyPhysics()
     # Launch the puck toward the right rail so it banks around the table.
     physics.reset(puck_position=(0.3282, 0.679), puck_velocity=(1, 0.5))
     with mujoco.viewer.launch_passive(physics.model, physics.data) as viewer:
         style_passive_viewer(viewer, physics.model)
         frame = physics.model.opt.timestep * 5
+        # Step five ticks per frame, paced to real time.
         while viewer.is_running():
             started = time.time()
             physics.step(n_steps=5)
@@ -29,5 +31,6 @@ def main():
             time.sleep(max(0., frame - (time.time() - started)))
 
 
+# Run as a script.
 if __name__ == '__main__':
     main()

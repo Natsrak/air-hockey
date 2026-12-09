@@ -6,11 +6,13 @@ source_root=$(realpath "$1")
 output=$(realpath -m "$2")
 report_job=$3
 source decision_making/cluster/common.sh
+# Require a successful source report before evaluating
 test "$(sacct -XnP -j "$report_job" -o State,ExitCode)" = 'COMPLETED|0:0'
 test -s "$source_root/report.md"
 test -s "$source_root/decision.json"
 head -n 7 "$source_root/report.md"
 mkdir "$output"
+# Record the hash of every parent and final checkpoint
 "$PYTHON" - "$source_root" "$output" <<'PY'
 from pathlib import Path
 import sys
@@ -27,6 +29,7 @@ for seed in SEEDS:
         hashes[f'{arm}-{seed}'] = digest(path)
 write(output/'checkpoint_hashes.json', hashes)
 PY
+# Submit prepare, then the evaluation array, then the report, each after the last succeeds
 batch=decision_making/cluster/offset_serve.sbatch
 prep=$(sbatch --parsable "$batch" prepare "$source_root" "$output")
 echo "$prep" > "$output/prepare.job"

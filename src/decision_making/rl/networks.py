@@ -13,6 +13,7 @@ from torch.distributions import Normal
 class ActorCritic(nn.Module):
     def __init__(self, observation_size: int, action_size: int,
                  hidden_sizes: tuple[int, ...] = (32, 32)):
+        """Build separate actor and critic MLPs and a learned action log std."""
         super().__init__()
         # Start with explicit nn.Linear layers, as in your homework.
         self.actor = self.build_mlp(observation_size, hidden_sizes, action_size)
@@ -38,9 +39,11 @@ class ActorCritic(nn.Module):
 
     @staticmethod
     def build_mlp(input_size, hidden_sizes, output_size):
+        """Build a tanh MLP with a linear output layer."""
         layers = []
         previous_size = input_size
 
+        # Each hidden layer is Linear followed by tanh.
         for hidden_size in hidden_sizes:
             layers.append(nn.Linear(previous_size, hidden_size))
             layers.append(nn.Tanh())

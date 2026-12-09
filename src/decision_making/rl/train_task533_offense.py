@@ -26,15 +26,18 @@ STAGES = ('prepare', 'train', 'final', 'report')
 
 
 def tasks(spec):
+    """List the (offense arm, replicate) training tasks."""
     return tuple(product(ARMS, range(1 if spec['smoke'] else 3)))
 
 
 def prepare(root, inputs, smoke):
+    """Freeze the experiment manifest from the verified Jonah bank run."""
     prior_path = inputs / 'bank_manifest.json'
+    # The prior manifest, recipe and held-out suite must be unchanged.
     if checksum(prior_path) != BANK_MANIFEST_SHA:
         raise ValueError('Expected the frozen manifest from the original Jonah bank run')
     prior = read(prior_path)
-    if prior['spec']['recipes'][RECIPE] != RECIPES[RECIPE]:
+    if prior['spec']['recipes'][RECIPE] != RECIPES[RECIPE]:  # recipe drifted
         raise ValueError('The selected PPO recipe changed')
     held_out = prior['evaluation_schedules']['held_out']
     if sum(row[3] is None for row in held_out) != 600 or sum(row[3] is not None for row in held_out) != 400:
@@ -51,25 +54,30 @@ def prepare(root, inputs, smoke):
                             setup_outgoing=SETUP_OUTGOING, setup_speed_reduction=.50,
                             setup_shot_speed=SETUP_SHOT_SPEED))
     agent, config = load_agent(checked_parent(spec, PARENT))
+    # Parent must be the 8-input, XY-target interception policy.
     if (config['interface_version'] != 3 or config['environment_kwargs']['action_mode'] != 'xy'
             or agent.network.actor[0].in_features != 8
             or agent.network.actor[-1].out_features != 2):
         raise ValueError('Unexpected parent policy interface')
+    # Smoke runs keep one live rally and one drill per phase.
     if smoke:
         held_out = [next(row for row in held_out if row[0] == phase and (row[3] is not None) == drill)
                     for phase, drill in product(range(4), (False, True))]
     manifest = dict(spec=spec, catalogs={split: prior['catalogs'][split] for split in ('train', 'held_out')},
                     evaluation_schedules={'held_out': held_out})
     path = root / 'manifest.json'
+    # Reuse an identical manifest; refuse to overwrite a different one.
     if path.exists():
-        if digest(read(path)) != digest(manifest):
+        if digest(read(path)) != digest(manifest):  # different experiment
             raise ValueError('Run directory already contains a different frozen experiment')
     else:
         write(path, manifest)
 
 
 def evaluate_task(root, manifest, task):
+    """Evaluate the frozen parent (task 0) or one trained checkpoint on the held-out suite."""
     spec = manifest['spec']
+    # Task 0 is the frozen parent; later tasks are trained runs.
     if task == 0:
         parent, = spec['parents']
         path = checked_parent(spec, parent)
@@ -77,7 +85,7 @@ def evaluate_task(root, manifest, task):
     else:
         row = read(report_path(root, 'confirm', task - 1))
         path = Path(row['checkpoint'])
-        if checksum(path) != row['sha256']:
+        if checksum(path) != row['sha256']:  # checkpoint must match its training report
             raise ValueError('Trained checkpoint changed before evaluation')
         row['label'] = 'trained'
     row['metrics'] = evaluate(path, manifest, 'held_out')
@@ -85,15 +93,17 @@ def evaluate_task(root, manifest, task):
 
 
 def summarize_model(row):
+    """Reduce one model's evaluation to scoring, defense and shot-speed statistics."""
     metrics = row['metrics']
     live = metrics['live']
     events = [event for rally in live for event in rally['goal_bound_releases']]
     examples = []
     shots = defaultdict(list)
+    # Group goal-bound shot speeds by kind and keep a few setup examples.
     for rally in live:
-        for event in rally['goal_bound_releases']:
+        for event in rally['goal_bound_releases']:  # each goal-bound release
             shots[event['kind']].append(event['speed'])
-            if event['setup'] is not None and len(examples) < 10:
+            if event['setup'] is not None and len(examples) < 10:  # keep up to 10 setup replays
                 examples.append(dict(seed=rally['seed'], learner_far=rally['learner_far'],
                                      difficulty=rally['phase'] + 1, opening=rally['planned_shot'],
                                      outcome=rally['outcome'], **event))
@@ -118,6 +128,7 @@ def summarize_model(row):
 
 
 def report(root, spec):
+    """Compare each offense arm with the frozen parent and matched controls."""
     rows = [summarize_model(read(report_path(root, 'final', i)))
             for i in range(1 + len(tasks(spec)))]
     frozen, *trained = rows
@@ -125,11 +136,13 @@ def report(root, spec):
                'hard_goal_bound_releases', 'setup_sequences')
     means = {arm: {key: mean(row[key] for row in trained if row['arm'] == arm) for key in numeric}
              for arm in ARMS}
+    # An arm improves scoring only if it beats both the frozen parent and the control arm.
     for arm, stats in means.items():
         stats['goals_vs_frozen'] = stats['goals'] - frozen['goals']
         stats['goals_vs_control'] = stats['goals'] - means['control']['goals']
         stats['improved_scoring'] = stats['goals_vs_frozen'] > 0 and stats['goals_vs_control'] > 0
     control_by_seed = {row['seed']: row for row in trained if row['arm'] == 'control'}
+    # Compare each run with the control run of the same seed.
     for row in trained:
         control = control_by_seed[row['seed']]
         row['goals_vs_matched_control'] = row['goals'] - control['goals']
@@ -140,6 +153,7 @@ def report(root, spec):
 
 
 def main():
+    """Run one cluster stage (prepare, train, final or report) under a per-task lock."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('stage', choices=STAGES)
     parser.add_argument('--output', required=True, type=Path)
@@ -153,13 +167,15 @@ def main():
     with lock.open('a') as stream:
         fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
         torch.set_num_threads(1)
+        # Prepare writes the manifest every other stage reads.
         if stage == 'prepare':
-            if args.inputs is None:
+            if args.inputs is None:  # needs the prior run's files
                 parser.error('prepare requires --inputs')
             prepare(root, args.inputs.resolve(), args.smoke)
             return
         manifest = read(root / 'manifest.json')
         spec = manifest['spec']
+        # Dispatch to reporting, final evaluation or one training task.
         if stage == 'report':
             report(root, spec)
         elif stage == 'final':
@@ -169,5 +185,6 @@ def main():
             train(root, 'confirm', task, manifest, PARENT, RECIPE, replicate, offense_arm=arm)
 
 
+# Run as a script.
 if __name__ == '__main__':
     main()

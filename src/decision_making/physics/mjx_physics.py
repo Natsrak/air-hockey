@@ -6,6 +6,7 @@ import numpy as np
 
 class MjxKernels:
     def __init__(self, platform='gpu'):
+        """Import JAX and MJX lazily and pick the accelerator device."""
         os.environ.setdefault('XLA_PYTHON_CLIENT_PREALLOCATE', 'false')
         try:
             import jax
@@ -20,6 +21,7 @@ class MjxKernels:
         self.jax, self.jnp, self.mjx = jax, jnp, mjx
 
     def __call__(self, physics):
+        """Compile batched step and puck-flight kernels for one table model."""
         jax, jnp, mjx = self.jax, self.jnp, self.mjx
         model = physics.model
         puck = model.geom('puck_geom').id
@@ -39,6 +41,7 @@ class MjxKernels:
                       for prefix in ('rail_end_neg', 'rail_end_pos'))
 
         def sense(data):
+            """Run collision detection and return body positions and per-geom puck contact distance."""
             sensed = mjx.collision(gpu_model, mjx.kinematics(gpu_model, data))
             contact = sensed._impl.contact
             first, second = contact.geom.T
@@ -48,6 +51,7 @@ class MjxKernels:
             return sensed.xpos, distances
 
         def step(qpos, qvel, ctrl, warmstart):
+            """Advance one MuJoCo tick and report the puck's contacts."""
             data = template.replace(qpos=qpos, qvel=qvel, ctrl=ctrl, qacc_warmstart=warmstart)
             stepped = mjx.step(gpu_model, data)
             # Match C MuJoCo's post-integration contact and position refresh.
@@ -55,17 +59,20 @@ class MjxKernels:
             return stepped.qpos, stepped.qvel, stepped.qacc_warmstart, xpos, distances
 
         def goal(xpos):
+            """Code the puck's goal state: 0 none, 1 robot goal, 2 opponent goal."""
             x, y = xpos[puck_body, :2]
             return jnp.where((y < goal_lines[0]) & (x >= home[0]) & (x <= home[1]), 1,
                              jnp.where((y > goal_lines[1]) & (x >= away[0]) & (x <= away[1]), 2, 0))
 
         def puck_flight(qpos, qvel, ctrl, warmstart, horizon, allowed_rail):
+            """Roll the puck forward until a goal, the horizon or an illegal rail hit."""
             data = template.replace(qpos=qpos, qvel=qvel, ctrl=ctrl, qacc_warmstart=warmstart)
             xpos, distances = sense(data)
             initial = (data, rails & (distances <= 0.), jnp.zeros(geom_count, dtype=jnp.int32),
                        goal(xpos), jnp.int32(0))
 
             def keep_going(carry):
+                """Continue while no goal, under the horizon, and rail hits are allowed."""
                 counts, end, tick = carry[2:]
                 total = jnp.sum(counts)
                 legal = ((allowed_rail == -2) | (total == 0)
@@ -74,6 +81,7 @@ class MjxKernels:
                 return (end == 0) & (tick < horizon) & legal
 
             def advance(carry):
+                """Step once, counting new rail contacts and checking for a goal."""
                 data, previous, counts, _, tick = carry
                 data = mjx.step(gpu_model, data)
                 xpos, distances = sense(data)
@@ -84,9 +92,11 @@ class MjxKernels:
             return end, counts, ticks, data.qpos[puck_x], jnp.linalg.norm(data.qvel[puck_dofs])
 
         def batched(fn):
+            """Wrap a kernel in jit(vmap) with NumPy-in, NumPy-out conversion."""
             kernel = jax.jit(jax.vmap(fn))
 
             def run(*inputs):
+                """Move inputs to the device, run the kernel and copy results back."""
                 values = tuple(np.asarray(value, dtype=np.float32)
                                if value.dtype.kind == 'f' else value for value in inputs)
                 args = jax.device_put(values, self.device)

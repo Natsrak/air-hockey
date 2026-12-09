@@ -35,17 +35,21 @@ SETUP_NAMES = {'config.json', 'campaign.json', 'tasks.json', 'metadata.json', 'm
 
 
 def document_id(document):
+    """Hash a JSON document's canonical form, so copies match regardless of formatting."""
     return hashlib.sha256(json.dumps(document, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
 
 
 def cluster_index(bundle):
+    """Index cluster runs, result documents and ledgers so local duplicates are skipped."""
     runs, documents, source_files, ledgers = set(), set(), [], {}
+    # Record identities of everything already collected from the cluster
     for name, text in bundle.get('files', {}).items():
         path = Path(name)
-        if path.name == 'metrics.csv':
+        if path.name == 'metrics.csv':  # a training run, keyed by its directory
             runs.add(path.parent.name)
-        if path.name in IDENTITY_NAMES:
+        if path.name in IDENTITY_NAMES:  # result files used to spot local duplicates
             source_files.append(name)
+            # Ledgers match by content; JSON results by canonical hash
             if path.name == 'jobs.tsv':
                 ledgers[text.strip()] = str(path.parent)
             else:
@@ -57,19 +61,21 @@ def cluster_index(bundle):
 
 
 def has_results(document, depth=0):
-    if depth >= 4:
+    """Tell whether a JSON document holds result-like keys within four levels."""
+    if depth >= 4:  # don't search deeper
         return False
-    if isinstance(document, list):
+    if isinstance(document, list):  # sample the first few entries
         return any(has_results(value, depth + 1) for value in document[:4])
-    if not isinstance(document, dict):
+    if not isinstance(document, dict):  # scalars hold no keys
         return False
     return any(EVIDENCE_KEY.search(key) and value not in (None, {}, [])
                or has_results(value, depth + 1) for key, value in document.items())
 
 
 def read_document(path):
+    """Parse a JSON file, or return None if unreadable or over the size cap."""
     try:
-        if path.stat().st_size <= MAX_ARTIFACT_BYTES:
+        if path.stat().st_size <= MAX_ARTIFACT_BYTES:  # skip oversized files
             return json.loads(path.read_text())
     except (OSError, UnicodeError, ValueError):
         pass
@@ -78,20 +84,22 @@ def read_document(path):
 
 def evaluation_rows(document, label=''):
     """Extract numeric results while leaving episode traces in the source files."""
-    if not isinstance(document, dict):
+    if not isinstance(document, dict):  # only objects carry named metrics
         return
     metrics = {key: value for key, value in document.items()
                if type(value) in (int, float) and math.isfinite(value) and (is_metric(key) or key in (
                    'episodes', 'rallies', 'goals_scored', 'goals_conceded', 'goal_differential',
                    'goal_difference', 'fast_bank_concession_rate', 'rejection_rate'))}
-    if 'goal_difference' in metrics and 'goal_differential' not in metrics:
+    if 'goal_difference' in metrics and 'goal_differential' not in metrics:  # normalize the name
         metrics['goal_differential'] = metrics.pop('goal_difference')
-    if metrics:
+    if metrics:  # emit this level's metrics
         yield label, metrics
+    # Recurse into nested result sections
     for key in ('metrics', 'validation', 'test', 'evaluation', 'summary', 'suite'):
         nested = document.get(key)
         if isinstance(nested, dict):
             yield from evaluation_rows(nested, f'{label} · {key}' if label else key)
+    # Recurse into each entry of ranked or candidate lists
     for key in ('candidates', 'ranking', 'ranked', 'results', 'held_out'):
         value = document.get(key)
         if isinstance(value, list):
@@ -100,12 +108,14 @@ def evaluation_rows(document, label=''):
 
 
 def training_curve(path, base):
+    """Load a run's metrics.csv as a learning curve (at most about 1200 points)."""
     config = read_document(path.parent / 'config.json') or {}
     metadata = read_document(path.parent / 'metadata.json') or {}
     summary = read_document(path.parent / 'summary.json') or {}
     rows = []
     try:
         with path.open(newline='') as handle:
+            # Keep numeric rows that have a step count
             for raw in csv.DictReader(handle):
                 try:
                     row = {key: float(value) for key, value in raw.items() if key and value not in (None, '')}
@@ -116,11 +126,11 @@ def training_curve(path, base):
                                  and (is_metric(key) or key in ('environment_steps', 'elapsed_seconds'))})
     except (OSError, UnicodeError):
         return None
-    if not rows:
+    if not rows:  # empty log
         return None
     stride = max(1, len(rows) // 1200)
     sampled = rows[::stride]
-    if sampled[-1] != rows[-1]:
+    if sampled[-1] != rows[-1]:  # always keep the final point
         sampled.append(rows[-1])
     revision = metadata.get('revision')
     directory = path.parent
@@ -133,6 +143,7 @@ def training_curve(path, base):
 
 
 def walk_evidence(root):
+    """Yield text result files under root, skipping archives, hidden dirs and symlinks."""
     for directory, dirs, files in os.walk(root):
         location = Path(directory)
         if '.git' in dirs or '.git' in files:
@@ -144,6 +155,7 @@ def walk_evidence(root):
             continue
         dirs[:] = [d for d in dirs if not d.startswith('.') and d not in ARCHIVE_DIRS
                    and not (location / d).is_symlink()]
+        # Only text-like result and log files
         for name in sorted(files):
             path = location / name
             if not path.is_symlink() and path.suffix in ('.json', '.jsonl', '.csv', '.md', '.txt', '.log'):
@@ -151,16 +163,19 @@ def walk_evidence(root):
 
 
 def scan_local_runs(root, indexed=None):
+    """Build a dashboard campaign per local run folder, skipping what the cluster already has."""
     indexed = indexed or {}
     known_runs = set(indexed.get('runs', ()))
     known_documents = set(indexed.get('documents', ()))
     known_files = set(indexed.get('files', ()))
     ledgers = indexed.get('ledgers', {})
     campaigns = []
-    if not root.is_dir():
+    if not root.is_dir():  # no local runs directory
         return dict(campaigns=[], warnings=[], collected_at=None)
     warnings = []
+    # Each top-level folder becomes one local campaign
     for folder in sorted(root.iterdir()):
+        # Skip files, links, hidden and archive folders
         if (not folder.is_dir() or folder.is_symlink() or folder.name.startswith('.')
                 or folder.name in ARCHIVE_DIRS):
             continue
@@ -172,28 +187,32 @@ def scan_local_runs(root, indexed=None):
         except (OSError, UnicodeError):
             remote_root = None
         runs, evidence, scores = [], [], []
+        # Classify each file as a training curve, result evidence, or skip it
         for path in files:
             relative = path.relative_to(folder).as_posix()
-            if remote_root and f'{remote_root}/{relative}' in known_files:
+            if remote_root and f'{remote_root}/{relative}' in known_files:  # downloaded copy of a cluster file
                 continue
+            # Training curves, unless the cluster already has this run
             if path.name == 'metrics.csv':
                 if path.parent.name in known_runs:
                     continue
                 run = training_curve(path, folder)
-                if run is not None:
+                if run is not None:  # record the curve, or note an empty log
                     runs.append(run)
                     evidence.append(dict(path=relative, kind='Training curve'))
                 else:
                     evidence.append(dict(path=relative, kind='Training log · no recorded samples'))
                 continue
+            # Skip cluster-known run summaries and setup or export files
             if path.parent.name in known_runs and path.name in ('summary.json', 'initial_evaluation.json'):
                 continue
             if path.name.lower() in SETUP_NAMES or path.name.endswith('.export.json'):
                 continue
             named = bool(EVIDENCE_NAME.search(path.name))
             document = read_document(path) if path.suffix == '.json' else None
-            if path.suffix == '.json' and document is None and named:
+            if path.suffix == '.json' and document is None and named:  # looks like results but won't parse
                 warnings.append(f'Local saved evidence could not be read: {folder.name}/{relative}')
+            # Keep files named like results or containing result keys, minus training configs and cluster duplicates
             if not (named or document is not None and has_results(document)):
                 continue
             if isinstance(document, dict) and {'environment', 'network', 'training'} <= document.keys():
@@ -204,11 +223,12 @@ def scan_local_runs(root, indexed=None):
                                  else 'Saved notes or log'))
             suite = (document.get('suite_sha256') or document.get('evaluation_suite_id')
                      if isinstance(document, dict) else None)
+            # One score row per metrics block found in the document
             for detail, metrics in evaluation_rows(document):
                 scores.append(dict(policy=relative, stage=detail or 'saved test', split='recorded',
                                    phase='Saved local evidence', suite_id=suite or f'{cid}:{relative}',
                                    metrics=metrics))
-        if not (runs or evidence):
+        if not (runs or evidence):  # nothing new in this folder
             continue
         times = [r['training_seconds'] for r in runs if r['training_seconds'] is not None]
         architectures = sorted({'×'.join(map(str, r['architecture'])) for r in runs if r['architecture']})

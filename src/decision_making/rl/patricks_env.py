@@ -48,6 +48,7 @@ def schedule(count):
 
 
 def summarize(records):
+    """Aggregate episode records into return, outcome and fallback rates."""
     eligible = [row for row in records if row['initially_feasible']]
     total_steps = sum(row['length'] for row in records)
     commands = sum(row['command_count'] for row in records)
@@ -75,10 +76,12 @@ def summarize(records):
 
 
 def by_feed(records):
+    """Summarize records per feed type and per crawl speed band."""
     groups = {}
+    # Group by feed; crawl shots also join their speed band.
     for record in records:
         groups.setdefault(record['shot_type'], []).append(record)
-        if record.get('crawl_band'):
+        if record.get('crawl_band'):  # Crawl shots carry a band.
             groups.setdefault(record['crawl_band'], []).append(record)
     return {name: summarize(group) for name, group in groups.items()}
 
@@ -87,6 +90,7 @@ class InterceptSearch:
     """Search sampled puck centers and verify witnesses on private planner copies."""
 
     def __init__(self, env):
+        """Build a ghost table whose mallet cannot touch the puck."""
         self.env = env
         self.physics = AirHockeyPhysics()
         mallet = self.physics.model.geom('mallet_geom').id
@@ -94,11 +98,13 @@ class InterceptSearch:
         self.invalidate()
 
     def invalidate(self):
+        """Drop the cached puck forecast so the next check re-simulates."""
         self.positions = np.empty((0, 2))
         self.times = np.empty(0)
         self.ready = False
 
     def forecast(self, state):
+        """Simulate the free puck and cache its position at each future decision time."""
         env = self.env
         ghost = self.physics
         position = (state['puck_x'], state['puck_y'])
@@ -111,21 +117,25 @@ class InterceptSearch:
         slow_seconds = env.slow_seconds
         armed = env.stall_armed
         positions = []
+        # One sample per remaining decision step of the episode.
         for _ in range(count):
+            # Physics steps within one decision; stop the forecast when the pass ends.
             for _ in range(env.frame_skip):
                 mujoco.mj_step(ghost.model, ghost.data)
                 y = ghost.data.qpos[qpos[1]]
                 vx, vy = ghost.data.qvel[qvel]
+                # Puck got past the reachable band, scored, or hit an end wall.
                 if (y < env.lowest_contact_y and vy < 0 or ghost.check_goal()
                         or env._wall_contact(env.end_walls, ghost)):
                     break
+                # Same stall rule as the live env.
                 if vx*vx + vy*vy >= STALL_SPEED**2:
                     armed, slow_seconds = True, 0.
                 elif armed:
                     slow_seconds += env.dt
-                    if slow_seconds >= STALL_SECONDS - 1e-9:
+                    if slow_seconds >= STALL_SECONDS - 1e-9:  # Puck stalled.
                         break
-            else:
+            else:  # Full decision step completed: record the puck position.
                 positions.append(ghost.data.qpos[qpos].copy())
                 continue
             break
@@ -134,12 +144,13 @@ class InterceptSearch:
         self.ready = True
 
     def feasible(self, state):
+        """Whether the planner can still put the mallet on the puck at some future step."""
         env = self.env
-        if not self.ready:
+        if not self.ready:  # Forecast lazily, once per pass.
             self.forecast(state)
         times = self.times - state['time']
         positions = self.positions
-        if not len(times):
+        if not len(times):  # No future puck positions to reach.
             return False
 
         planner = env.xy_motion
@@ -157,22 +168,24 @@ class InterceptSearch:
         possible = ((times > 1e-8) & (workspace_gap <= radius)
                     & (motor_distance <= times * env.limits.max_speed)
                     & np.all(delta - radius <= max_displacement, axis=1))
+        # Verify each candidate time on a copy of the real planner.
         for index in np.flatnonzero(possible):
             puck, t = positions[index], times[index]
             reached, _ = copy(planner).advance(t)
-            if np.linalg.norm(reached - puck) <= radius:
+            if np.linalg.norm(reached - puck) <= radius:  # Current plan already meets it.
                 return True
             direction = start - puck
             closer_edge = puck + .97 * radius * direction / max(np.linalg.norm(direction), 1e-12)
             candidates = (np.clip(closer_edge, lo, hi), nearest[index],
                           np.clip(puck + [0., -.97 * radius], lo, hi))
+            # Try a few contact points on the puck's edge as new targets.
             for target in candidates:
-                if np.linalg.norm(target - puck) > radius:
+                if np.linalg.norm(target - puck) > radius:  # Clipping moved it off the puck.
                     continue
                 trial = copy(planner)  # command replaces its coefficient and target arrays
-                if trial.command(target):
+                if trial.command(target):  # Planner accepted the move.
                     reached, _ = trial.advance(t)
-                    if np.linalg.norm(reached - puck) <= radius:
+                    if np.linalg.norm(reached - puck) <= radius:  # Arrives in time.
                         return True
         return False
 
@@ -182,8 +195,10 @@ class PatricksEnv(Interception2DEnv):
 
     def __init__(self, *, defense_mode='learned', workspace=WORKSPACE, episode_seconds=10.,
                  rejection_penalty_per_second=.5, **kwargs):
+        """Set up walls, the goal-cover point, the feasibility search and feed samplers."""
         super().__init__(workspace=workspace, episode_seconds=episode_seconds,
                          rejection_penalty_per_second=rejection_penalty_per_second, **kwargs)
+        # Validate the defense mode and the base env configuration.
         if defense_mode not in ('learned', 'enforced', 'goal_cover'):
             raise ValueError('Invalid defense mode')
         if (self.action_space.shape != (2,) or self.continuous or self.scenario_mixture is not None
@@ -206,12 +221,15 @@ class PatricksEnv(Interception2DEnv):
         }
 
     def set_curriculum_phase(self, index, phase):
+        """Switch to a curriculum phase's feed mixture."""
         self.curriculum_phase = index
         self.feed_mixture = phase['mixture']
 
     def reset(self, *, seed=None, options=None):
+        """Clear episode accounting, spawn a feed, and check initial reachability."""
         gym.Env.reset(self, seed=seed)
         options = dict(options or {})
+        # Reject unknown options.
         if set(options) - {'feed', 'crawl_band', 'puck_position', 'puck_velocity', 'paddle_position'}:
             raise ValueError('Unsupported patricks_env reset options')
         self._reset_accounting()
@@ -237,19 +255,22 @@ class PatricksEnv(Interception2DEnv):
         return self._observation(), self._info()
 
     def _reset_feed(self, options):
+        """Place the puck and paddle for a custom, sampled, or possession feed."""
         rng = self.np_random
         custom = any(key in options for key in ('puck_position', 'puck_velocity', 'paddle_position'))
         feed = options.get('feed')
+        # Custom states, else the requested feed, else sample from the mixture.
         if custom:
-            if feed or 'crawl_band' in options or not {'puck_position', 'puck_velocity'} <= options.keys():
+            if feed or 'crawl_band' in options or not {'puck_position', 'puck_velocity'} <= options.keys():  # Need both puck fields, no feed.
                 raise ValueError('Custom feeds require puck_position and puck_velocity')
             feed = 'custom'
         elif feed is None:
             probs = np.array(list(self.feed_mixture.values()))
             feed = rng.choice(tuple(self.feed_mixture), p=probs/probs.sum())
         band = options.get('crawl_band')
-        if band is not None and (feed != 'crawl_direct' or band not in CRAWL_BANDS):
+        if band is not None and (feed != 'crawl_direct' or band not in CRAWL_BANDS):  # Bands are crawl-only.
             raise ValueError('Invalid crawl band')
+        # Possession feeds reuse the hardware possession scenario.
         if feed in ('stationary', 'drifting'):
             self.scenario_mixture = {'possession': 1.}
             try:
@@ -260,13 +281,15 @@ class PatricksEnv(Interception2DEnv):
             return
 
         paddle = np.asarray(options.get('paddle_position', (rng.uniform(*self.bounds[0]), self.defense_y)))
+        # Paddle must start inside the gantry workspace.
         if (paddle.shape != (2,) or not np.isfinite(paddle).all()
                 or np.any(paddle < self.bounds[:, 0]) or np.any(paddle > self.bounds[:, 1])):
             raise ValueError('Paddle position must be inside the gantry workspace')
+        # Puck state per feed: custom, fast shot at the goal, or sampled shot.
         if custom:
             position = np.asarray(options['puck_position'], dtype=float)
             velocity = np.asarray(options['puck_velocity'], dtype=float)
-            if position.shape != (2,) or velocity.shape != (2,) or not np.isfinite([position, velocity]).all():
+            if position.shape != (2,) or velocity.shape != (2,) or not np.isfinite([position, velocity]).all():  # Validate it.
                 raise ValueError('Expected finite two-dimensional puck position and velocity')
         elif feed == 'fast':
             mouth = self.physics.goal_puck_center_bounds('rail_end_neg')
@@ -276,7 +299,7 @@ class PatricksEnv(Interception2DEnv):
         elif feed in ('direct', 'crawl_direct', 'left_bank', 'right_bank'):
             key = feed if feed in self.samplers else 'bank'
             speed = None
-            if feed == 'crawl_direct':
+            if feed == 'crawl_direct':  # Crawl speed comes from its band.
                 band = band or rng.choice(tuple(CRAWL_BANDS))
                 speed = rng.uniform(*CRAWL_BANDS[band])
             position, velocity, _ = self.samplers[key].sample(
@@ -290,10 +313,12 @@ class PatricksEnv(Interception2DEnv):
         self.xy_motion.reset(paddle)
         self.puck_history = PositionHistory()
         self.shot_metadata = dict(shot_type=str(feed), launch_speed=float(np.linalg.norm(velocity)))
-        if band is not None:
+        if band is not None:  # Tag crawl shots with their band.
             self.shot_metadata['crawl_band'] = str(band)
 
     def _record_entry(self, state):
+        """Record puck speed the first time it enters the gantry workspace."""
+        # Only the first entry counts.
         if self.incoming_speed is None and all(
             self.bounds[axis, 0] <= state[key] <= self.bounds[axis, 1]
             for axis, key in enumerate(('puck_x', 'puck_y'))
@@ -301,11 +326,13 @@ class PatricksEnv(Interception2DEnv):
             self.incoming_speed = float(np.hypot(state['puck_vx'], state['puck_vy']))
 
     def _wall_contact(self, walls, physics):
+        """Whether the puck touches any of the given wall geoms."""
         return any(c.dist <= 0 and ((c.geom1 == self.puck_geom and c.geom2 in walls)
                                    or (c.geom2 == self.puck_geom and c.geom1 in walls))
                    for c in physics.data.contact)
 
     def _info(self, accepted=True):
+        """Add feasibility, fallback and outcome fields to the step info."""
         info = super()._info(accepted)
         info.update({key: getattr(self, key) for key in EPISODE_FIELDS})
         info['curriculum_phase'] = self.episode_phase
@@ -314,6 +341,7 @@ class PatricksEnv(Interception2DEnv):
                     goals_conceded=self.goals_conceded, currently_feasible=self.currently_feasible)
 
     def _close_pass(self):
+        """End the current pass; return -1 if a reachable puck was missed."""
         missed = int(self.open_opportunity)
         self.feasible_misses += missed
         self.open_opportunity = False
@@ -322,12 +350,15 @@ class PatricksEnv(Interception2DEnv):
 
     @account_step
     def step(self, action):
+        """Command the paddle (or goal-cover fallback), simulate, and score the pass."""
+        # Must reset after an episode ends; actions must be finite.
         if self._finished:
             raise RuntimeError('Call reset() before stepping a new episode')
         action = np.asarray(action, dtype=float)
         if action.shape != self.action_space.shape or not np.isfinite(action).all():
             raise ValueError('Expected finite XY action')
         state = self.physics.get_state()
+        # Re-check reachability after the first step (reset already checked it).
         if state['time'] > 0:
             self.currently_feasible = (not self.pass_closed
                                        and not self._movement_contact_active
@@ -335,6 +366,7 @@ class PatricksEnv(Interception2DEnv):
         self.open_opportunity |= self.currently_feasible
         fallback = self.defense_mode == 'goal_cover' or (
             self.defense_mode == 'enforced' and not self.currently_feasible)
+        # Fallback covers the goal; this command isn't the policy's, so it isn't charged.
         if fallback:
             self._capture_policy_request = False
             accepted = self._command(self.goal_cover)
@@ -344,9 +376,11 @@ class PatricksEnv(Interception2DEnv):
             accepted = self._command(self._action_target(np.clip(action, -1., 1.)))
         reward = 0.
         contact_active = self._movement_contact_active
+        # Hold this command for frame_skip physics steps.
         for _ in range(self.frame_skip):
             state = self._advance()
             self._record_entry(state)
+            # New contact: credit a feasible contact and close the pass.
             if self._movement_contact_active and not contact_active:
                 self.contacted = True
                 self.feasible_contacts += int(self.open_opportunity)
@@ -354,25 +388,30 @@ class PatricksEnv(Interception2DEnv):
                 self.pass_closed = self.recovering_contact = True
                 self.search.invalidate()
             contact_active = self._movement_contact_active
+            # Reopen the pass once the puck is no longer moving away.
             if self.recovering_contact and not contact_active and state['puck_vy'] <= STALL_SPEED:
                 self.pass_closed = self.recovering_contact = False
 
             goal = self.physics.check_goal()
             robot_wall = self._wall_contact(self.robot_wall, self.physics)
-            if robot_wall and not self.robot_wall_active:
+            if robot_wall and not self.robot_wall_active:  # Puck reached our end wall: pass over.
                 reward += self._close_pass()
+            # Rebounding off our end wall starts a new pass.
             if self.robot_wall_active and not robot_wall:
                 self.pass_closed = False
                 self.search.invalidate()
             self.robot_wall_active = robot_wall
+            # Puck got behind the lowest reachable line.
             if state['puck_y'] < self.lowest_contact_y and state['puck_vy'] < 0:
                 reward += self._close_pass()
 
+            # Time how long a once-moving puck has been nearly still.
             if np.hypot(state['puck_vx'], state['puck_vy']) >= STALL_SPEED:
                 self.stall_armed = True
                 self.slow_seconds = 0.
             elif self.stall_armed:
                 self.slow_seconds += self.dt
+            # Episode outcome: goal, far back wall, stall, or timeout.
             if goal:
                 self.goals_scored = int(goal == 'opponent')
                 self.goals_conceded = int(goal == 'robot')
@@ -385,6 +424,7 @@ class PatricksEnv(Interception2DEnv):
                 self.outcome = 'stall'
             elif state['time'] >= self.episode_seconds - 1e-9:
                 self.outcome = 'timeout'
+            # Episode over: settle misses and record the result.
             if self.outcome:
                 reward += self._close_pass()
                 self.successful_return = self.contacted and self.outcome in ('goal_scored', 'opponent_back_wall')
@@ -394,13 +434,14 @@ class PatricksEnv(Interception2DEnv):
                                         timeout=int(self.outcome == 'timeout'))
                 break
         self._finished = self.outcome is not None
-        if self.render_mode == 'human':
+        if self.render_mode == 'human':  # Update the live viewer.
             self.render()
         timeout = self.outcome == 'timeout'
         return self._observation(), reward, self._finished and not timeout, timeout, self._info(accepted)
 
     def close(self):
-        for sampler in self.samplers.values():
+        """Close the feed samplers, the ghost table and the base env."""
+        for sampler in self.samplers.values():  # Each sampler owns a physics model.
             sampler.close()
         self.search.physics.close()
         super().close()

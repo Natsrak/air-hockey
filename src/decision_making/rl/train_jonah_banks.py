@@ -43,10 +43,12 @@ HARDEST = 'band_4'
 
 
 def tasks(spec, *, screening):
+    """List (parent, recipe, replicate) tasks for the Campaign 4 parents."""
     return sweep_tasks(spec, screening=screening, parents=PARENTS)
 
 
 def prepare(root, inputs, smoke):
+    """Write the frozen spec after checking each parent's interception interface."""
     spec = dict(version=1, rules='campaign4_banks', opponent='aggressive_human', smoke=smoke,
                 parent_source=dict(ref='codex/jonah-next', commit=SOURCE),
                 parents=PARENTS, parent_paths={p: str(inputs / f'{p}.pt') for p in PARENTS},
@@ -58,20 +60,22 @@ def prepare(root, inputs, smoke):
                 live_per_phase=dict(development=4 if smoke else 75, held_out=4 if smoke else 150),
                 reward=dict(goal=10., aim_cap=2., speed_cap=3., speed_start=1.5,
                             speed_full=4., rally_seconds=15.))
+    # Every parent must be an XY interception policy at the same defense line.
     for parent in PARENTS:
         _, config = load_agent(checked_parent(spec, parent))
         kwargs = config['environment_kwargs']
-        if (config['environment'] != 'interception_2d' or config['interface_version'] != 3
+        if (config['environment'] != 'interception_2d' or config['interface_version'] != 3  # wrong interface
                 or kwargs['action_mode'] != 'xy' or kwargs['defense_y'] != spec['defense_y']):
             raise ValueError(f'Unexpected transfer interface for {parent}')
     path = root / 'spec.json'
-    if path.exists() and digest(read(path)) != digest(spec):
+    if path.exists() and digest(read(path)) != digest(spec):  # refuse to mix experiments
         raise ValueError('Run directory has a different frozen spec')
     write(path, spec)
 
 
 @contextmanager
 def calibration_env(spec):
+    """Open a bank-curriculum environment on the first parent, then close it."""
     agent, config = load_agent(checked_parent(spec, next(iter(PARENTS))))
     env = BankCurriculumEnv(agent, config)
     try:
@@ -81,9 +85,11 @@ def calibration_env(spec):
 
 
 def validate_physical_bank(env, spec, task, phase, shot, openings):
+    """Gate a bank cell on how often openings reach goal inside the phase's speed band."""
     rng = rng_for('verification', task, spec['seeds'])
     band = spec['bands'][phase]
     rows = []
+    # Alternate learner ends and cycle through the catalog openings.
     for i in range(spec['gate_trials']):
         far = bool(i % 2)
         pool = openings[str(int(far))]
@@ -104,6 +110,7 @@ def validate_physical_bank(env, spec, task, phase, shot, openings):
 
 
 def prepare_catalog(root, spec, task):
+    """Build one (phase, shot) cell's opening catalogs; bank cells must pass the physical gate first."""
     phase, shot = CELLS[task]
     size = 2 if spec['smoke'] else 12
     band = spec['bands'][phase] if shot != 'direct' else None
@@ -111,10 +118,12 @@ def prepare_catalog(root, spec, task):
     result = dict(phase=phase, shot=shot, gate=None)
     try:
         with calibration_env(spec) as env:
+            # Bank shots are calibrated to their speed band and gated.
             if band:
                 openings = catalog(env, rng_for('calibration', task, spec['seeds']),
                                    phase, shot, size, profile=profile, arrival_band=band)
                 result['gate'] = validate_physical_bank(env, spec, task, phase, shot, openings)
+                # A failed full-run gate records the result and skips the catalogs.
                 if not result['gate']['passed'] and not spec['smoke']:
                     write(report_path(root, 'catalog', task), result)
                     return
@@ -129,6 +138,7 @@ def prepare_catalog(root, spec, task):
 
 
 def prepare_feeds(root, spec, task):
+    """Generate one cell's controlled bank feeds inside its arrival-speed band."""
     split, phase, far, shot = FEED_CELLS[task]
     band = spec['bands'][phase]
     low, high = band[:2]
@@ -139,16 +149,18 @@ def prepare_feeds(root, spec, task):
     count = 1 if spec['smoke'] else (25 if split == 'held_out' else 12 + extra)
     with calibration_env(spec) as env:
         rows = []
+        # Each feed must land in this phase's arrival-speed band.
         for i in range(count):
             feed = controlled_attempt(env, rng, far, shot, i % 3, arrival_range=(low, high),
                                       launch_range=(low * 1.4, high * 1.95))
-            if not in_arrival_band(feed['arrival_speed'], band):
+            if not in_arrival_band(feed['arrival_speed'], band):  # landed outside the band
                 raise ValueError(f'Controlled bank was assigned to the wrong speed band: {feed}')
             rows.append(dict(feed, protocol=f'band_{phase + 1}', phase=phase))
     write(report_path(root, 'feeds', task), dict(split=split, rows=rows))
 
 
 def freeze(root, spec):
+    """Check every cell's calibration gate, then freeze catalogs, feeds and schedules."""
     cells = [read(report_path(root, 'catalog', i)) for i in range(len(CELLS))]
     gates = [dict(phase=r['phase'], shot=r['shot'], gate=r['gate'],
                   catalog_error=r.get('catalog_error')) for r in cells]
@@ -157,7 +169,7 @@ def freeze(root, spec):
                  for row in gates)
     pilot = dict(passed=passed, cells=gates)
     write(root / 'pilot_report.json', pilot)
-    if not passed:
+    if not passed:  # stop before freezing a failed calibration
         raise ValueError(f'Physical calibration gate failed. See {root / "pilot_report.json"}')
     batches = [read(report_path(root, 'feeds', i)) for i in range(len(FEED_CELLS))]
     catalogs = {split: [{row['shot']: row['catalogs'][split] for row in cells if row['phase'] == phase}
@@ -170,26 +182,32 @@ def freeze(root, spec):
 
 
 def bank_metrics(metrics):
+    """Return the concession rate on the fastest bank band across both rails."""
     rails = metrics['drills_by_protocol'][HARDEST]
     return sum(r['conceded'] for r in rails.values()) / sum(r['count'] for r in rails.values())
 
 
 def summarize_models(metrics):
+    """Combine the ranking metrics with the mean hardest-bank concession rate."""
     return dict(**ranking_metrics(metrics),
                 hardest_bank_concession_rate=mean(bank_metrics(m) for m in metrics))
 
 
 def select(root, spec):
+    """Per parent, pick the recipe that concedes fewest fast banks without losing goal differential."""
     screen = [read(report_path(root, 'screen', i)) for i, _ in enumerate(tasks(spec, screening=True))]
     results = {}
+    # Compare each parent's screened recipes with its frozen baseline.
     for i, parent in enumerate(PARENTS):
         baseline = read(report_path(root, 'baseline', i))['metrics']
         frozen = summarize_models([baseline])
         recipes = {}
+        # Group this parent's screening results by recipe.
         for row in screen:
             if row['parent'] == parent:
                 recipes.setdefault(row['recipe'], []).append(row['metrics'])
         ranked = []
+        # A recipe is eligible only if it keeps the frozen goal differential.
         for recipe, metrics in recipes.items():
             stats = summarize_models(metrics)
             ranked.append(dict(recipe=recipe, **stats,
@@ -202,37 +220,43 @@ def select(root, spec):
 
 
 def evaluation_task(root, spec, manifest, stage, task):
+    """Evaluate a frozen parent or a fine-tuned checkpoint on the development or held-out suite."""
+    # The first tasks are the frozen parents; the rest are confirmation runs.
     if task < len(PARENTS):
         parent = tuple(PARENTS)[task]
         checkpoint = checked_parent(spec, parent)
         result = dict(parent=parent, label='frozen', checkpoint=str(checkpoint), sha256=checksum(checkpoint))
     else:
         result = read(report_path(root, 'confirm', task - len(PARENTS)))
+        # Pass through runs skipped for lack of an eligible recipe.
         if result.get('skipped'):
             write(report_path(root, stage, task), result)
             return
         result['label'] = 'fine_tuned'
         checkpoint = Path(result['checkpoint'])
-        if checksum(checkpoint) != result['sha256']:
+        if checksum(checkpoint) != result['sha256']:  # checkpoint must match its training report
             raise ValueError('Confirmation checkpoint changed')
     result['metrics'] = evaluate(checkpoint, manifest, 'development' if stage == 'baseline' else 'held_out')
     write(report_path(root, stage, task), result)
 
 
 def report(root, spec):
+    """Judge each parent's fine-tunes against it and rank every fine-tuned checkpoint."""
     rows = [read(report_path(root, 'final', i)) for i in range(len(PARENTS) + len(tasks(spec, screening=False)))]
     results, ranking = {}, []
+    # Success means fewer fast-bank goals conceded without losing goal differential.
     for baseline in rows[:len(PARENTS)]:
         parent = baseline['parent']
         frozen = summarize_models([baseline['metrics']])
         candidates = [r for r in rows if r['parent'] == parent and r['label'] == 'fine_tuned']
-        if not candidates:
+        if not candidates:  # no eligible recipe was trained
             results[parent] = dict(frozen=frozen, fine_tuned=None, success=False, status='no_eligible_recipe')
             continue
         fine_tuned = summarize_models([r['metrics'] for r in candidates])
         success = (fine_tuned['hardest_bank_concession_rate'] < frozen['hardest_bank_concession_rate']
                    and fine_tuned['goal_differential'] >= frozen['goal_differential'])
         results[parent] = dict(frozen=frozen, fine_tuned=fine_tuned, success=success)
+        # Add each fine-tuned checkpoint to the overall ranking.
         for candidate in candidates:
             ranking.append(dict(parent=parent, seed=candidate['seed'], checkpoint=candidate['checkpoint'],
                                 sha256=candidate['sha256'], **summarize_models([candidate['metrics']])))
@@ -242,6 +266,7 @@ def report(root, spec):
 
 
 def main():
+    """Run one staged cluster step under a per-task lock."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('stage', choices=STAGES)
     parser.add_argument('--output', type=Path, required=True)
@@ -255,27 +280,31 @@ def main():
     with lock.open('a') as stream:
         fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
         torch.set_num_threads(1)
+        # Prepare writes the spec every other stage reads.
         if stage == 'prepare':
-            if args.inputs is None:
+            if args.inputs is None:  # needs the parent checkpoints
                 parser.error('prepare requires --inputs')
             prepare(root, args.inputs.resolve(), args.smoke)
             return
         spec = read(root / 'spec.json')
+        # Calibration stages build data; later stages need the frozen manifest.
         if stage in ('catalog', 'feeds'):
             (prepare_catalog if stage == 'catalog' else prepare_feeds)(root, spec, task)
         elif stage == 'freeze':
             freeze(root, spec)
         else:
             manifest = read(root / 'manifest.json')
-            if not manifest['pilot']['passed']:
+            if not manifest['pilot']['passed']:  # calibration gate must have passed
                 raise ValueError('Run needs a passing frozen pilot and evaluation schedules')
+            # Dispatch evaluation, training, recipe selection or the final report.
             if stage in ('baseline', 'final'):
                 evaluation_task(root, spec, manifest, stage, task)
             elif stage in ('screen', 'confirm'):
                 parent, recipe, replicate = tasks(spec, screening=stage == 'screen')[task]
+                # Confirmation trains the selected recipe, or records a skip if none qualified.
                 if stage == 'confirm':
                     recipe = read(root / 'selection.json')[parent]['selected']
-                    if recipe is None:
+                    if recipe is None:  # no eligible recipe for this parent
                         write(report_path(root, stage, task), dict(parent=parent, label='skipped', skipped=True))
                         return
                 train(root, stage, task, manifest, parent, recipe, replicate)
@@ -285,5 +314,6 @@ def main():
                 report(root, spec)
 
 
+# Run as a script.
 if __name__ == '__main__':
     main()

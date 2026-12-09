@@ -21,24 +21,30 @@ from decision_making.hardware.policy import Policy
 
 
 def benchmark(policy_path, observations_path, iterations=10000, warmup=1000, label='standalone'):
+    """Time actor inference over recorded observations and report latency percentiles."""
+    # Enforce a statistically meaningful sample size
     if iterations < 10000 or warmup < 1:
         raise ValueError('Require at least 10000 decisions and positive warmup')
     policy = Policy(policy_path)
     with np.load(str(observations_path), allow_pickle=False) as data:
         observations = data['observations'].copy()
+    # Recorded observations must fit the policy's input size
     if (observations.ndim != 2 or len(observations) == 0
             or observations.shape[1] != policy.observation_size
             or not np.isfinite(observations).all()):
         raise ValueError('Recorded observations do not match policy')
+    # Untimed warmup so caches and allocations settle
     for i in range(warmup):
         policy.predict(observations[i % len(observations)])
     timings = np.empty(iterations)
+    # Timed decisions, cycling through the recording
     for i in range(iterations):
         observation = observations[i % len(observations)]
         start = time.perf_counter()
         policy.predict(observation)
         timings[i] = (time.perf_counter() - start) * 1000
     p50, p95, p99 = np.percentile(timings, [50, 95, 99]).tolist()
+    # Peak RSS: unavailable on Windows; bytes on macOS, KiB on Linux
     if resource is None:
         rss_bytes = None
     else:
@@ -58,6 +64,7 @@ def benchmark(policy_path, observations_path, iterations=10000, warmup=1000, lab
 
 
 def main():
+    """Run the benchmark from the command line and save the JSON result."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('policy', type=Path)
     parser.add_argument('observations', type=Path)
@@ -72,5 +79,5 @@ def main():
     print(json.dumps(result, indent=2))
 
 
-if __name__ == '__main__':
+if __name__ == '__main__':  # run as a script
     main()

@@ -3,12 +3,15 @@
 # Run from the local repo: bash decision_making/cluster/setup_hardware.sh -- hardware_v1
 set -euo pipefail
 
+# Print the command-line usage to stderr
 usage() { echo "Usage: bash decision_making/cluster/setup_hardware.sh {NETID|--|--netid NETID --} NEW_DIR [CONFIG_DIR [--reuse-resources]]" >&2; }
 source "$(dirname "${BASH_SOURCE[0]}")/cluster_account.sh"
 cluster_setup_args "$@" || { usage; exit 2; }
 set -- "${cluster_args[@]}"
+# Expect NEW_DIR plus an optional config directory and reuse flag
 [[ $# -ge 1 && $# -le 3 ]] || { usage; exit 2; }
 name="$1"
+# Directory names are restricted so remote paths can be single-quoted safely
 [[ "$name" =~ ^[a-zA-Z0-9_-]+$ ]] || {
     echo 'NEW_DIR must contain only letters, digits, underscores, or hyphens.' >&2
     exit 2
@@ -19,19 +22,24 @@ remote="$cluster_scratch/ECE459/$name"
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 config_dir="${2:-$root/decision_making/runs/hardware_config}"
 setup_mode=legacy
+# A config directory selects benchmark setup; --reuse-resources selects reuse
 [[ $# -ge 2 ]] && setup_mode=benchmark
 if [[ $# == 3 ]]; then
     [[ "$3" == --reuse-resources ]] || { usage; exit 2; }
     setup_mode=reuse
 fi
 campaign_name=hardware_campaign
+# Reused resources get a campaign named after the checkout
 [[ "$setup_mode" == reuse ]] && campaign_name="${name}_campaign"
+# Require local ssh and rsync
 for command in ssh rsync; do
     command -v "$command" >/dev/null || { echo "Missing command: $command" >&2; exit 1; }
 done
+# Require the sources that will be uploaded
 for file in cluster/upload.sh cluster/requirements.txt cluster/campaign.py; do
     [[ -f "$root/decision_making/$file" ]] || { echo "Missing source: $file" >&2; exit 1; }
 done
+# Require every campaign and smoke-test config
 for file in campaign.json interception.json return.json interception_smoke.json return_smoke.json; do
     [[ -f "$config_dir/$file" ]] || { echo "Missing configuration: $config_dir/$file" >&2; exit 1; }
 done
@@ -90,6 +98,7 @@ echo 'Preparing pilot (no jobs will be submitted):'
     --root "$campaign_root" --stage pilot
 REMOTE
 
+# Benchmark setup prints benchmark instructions instead of pilot instructions
 if [[ "$setup_mode" == benchmark ]]; then
 cat <<EOF
 Setup complete; no jobs submitted and campaign not frozen.

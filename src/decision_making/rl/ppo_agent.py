@@ -28,6 +28,7 @@ class ActionSample:
 class PPOAgent:
     def __init__(self, observation_size: int, action_size: int,
                  config: dict[str, Any], device: str = 'cpu'):
+        """Build the actor-critic, Adam optimizer and rollout buffer from config."""
         # config is the full JSON config; PPO settings are config['ppo'].
         self.device = torch.device(device)
         self.ppo_config = config["ppo"].copy()
@@ -38,6 +39,7 @@ class PPOAgent:
             hidden_sizes=tuple(config["network"]["hidden_sizes"]),
         ).to(self.device)
 
+        # Optionally override the starting exploration noise.
         if 'initial_std' in config['network']:
             with torch.no_grad():
                 self.network.log_std.fill_(float(np.log(config['network']['initial_std'])))
@@ -96,6 +98,7 @@ class PPOAgent:
         return value.item()
 
     def store_transition(self, transition: Transition) -> None:
+        """Append one collected step to the rollout buffer."""
         self.buffer.add(transition)
 
     def update(self) -> dict[str, float]:
@@ -116,6 +119,7 @@ class PPOAgent:
         Log actor_loss, critic_loss, approximate KL and clipping fraction.
         """
         epochs = self.ppo_config["update_epochs"]
+        # At least one pass over the rollout is required.
         if epochs <= 0:
             raise ValueError("update_epochs must be positive")
     
@@ -133,7 +137,9 @@ class PPOAgent:
         sample_count = 0
         epsilon = self.ppo_config["clip_epsilon"]
 
+        # Several passes over the same rollout.
         for _ in range(epochs):
+            # One clipped-PPO gradient step per shuffled minibatch.
             for batch in self.buffer.minibatches(
                 batch_size = self.ppo_config["batch_size"],
                 device=self.device,
@@ -185,6 +191,7 @@ class PPOAgent:
 
     def state_dict(self) -> dict[str, Any]:
         """Package agent state for a checkpoint after an update."""
+        # Unused experience would be lost from the checkpoint.
         if len(self.buffer) != 0:
             raise RuntimeError(
                 "Save checkpoints after an update, with an empty buffer"

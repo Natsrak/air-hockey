@@ -42,6 +42,7 @@ def lroundf(value):
 
 
 def xy_to_steps(x, y):
+    """Table mm to CoreXY motor A/B step positions (float32, unrounded)."""
     mx, my = F(x) * X_SIGN, F(y) * Y_SIGN
     return F((mx + my) * STEPS_PER_MM), F((mx - my) * STEPS_PER_MM)
 
@@ -50,19 +51,22 @@ class Cubic:
     """trajectory.cpp build() for v0 = v1 = 0, followed by a hold at p1."""
 
     def __init__(self, p0, p1, T):
+        """Store endpoints and duration T (s); precompute per-axis cubic coefficients."""
         self.p0 = (F(p0[0]), F(p0[1]))
         self.p1 = (F(p1[0]), F(p1[1]))
         self.T = F(T)
         T2, T3 = F(self.T * self.T), F(self.T * self.T * self.T)
         self.c2, self.c3 = [], []
+        # Rest-to-rest Hermite: c2 = 3D/T^2, c3 = -2D/T^3 per axis.
         for axis in range(2):
             D = F(self.p1[axis] - self.p0[axis])
             self.c2.append(F(F(F(3) * D) / T2))
             self.c3.append(F(F(F(-2) * D) / T3))
 
     def position(self, t):
+        """Position (mm) at t seconds after start, as eval() computes it."""
         t = F(t)
-        if t >= self.T:
+        if t >= self.T:  # past arrival: hold at p1
             return self.p1
         s = t if t > 0 else F(0)
         return tuple(F(self.p0[a] + s * F(F(0) + s * F(self.c2[a] + s * self.c3[a]))) for a in range(2))
@@ -76,10 +80,12 @@ def step_times(seg_start, count):
 
 
 def scheduled_T(rx_us, start_us, t_ms):
+    """Duration (s) of a scheduled MOVE: t_ms minus the lead from receipt to start."""
     return F(F(F(t_ms) * F(1e-3)) - F(F(start_us - rx_us) * F(1e-6)))
 
 
 def start_us(rx_us, delay_us=0):
+    """Trajectory start: LEAD_SEGS segments after the 1 ms segment containing receipt."""
     return ((rx_us + delay_us) // SEG_US + LEAD_SEGS) * SEG_US
 
 
@@ -90,22 +96,25 @@ def predict_last_step(p0, p1, rx_us, planned_us, t_ms=0, delay_us=0, limit_ms=60
     curve = Cubic(p0, p1, T)
     counts = [lroundf(v) for v in xy_to_steps(*curve.p0)]
     target = [lroundf(v) for v in xy_to_steps(*curve.p1)]
-    if counts == target:
+    if counts == target:  # move shorter than one step: no arrival step
         return None
     seg_start = start
+    # Step through 1 ms segments as core 1 does, up to limit_ms.
     for _ in range(limit_ms):
         seg_end = seg_start + SEG_US
         t = F(F(seg_end - start) * F(1e-6))
         wanted = [lroundf(v) for v in xy_to_steps(*curve.position(t))]
         last = None
+        # Each motor emits this segment's steps evenly spread.
         for axis in range(2):
             delta = wanted[axis] - counts[axis]
-            if delta:
+            if delta:  # this motor steps in this segment
                 times = step_times(seg_start, abs(delta))
                 counts[axis] = wanted[axis]
+                # Track this motor's final step when it reaches the endpoint.
                 if counts == target or wanted[axis] == target[axis]:
                     last = max(last or 0, times[-1])
-        if counts == target and last is not None:
+        if counts == target and last is not None:  # both motors at endpoint
             return last
         seg_start = seg_end
     return None

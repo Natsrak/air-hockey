@@ -41,6 +41,7 @@ elif a.command=='collect':
 
 
 def main():
+    """Build a fake repo with a stub campaign module and a pre-collected campaign root."""
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('directory', type=Path)
     p.add_argument('--fail', action='store_true')
@@ -58,6 +59,7 @@ def main():
     root.mkdir(parents=True)
     write(root / 'campaign.json', dict(code_fingerprint=fingerprint(repo),
           slurm={'partition':'compsci'}, smoke_fail=a.fail))
+    # Optionally make this fixture wait on another smoke campaign's test stage
     if a.dependency_root:
         import hashlib
         path = root / 'campaign.json'
@@ -67,11 +69,12 @@ def main():
             root=str(dependency_root), stages=['test'],
             campaign_sha256=hashlib.sha256((dependency_root/'campaign.json').read_bytes()).hexdigest()))
         write(path, config)
+    # Mark the early stages collected so only the last two run
     for stage in ['pilot', 'interception-search', 'interception-confirm', 'parents', 'return-search', 'return-confirm']:
         (root / stage).mkdir()
         write(root / stage / 'collected.json', {'smoke':True})
     print(json.dumps(dict(repo=str(repo), root=str(root))))
 
 
-if __name__ == '__main__':
+if __name__ == '__main__':  # run as a script
     main()

@@ -18,12 +18,14 @@ except ImportError:  # Windows
     LOCK_EX, LOCK_NB = 2, 4
 
     def flock(stream, operation):
+        """Lock the file's first byte, mimicking fcntl.flock's exclusive lock."""
         fd = stream if isinstance(stream, int) else stream.fileno()
         os.lseek(fd, 0, os.SEEK_SET)
         mode = msvcrt.LK_NBLCK if operation & LOCK_NB else msvcrt.LK_LOCK
         try:
             msvcrt.locking(fd, mode, 1)
         except OSError as exc:
+            # Non-blocking callers expect BlockingIOError, as with fcntl
             if operation & LOCK_NB:
                 raise BlockingIOError(*exc.args) from exc
             raise

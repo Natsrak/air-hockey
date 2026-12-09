@@ -35,11 +35,13 @@ OUTCOMES = ('opening_goal', 'near_miss', 'wide_miss', 'no_end_wall')
 
 
 def check_ranges(ranges):
+    """Refuse if the diagnostic seed block overlaps any archived seed range."""
     if any(lo < SEED_START+EPISODES and SEED_START < hi for lo, hi in ranges):
         raise ValueError('Diagnostic seed block overlaps archived seeds')
 
 
 def audit(cache):
+    """Collect seed ranges from archived campaign files in the dashboard cache and check ours is fresh."""
     bundle = read(cache)
     ranges = [span for name, value in bundle['files'].items()
               if Path(name).name in ('campaign.json', 'tasks.json', 'evaluation_context.json')
@@ -49,23 +51,28 @@ def audit(cache):
 
 
 def prepare(root, parent, candidate, seed_audit):
+    """Freeze the suite: verified actors, unshaped parent config and the 300 opening states."""
+    # Require the corrected physics model and a matching seed audit
     if checksum(REPO/'decision_making/physics/air_hockey.xml') != XML_SHA256:
         raise ValueError('Expected corrected refire XML')
     if (seed_audit['seed_start'], seed_audit['episodes']) != (SEED_START, EPISODES) or not seed_audit['archived_ranges']:
         raise ValueError('Expected archived seed audit for this diagnostic')
     actors = {}
+    # Pin the parent and candidate checkpoints by hash
     for name, path in zip(SHAS, (parent, candidate), strict=True):
         init = initialization(path)
-        if init['source_sha256'] != SHAS[name]:
+        if init['source_sha256'] != SHAS[name]:  # not the expected checkpoint
             raise ValueError(f'Checkpoint checksum mismatch for {name}')
         actors[name] = init
     config = _config_for(_resolve_config(source_config(actors[PARENT]), checkpoint=True), 'standard')
     kw = config['environment_kwargs']
+    # The parent must use the original shot mix with no reward shaping
     if (kw['shot_mixture'] != {'direct': .4, 'left_bank': .3, 'right_bank': .3}
             or any(kw.get(k) for k in ('opening_focus', 'opening_goal_bonus', 'aim_bonus', 'near_miss_bonus'))):
         raise ValueError('Expected the parent original-mix recipe without shaping')
     openings = []
     with closing(make_env(config)) as env:
+        # Record each seed's initial state so every actor replays the same opening
         for row in schedule(dict(seed_start=SEED_START, episodes=EPISODES), config):
             _, info = env.reset(seed=row['seed'], options={'shot_type':row['shot_type']})
             openings.append(dict(row, options=initial_state(info)))
@@ -77,9 +84,11 @@ def prepare(root, parent, candidate, seed_audit):
 
 
 def replay_chunk(actor, config, openings):
+    """Replay a slice of openings with one actor, tracking end-wall impacts."""
     import torch
     torch.set_num_threads(1)
     path = Path(actor['source'])
+    # Checkpoint must be unchanged since preparation
     if checksum(path) != actor['source_sha256']:
         raise ValueError('Diagnostic checkpoint changed')
     agent, _ = load_agent(path)
@@ -90,8 +99,10 @@ def replay_chunk(actor, config, openings):
 
 
 def run_task(root, index):
+    """Run one Slurm array task: replay all openings for one (actor, drill), split across CPUs."""
     suite = read(root/'suite.json')
     openings = suite['openings']
+    # Code, openings and physics must be unchanged since preparation
     if (suite['code_fingerprint'] != code_fingerprint() or digest(openings) != suite['opening_sha256']
             or checksum(REPO/'decision_making/physics/air_hockey.xml') != suite['xml_sha256']):
         raise ValueError('Diagnostic inputs changed after preparation')
@@ -99,6 +110,7 @@ def run_task(root, index):
     config = _config_for(suite['config'], drill)
     workers = min(len(openings), int(os.environ.get('SLURM_CPUS_PER_TASK', '1')))
     chunks = [openings[len(openings)*i//workers:len(openings)*(i+1)//workers] for i in range(workers)]
+    # Replay in-process on one CPU, otherwise in a spawned process pool
     if workers == 1:
         rows = replay_chunk(suite['actors'][actor], config, openings)
     else:
@@ -109,15 +121,19 @@ def run_task(root, index):
 
 
 def classify(row):
+    """Label an opening return: goal, near miss (within 100 mm of the goal), wide miss or no end-wall hit."""
+    # A goal outranks any wall impact
     if row['opening_goal']:
         return 'opening_goal'
     impact = row['opening_end_wall']
+    # The return never reached the opponent's end wall
     if impact is None:
         return 'no_end_wall'
     return 'near_miss' if impact['goal_distance_m'] <= .100+1e-12 else 'wide_miss'
 
 
 def metrics(rows):
+    """Outcome counts, near-miss share of unconverted returns, and mean wall impact speed."""
     returned = [row for row in rows if row['opening_return_seconds'] is not None]
     counts = Counter(map(classify, returned))
     total = len(returned)-counts['opening_goal']
@@ -129,20 +145,24 @@ def metrics(rows):
 
 
 def collect(root):
+    """Check coverage, summarize each actor/drill, and apply the 20% near-miss training gate."""
     suite = read(root/'suite.json')
     keys = ('seed', 'shot_type')
     expected = [tuple(row[k] for k in keys) for row in suite['openings']]
     groups = {}
+    # Load and validate each array task's output
     for actor, drill in GROUPS:
         d = read(root/f'{actor}-{drill}.json')
+        # Output must cover exactly the frozen openings
         if ((d['actor'],d['drill']) != (actor,drill) or d['opening_sha256'] != suite['opening_sha256']
                 or [tuple(row[k] for k in keys) for row in d['rows']] != expected):
             raise ValueError(f'Opening coverage mismatch for {actor} {drill}')
         rows = d['rows']
+        # Each end-wall hit must fall between the return and the first refire
         for row in rows:
             wall = row['opening_end_wall']
             start, stop = row['opening_return_seconds'], row['first_refire_seconds']
-            if wall is not None and (start is None or wall['seconds'] < start
+            if wall is not None and (start is None or wall['seconds'] < start  # hit outside the opening return
                                      or (stop is not None and wall['seconds'] > stop)):
                 raise ValueError('End-wall event fell outside the opening return')
         groups[f'{actor}/{drill}'] = dict(overall=metrics(rows), shots={
@@ -160,6 +180,7 @@ def collect(root):
              '', 'A near miss is a first opening end-wall impact within 100 mm of the legal goal opening.',
              '', '| Actor and drill | Opening | Episodes | Returns | Goals | Near misses | Wide misses | No end-wall hit | Mean impact speed (m/s) |',
              '|---|---|---:|---:|---:|---:|---:|---:|---:|']
+    # One table row per actor/drill and shot type, plus an all-shots row
     for label, group in groups.items():
         for shot, cell in (('all', group['overall']), *group['shots'].items()):
             speed = cell['mean_wall_impact_speed_m_s']
@@ -171,6 +192,7 @@ def collect(root):
 
 
 def main():
+    """Dispatch audit, prepare, run (one Slurm array task) or collect."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('mode', choices=('audit','prepare','run','collect'))
     parser.add_argument('--root', type=Path, required=True)
@@ -179,12 +201,13 @@ def main():
     parser.add_argument('--candidate', type=Path)
     parser.add_argument('--index',type=int,choices=range(len(GROUPS)),default=int(os.environ.get('SLURM_ARRAY_TASK_ID','0')))
     args = parser.parse_args()
+    # Dispatch on mode
     if args.mode == 'audit':
-        if not args.audit:
+        if not args.audit:  # needs the dashboard cache
             parser.error('audit requires --audit DASHBOARD_CACHE')
         write(args.root, audit(args.audit))
     elif args.mode == 'prepare':
-        if not all((args.audit,args.parent,args.candidate)):
+        if not all((args.audit,args.parent,args.candidate)):  # needs all three inputs
             parser.error('prepare requires --audit, --parent, and --candidate')
         prepare(args.root, args.parent, args.candidate, read(args.audit))
     elif args.mode == 'run':
@@ -193,5 +216,6 @@ def main():
         collect(args.root)
 
 
+# Run as a script
 if __name__ == '__main__':
     main()

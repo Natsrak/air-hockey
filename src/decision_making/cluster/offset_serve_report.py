@@ -8,21 +8,26 @@ from .timed_reward_study import load, write
 
 
 def interval(values, draws):
+    """Mean and 95% bootstrap interval over paddle starts."""
     a = np.asarray(values)
     return [float(a.mean()), *np.quantile(a[draws].mean(axis=1), [.025, .975]).tolist()]
 
 
 def display(ci):
+    """Format a mean [low, high] interval."""
     return f'{ci[0]:+.2f} [{ci[1]:+.2f}, {ci[2]:+.2f}]'
 
 
 def mean_dx(rows, contact):
+    """Mean mallet x travel in cm for touches (contact=1) or misses (0)."""
     values = [100*r['approach_x'] for r in rows if r['contact']==contact]
     return f'{np.mean(values):+.2f}' if values else '—'
 
 
 def metrics(rows, baseline, draws):
+    """Paired shift, goal, contact and shot-angle intervals for one controller."""
     def cube(panel, key):
+        """Reshape a panel to (start, gap, bearing, defender side)."""
         return np.asarray([r[key] for r in panel]).reshape(50, 3, 3, 2)
     dx = 100*cube(rows, 'approach_x')
     contact = cube(rows, 'contact')
@@ -34,12 +39,15 @@ def metrics(rows, baseline, draws):
     touch = interval(100*(contact[:,:,offset].mean(axis=(1,2,3))-contact[:,:,1].mean(axis=(1,2))), draws)
     angle_sums = np.zeros(50)
     angle_counts = np.zeros(50, dtype=int)
+    # Pair left- and right-defender trials of the same serve, per paddle start
     for i, (l, r) in enumerate(zip(rows[::2], rows[1::2], strict=True)):
+        # Only pairs where both shots have a measured angle
         if l['angle_deg'] is not None and r['angle_deg'] is not None:
             angle_sums[i//9] += (l['angle_deg']-r['angle_deg']+180)%360-180
             angle_counts[i//9] += 1
     pairs = int(angle_counts.sum())
     angle_ci = None
+    # Bootstrap the pooled angle change, skipping draws with no pairs
     if pairs:
         denominators = angle_counts[draws].sum(axis=1)
         eligible = denominators > 0
@@ -51,13 +59,16 @@ def metrics(rows, baseline, draws):
 
 
 def report(root):
+    """Write report.md and decision.json for the offset-serve study."""
     manifest = load(root/'manifest.json')
     cases = manifest['cases']
     baseline = load(root/'fixed.json')
     draws = np.random.default_rng(903702000).integers(50, size=(10000,50))
     summary, detail, decisions = [], [], {}
+    # Summarize each controller against the fixed stroke
     for name in NAMES:
         rows = baseline if name=='fixed' else load(root/f'{name}.json')
+        # Every row must match its frozen case and start positions
         for r, case in zip(rows, cases, strict=True):
             assert all(r[k]==v for k,v in case.items())
             np.testing.assert_allclose(r['actual_centers'], [case[k] for k in ('paddle','puck','defender')],
@@ -71,6 +82,7 @@ def report(root):
         outcomes = ' / '.join(str(sum(r[k] for r in offset)) for k in ('contact','crossing','goal'))
         summary.append([name, outcomes, display(m['left_cm']), display(m['right_cm']), display(m['goals_pp']),
                         display(m['contact_pp']), f"{angle} ({m['paired_shots']}/450)", 'yes' if m['transferable'] else '—'])
+        # Per gap and bearing outcome counts
         for gap in GAPS:
             for bearing in BEARINGS:
                 cell = [r for r in rows if r['gap_cm']==gap and r['bearing']==bearing]

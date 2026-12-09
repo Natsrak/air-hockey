@@ -10,14 +10,17 @@ mkdir "$output/logs"
 batch=decision_making/cluster/scripted_curriculum.sbatch
 ledger="$output/jobs.tsv"
 
+# Submit one Slurm stage (optionally an array, optionally after dependencies) and log its job ID
 submit() {
     local stage=$1 range=$2 dependencies=$3
     local args=(--parsable --kill-on-invalid-dep=yes --job-name="scripted-$stage"
                 --output="$output/logs/$stage-%j.out" --error="$output/logs/$stage-%j.err")
+    # Array jobs log per task
     if [[ -n $range ]]; then
         args+=(--array="$range" --output="$output/logs/$stage-%A_%a.out"
               --error="$output/logs/$stage-%A_%a.err")
     fi
+    # Start only after every dependency succeeds
     if [[ -n $dependencies ]]; then
         args+=(--dependency="afterok:$dependencies")
     fi
@@ -28,6 +31,7 @@ submit() {
     printf '%s\n' "$job"
 }
 
+# Chain every stage after the ones it depends on
 prepare=$(submit prepare '' '')
 pilot=$(submit pilot 0-7 "$prepare")
 feeds=$(submit feeds 0-7 "$prepare")

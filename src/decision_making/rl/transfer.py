@@ -43,27 +43,35 @@ class ActionField:
 def planned_xy_interface(config, env):
     """Sensor XY v3 and goal-aware return v4; continuous transfer unsupported."""
     expected_version = config['interface_version'] if config.get('interface_version') in (5, 6) else 4 if config['environment'] in ('return_2d', 'match_2d') else 3
+    # Reject unexpected interface versions and continuous-action environments.
     if config['interface_version'] != expected_version or getattr(env, 'continuous', False):
         raise ValueError('This adapter requires non-continuous interception v3 or return v4')
     fields = [ObservationField(f'{body}_{axis}') for body in ('puck', 'mallet')
               for axis in ('x', 'y', 'vx', 'vy')]
+    # Return and match tasks append the goal-state fields.
     if config['environment'] in ('return_2d', 'match_2d'):
         fields.extend(ObservationField(name) for name in GOAL_FIELDS)
     actions = [ActionField(f'mallet_{axis}_target', float(bounds[0]), float(bounds[1]))
                for axis, bounds in zip(('x', 'y'), env.bounds)]
+    # Opponent-aware schema appends the opponent's position fields.
     if config.get('observation_schema') == 'opponent_position_v1':
         fields.extend(ObservationField(name) for name in ('opponent_x', 'opponent_y', 'opponent_position_valid', 'opponent_observation_age_s'))
+    # v5 and v6 also command an arrival velocity per axis.
     if config['interface_version'] in (5, 6):
         actions += [ActionField('mallet_'+axis+'_arrival', -env.limits.max_speed,
                                env.limits.max_speed, 'corexy_scaled_velocity') for axis in ('vx', 'vy')]
+    # v6 also commands the arrival time.
     if config['interface_version'] == 6:
         actions.append(ActionField('arrival_time_s', *env.arrival_time_range_s, 'normalized_duration_after_receipt'))
+    # The declared interface must match the environment's spaces.
     if len(fields) != env.observation_space.shape[0] or len(actions) != env.action_space.shape[0]:
         raise ValueError('Environment interface changed; update the transfer adapter first')
     return fields, actions
 
 
 def planned_xy_adapter(source_config, target_config, source_env, target_env):
+    """Check matching control timing and limits, then return both interfaces."""
+    # Control period, motion limits and workspace must be identical.
     if source_env.frame_skip != target_env.frame_skip or source_env.dt != target_env.dt:
         raise ValueError('Transfer requires matching control periods (frame_skip and timestep)')
     if source_env.limits != target_env.limits or not np.array_equal(source_env.bounds, target_env.bounds):
@@ -84,7 +92,9 @@ ADAPTERS = {
 
 
 def select_adapter(source_config, target_config):
+    """Return the registered adapter for a source-to-target environment pair."""
     pair = (source_config.get('environment'), target_config.get('environment'))
+    # Only explicitly approved environment pairs may transfer.
     if pair not in ADAPTERS:
         raise ValueError(f'No verified transfer adapter for {pair[0]} -> {pair[1]}. '
                          '1D and self-play transfers are not implemented. '
@@ -99,6 +109,7 @@ def copy_actor(source, target, source_fields, target_fields, source_actions,
     Critic and optimizer are untouched. Unknown target features initially have
     zero influence. Missing source features or changed action semantics fail.
     """
+    # Validate actions, field names and scales before touching weights.
     if source_actions != target_actions:
         raise ValueError('Action names, order, bounds and encoding must match exactly')
     source_names = [f.name for f in source_fields]
@@ -106,22 +117,26 @@ def copy_actor(source, target, source_fields, target_fields, source_actions,
     if len(set(source_names)) != len(source_names) or len(set(target_names)) != len(target_names):
         raise ValueError('Observation names must be unique')
     missing = set(source_names) - set(target_names)
-    if missing:
+    if missing:  # every source input needs a target slot
         raise ValueError(f'Target is missing source observation fields: {sorted(missing)}')
+    # Each field's encoding must be invertible.
     for field in (*source_fields, *target_fields):
         if not np.isfinite([field.scale, field.offset]).all() or field.scale == 0:
             raise ValueError('Observation scales must be finite/nonzero and offsets finite')
     src = source.network.actor.state_dict()
     dst = target.network.actor.state_dict()
+    # Only the input layer may differ between source and target actors.
     if src.keys() != dst.keys() or any(src[k].shape != dst[k].shape
                                       for k in src if k != '0.weight'):
         raise ValueError('Actor hidden layers and output architecture must match')
+    # Input layer widths must match the declared observation fields.
     if (src['0.weight'].shape != (dst['0.weight'].shape[0], len(source_fields))
             or dst['0.weight'].shape[1] != len(target_fields)):
         raise ValueError('Actor dimensions do not match the declared observation interfaces')
     adapted = {k: value.clone() for k, value in src.items()}
     adapted['0.weight'] = torch.zeros_like(dst['0.weight'])
     mappings = []
+    # Move each source input column to its target slot, folding rescaling into weight and bias.
     for index, field in enumerate(source_fields):
         target_index = target_names.index(field.name)
         target_field = target_fields[target_index]
@@ -132,6 +147,7 @@ def copy_actor(source, target, source_fields, target_fields, source_actions,
         mappings.append(dict(source=field.name, source_index=index, target=field.name,
                              target_index=target_index, multiplier=multiplier, offset=offset))
     target.network.actor.load_state_dict(adapted)
+    # Keep the source's exploration noise unless asked to reset it.
     if not reset_exploration:
         with torch.no_grad():
             target.network.log_std.copy_(source.network.log_std)
@@ -154,20 +170,21 @@ def transfer_checkpoint(source_path: Path, target_config: dict, output_dir: Path
     so provenance remains accurate even if training atomically replaces it.
     """
     source_path, output_dir = Path(source_path).expanduser().resolve(), Path(output_dir).expanduser().resolve()
-    if output_dir.exists():
+    if output_dir.exists():  # never overwrite an earlier transfer
         raise FileExistsError(f'Output directory already exists: {output_dir}; choose a new directory')
     data = source_path.read_bytes()
     state = torch.load(io.BytesIO(data), map_location='cpu', weights_only=False)
-    if state.get('format_version') != 1:
+    if state.get('format_version') != 1:  # unknown checkpoint layout
         raise ValueError('Unsupported checkpoint format')
     from .train_ppo import require_approved_initialization
     require_approved_initialization(state)
     adapter_name, adapter = select_adapter(state['config'], target_config)
     source_config, target_config = _resolve_config(state['config'], checkpoint=True), _resolve_config(target_config)
-    if source_config['network']['hidden_sizes'] != target_config['network']['hidden_sizes']:
+    if source_config['network']['hidden_sizes'] != target_config['network']['hidden_sizes']:  # same hidden layers
         raise ValueError('Actor hidden layers must match; use the source network.hidden_sizes')
     settings = target_config['training']
     count = settings['evaluation_episodes'] if evaluation_episodes is None else evaluation_episodes
+    # Validate the episode count and optional seeds.
     if type(count) is not int or count < 1:
         raise ValueError('evaluation_episodes must be a positive integer')
     if critic_seed is not None and (type(critic_seed) is not int or not 0 <= critic_seed < 2**32):
@@ -195,6 +212,7 @@ def transfer_checkpoint(source_path: Path, target_config: dict, output_dir: Path
             torch.manual_seed(seed)
             target_agent = PPOAgent(target_env.observation_space.shape[0],
                                     target_env.action_space.shape[0], target_config)
+            # Optionally rebuild the critic from its own seed.
             if critic_seed is not None:
                 # Construct the critic alone: actor head size must not affect its RNG.
                 with torch.random.fork_rng():
@@ -205,6 +223,7 @@ def transfer_checkpoint(source_path: Path, target_config: dict, output_dir: Path
             report = copy_actor(source_agent, target_agent, source_interface[0],
                                 target_interface[0], source_interface[1], target_interface[1],
                                 reset_exploration=reset_exploration)
+            # Same-interface transfer must reproduce the source actor exactly.
             if target_config['environment'] == 'patricks_env':
                 inputs = torch.linspace(-1., 1., 64).reshape(8, 8)
                 with torch.no_grad():
@@ -247,6 +266,7 @@ def transfer_checkpoint(source_path: Path, target_config: dict, output_dir: Path
 
 
 def main(argv=None):
+    """Parse the command line, write the transferred checkpoint and print next steps."""
     import argparse
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--source', type=Path, required=True, help='trusted source .pt checkpoint')
@@ -261,7 +281,7 @@ def main(argv=None):
     args = parser.parse_args(argv)
     try:
         config = load_config(args.target_config)
-        if args.learning_rate is not None:
+        if args.learning_rate is not None:  # optional learning-rate override
             config['ppo']['learning_rate'] = args.learning_rate
         checkpoint = transfer_checkpoint(args.source, config, args.output_dir,
                                          reset_exploration=args.reset_exploration,
@@ -278,5 +298,6 @@ def main(argv=None):
         '--resume', str(checkpoint)]))
 
 
+# Run as a script.
 if __name__ == '__main__':
     main()

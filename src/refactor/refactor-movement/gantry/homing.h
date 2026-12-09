@@ -26,8 +26,8 @@ class Axis {
   Output update(bool pressed, bool oppositePressed, float position, uint32_t now);
   bool hold(uint32_t now);
   void cancel();
-  Phase phase() const { return phase_; }
-  const char *error() const { return error_; }
+  Phase phase() const { return phase_; }  // current homing phase
+  const char *error() const { return error_; }  // failure reason, or null
  private:
   Config c_{};
   Phase phase_=Phase::Idle;

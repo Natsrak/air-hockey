@@ -5,15 +5,19 @@ set -euo pipefail
 root="${1:?Study directory required}"
 test -f "$root/study.json"
 mkdir -p "$root/jobs"
+# Submit a stage array once, reusing its recorded job ID on reruns
 submit() {
     local stage="$1" array="$2" dependency="${3:-}" jobfile="$root/jobs/$1"
     local args=(--parsable --array="$array" --kill-on-invalid-dep=yes)
+    # Start only after the dependency succeeds
     if [[ -n "$dependency" ]]; then args+=(--dependency="afterok:$dependency"); fi
+    # Submit only if no job ID is recorded yet
     if [[ ! -s "$jobfile" ]]; then
         sbatch "${args[@]}" decision_making/cluster/timed_reward_study.sbatch "$root" "$stage" > "$jobfile"
     fi
     cut -d';' -f1 "$jobfile"
 }
+# Chain the study stages
 train_id=$(submit train 0-11)
 screen_id=$(submit screen 0 "$train_id")
 sweep_id=$(submit sweep 0-5 "$screen_id")

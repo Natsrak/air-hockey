@@ -11,10 +11,12 @@ RECOVERY_STAGES = ['interception-confirm', 'parents', 'return-search',
 
 
 def recovery_config(source):
+    """Derive a velocity-recovery campaign that reconfirms the source's best interception config."""
     source = Path(source)
     c = copy.deepcopy(read(source / 'campaign.json'))
     candidates = read(source / 'interception-search/collected.json')['candidates']
     winner = ranked_candidates(candidates, 1)[0]
+    # The winning checkpoint must be the one that was collected
     if checksum(winner['checkpoint']) != winner['checkpoint_sha256']:
         raise ValueError('Original winning checkpoint checksum changed')
     c['interception']['config'] = copy.deepcopy(winner['config'])
@@ -29,10 +31,12 @@ def recovery_config(source):
 
 
 def freeze(c, root, stage, nice=0):
+    """Write the input config beside a new campaign root and prepare its first stage."""
     c = copy.deepcopy(c)
     c.pop('code_fingerprint', None)
     c['slurm']['nice'] = nice
     path = Path(root).parent / (Path(root).name + '_input.json')
+    # Never reuse an existing root or input file
     if path.exists() or Path(root).exists():
         raise FileExistsError(root)
     write(path, c)

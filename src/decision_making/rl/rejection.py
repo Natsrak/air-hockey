@@ -5,12 +5,15 @@ import numpy as np
 
 
 def validate_rate(rate):
+    """Return the rejection penalty rate as a nonnegative float."""
+    # Reject non-numeric, infinite or negative rates.
     if type(rate) not in (int, float) or not np.isfinite(rate) or rate < 0:
         raise ValueError('rejection_penalty_per_second must be finite and nonnegative')
     return float(rate)
 
 
 def rejection_cost(rate, accepted, duration, *, policy_requested=True):
+    """Return the negative reward for time spent on a rejected policy command."""
     return -rate * duration if policy_requested and not accepted else 0.
 
 
@@ -22,6 +25,7 @@ def account_step(step):
     """
     @functools.wraps(step)
     def wrapped(self, action):
+        """Run the step, then add the rejection cost and command diagnostics."""
         started = float(self.physics.data.time)
         self._policy_request = None
         self._capture_policy_request = self.mode != 'recover'
@@ -34,6 +38,7 @@ def account_step(step):
         duration = float(self.physics.data.time)-started
         cost = rejection_cost(self.rejection_penalty_per_second, accepted, duration,
                               policy_requested=request is not None)
+        # Accumulate rejected time for envs that report it.
         if 'rejected_seconds' in info and not accepted:
             self.rejected_seconds += duration
             info['rejected_seconds'] = self.rejected_seconds

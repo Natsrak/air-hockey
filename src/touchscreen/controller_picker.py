@@ -12,7 +12,7 @@ import textwrap
 from threading import Event, Thread
 from typing import NamedTuple, Optional
 
-if __package__:
+if __package__:  # imported as touchscreen.*, else run as a script
     from .music import Music
     from .scoreboard_power import pulse_scoreboard
     from .touch_test import send, touch_messages
@@ -23,43 +23,51 @@ else:
 
 
 class Selection(NamedTuple):
+    """A controller choice: an RL policy file, or None for the deterministic controller."""
     model: Optional[Path]
 
     @property
     def name(self):
+        """Button label: the policy file name, or Deterministic."""
         return 'Deterministic' if self.model is None else self.model.name
 
 
 class Screen:
+    """Draws the Game and Music tabs on the 272x480 TJC panel with serial drawing commands."""
     WIDTH = 272
     HEIGHT = 480
     ROWS = 5
     ACTION_TOP = 398
 
     def __init__(self, connection, font):
+        """Keep the panel's serial connection and font ID."""
         self.connection = connection
         self.font = font
 
     def clear(self):
+        """Clear the panel to black."""
         send(self.connection, "cls 0")
 
     def box(self, y, height, label, color=4226, x=0, width=272):
+        """Fill a colored box and center a word-wrapped, panel-safe label in it."""
         send(self.connection, f"fill {x},{y},{width},{height},{color}")
         # Keep filenames and diagnostics inside the quoted serial text parameter.
         label = label.encode("ascii", "replace").decode("ascii")
         label = "".join(c if 32 <= ord(c) < 127 and c not in '"\\' else " " for c in label)
         lines = textwrap.wrap(label, width=width // 13, max_lines=height // 20,
                               placeholder="...")
-        for index, line in enumerate(lines):
+        for index, line in enumerate(lines):  # 20 px rows, vertically centered
             top = y + (height - len(lines) * 20) // 2 + index * 20
             send(self.connection,
                  f'xstr {x},{top},{width},20,{self.font},65535,{color},1,1,1,"{line}"')
 
     def tabs(self, active):
-        for x, name in ((0, "Game"), (136, "Music")):
+        """Draw the Game/Music tab bar, highlighting the active tab."""
+        for x, name in ((0, "Game"), (136, "Music")):  # two half-width tabs
             self.box(0, 40, name, 1358 if name == active else 4226, x=x, width=136)
 
     def music(self, music):
+        """Draw the music tab: folder listing, paging, stop and volume controls."""
         self.clear()
         self.tabs("Music")
         folder = music.folder.name
@@ -67,11 +75,12 @@ class Screen:
         self.box(42, 38, f"{folder}  {music.page + 1}/{pages}")
         self.box(82, 46, music.playback)
         start = music.page * music.ROWS
-        for row, entry in enumerate(music.entries[start:start + music.ROWS]):
+        for row, entry in enumerate(music.entries[start:start + music.ROWS]):  # folders shown in brackets
             label = f"[{entry.name}]" if entry.is_dir() else entry.name
             self.box(130 + row * 46, 44, label)
-        if not music.entries:
+        if not music.entries:  # empty or unreadable folder
             self.box(130, 44, music.folder_error or "No music here")
+        # Show navigation buttons only when they would do something.
         if music.folder != music.root:
             self.box(316, 38, "Up", x=0, width=90)
         if music.page:
@@ -80,36 +89,39 @@ class Screen:
             self.box(316, 38, "Next", x=181, width=91)
         self.box(356, 40, "Stop")
         self.box(398, 38, music.volume)
-        for x, label in ((0, "+5%"), (90, "-5%"), (181, "Unmute")):
+        for x, label in ((0, "+5%"), (90, "-5%"), (181, "Unmute")):  # volume buttons
             self.box(438, 42, label, x=x, width=90)
 
     def menu(self, choices, page, selected):
+        """Draw one page of controller buttons with paging and a Launch button."""
         self.clear()
         pages = max(1, (len(choices) + self.ROWS - 1) // self.ROWS)
         self.tabs("Game")
         self.box(42, 20, f"Select model {page + 1}/{pages}")
-        for row, choice in enumerate(choices[page * self.ROWS:(page + 1) * self.ROWS]):
+        for row, choice in enumerate(choices[page * self.ROWS:(page + 1) * self.ROWS]):  # highlight the selection
             self.box(64 + row * 65, 62, choice.name, 1358 if choice == selected else 4226)
 
-        if page > 0:
+        if page > 0:  # Prev only past the first page
             self.box(397, 37, "Prev", x=0, width=135)
-        if page + 1 < pages:
+        if page + 1 < pages:  # Next only before the last page
             self.box(397, 37, "Next", x=137, width=135)
         self.box(438, 42, "Launch", 1024 if selected else 4226)
 
     def status(self, title, detail, action):
+        """Draw a Game-tab status page with an optional action button at the bottom."""
         self.clear()
         self.tabs("Game")
         self.box(42, 60, title)
         self.box(126, 218, detail)
-        if action:
+        if action:  # e.g. Cancel or Tap to acknowledge
             self.box(self.ACTION_TOP, self.HEIGHT - self.ACTION_TOP, action, 1358)
 
 
 def output_lines(process, messages):
+    """Thread: echo the runner's output and queue each line; None marks end of output."""
     try:
         with process.stdout:
-            for line in process.stdout:
+            for line in process.stdout:  # until the runner closes stdout
                 print(line, end="", flush=True)
                 messages.put(line.rstrip())
     finally:
@@ -117,7 +129,9 @@ def output_lines(process, messages):
 
 
 def launch(launcher, selection, demo, *, scoreboard_game=False, reset_scoreboard=False):
+    """Start run_continuous.sh for the selected controller (or a fake fault in demo mode)."""
     env = dict(os.environ, PYTHONUNBUFFERED="1")
+    # Deterministic controller, or the RL policy in MODEL.
     if selection.model is None:
         env["CONTROLLER"] = "deterministic"
         env.pop("MODEL", None)
@@ -125,7 +139,7 @@ def launch(launcher, selection, demo, *, scoreboard_game=False, reset_scoreboard
         env["CONTROLLER"] = "rl"
         env["MODEL"] = str(selection.model)
 
-    if demo:
+    if demo:  # no hardware: print a limit-switch fault and exit 1
         command = [sys.executable, "-u", "-c",
                    'import time; time.sleep(1); '
                    'print(\'PICO SAFETY {"event":"limit_recovery_started","switch_mask":131072}\'); '
@@ -134,6 +148,7 @@ def launch(launcher, selection, demo, *, scoreboard_game=False, reset_scoreboard
         cwd = None
     else:
         command = ["bash", str(launcher)]
+        # Optional scoreboard flags for the launcher.
         if scoreboard_game:
             command.append("--scoreboard-game")
         if reset_scoreboard:
@@ -147,6 +162,7 @@ def launch(launcher, selection, demo, *, scoreboard_game=False, reset_scoreboard
 
 
 def switch_names(launcher):
+    """Map each installed limit switch's GPIO bit to its name, from homing_settings.json."""
     settings = launcher.parent / "refactor-movement/gantry/homing_settings.json"
     try:
         with settings.open() as config:
@@ -158,7 +174,9 @@ def switch_names(launcher):
 
 
 class RunnerStatus:
+    """Tracks the runner's readiness, score, failure reason, tripped switches and pause state."""
     def __init__(self, switches):
+        """Start with no fault or score; switches maps GPIO bits to switch names."""
         self.switches = switches
         self.mask = 0
         self.reason = ""
@@ -172,11 +190,13 @@ class RunnerStatus:
         self.final_score = None
 
     def consume(self, line):
-        if line is None:
+        """Update the status from one runner output line (None at end of output)."""
+        if line is None:  # runner output ended
             self.eof = True
             return
-        if line:
+        if line:  # remember the last non-empty line as a fallback reason
             self.last_line = line
+        # Plain-text failure and ready messages.
         if line.startswith("Interception failed:"):
             self.reason = line.partition(":")[2].strip()
         elif line.startswith("READY "):
@@ -185,9 +205,10 @@ class RunnerStatus:
             event = json.loads(line[len("PICO SAFETY "):] if line.startswith("PICO SAFETY ") else line)
         except ValueError:
             return
-        if not isinstance(event, dict):
+        if not isinstance(event, dict):  # JSON but not an event
             return
         kind = event.get("event")
+        # Dispatch on the JSON event type.
         if kind == "ready":
             self.ready = True
         elif kind == "scoreboard":
@@ -195,15 +216,15 @@ class RunnerStatus:
             totals = event.get("robot"), event.get("opponent")
             self.score_current = (self.score_state in ("playing", "won")
                                   and all(type(value) is int and 0 <= value <= 9 for value in totals))
-            if self.score_current:
+            if self.score_current:  # valid 0-9 digits during or after a game
                 self.score = totals
-                if self.score_state == "won" and totals.count(9) == 1:
+                if self.score_state == "won" and totals.count(9) == 1:  # exactly one side reached 9
                     self.final_score = totals
         elif kind in ("pico_usb_lost", "scoreboard_read_failed"):
             self.score_current = False
         elif kind in ("limit_recovery_settling", "limit_recovery_started"):
             mask = event.get("switch_mask")
-            if isinstance(mask, int):
+            if isinstance(mask, int):  # ignore a malformed mask
                 self.mask = mask
         elif kind == "ready_for_next_trial":
             self.mask = 0
@@ -212,14 +233,16 @@ class RunnerStatus:
             self.paused = kind == "motion_paused"
 
     def detail(self, code=None):
+        """Text for the error page: tripped switches, then the best available reason."""
         reason = self.reason or self.last_line or f"Exit status {code}"
         names = [name for bit, name in self.switches.items() if self.mask & bit]
-        if names:
+        if names:  # name the switches that tripped
             return "Limit switch: " + ", ".join(names) + ". " + reason
         return reason
 
 
 def load_choices(directory):
+    """A Selection for each .npz policy in directory, sorted by name, descending."""
     try:
         paths = sorted((p for p in directory.iterdir() if p.suffix == ".npz" and p.is_file()),
                        key=lambda p: (p.stem.replace("_", " ").casefold(), p.name), reverse=True)
@@ -230,6 +253,7 @@ def load_choices(directory):
 
 
 def run_picker(connection, args, stopping=None):
+    """Touch loop: Game tab picks and runs a controller, Music tab drives the player."""
     screen = Screen(connection, args.font)
     switches = switch_names(args.launcher)
     choices = load_choices(args.models)
@@ -242,6 +266,8 @@ def run_picker(connection, args, stopping=None):
     music = Music(getattr(args, "music", Path.home() / "music"))
 
     def draw_game():
+        """Redraw the Game tab for the current state."""
+        # One page per state: menu, running, stopping or error.
         if state == "menu":
             screen.menu(choices, page, selected)
         elif state == "running":
@@ -255,25 +281,28 @@ def run_picker(connection, args, stopping=None):
         send(connection, "vis 255,0")
         send(connection, "sendxy=1")
         screen.menu(choices, page, selected)
+        # One iteration per touch frame, or per idle tick while waiting.
         for frame in touch_messages(connection, report_idle=True):
-            if stopping.is_set():
+            if stopping.is_set():  # SIGTERM from the service manager
                 break
-            if music.update() and active == "Music":
+            if music.update() and active == "Music":  # redraw on playback/volume changes
                 screen.music(music)
+            # While a run is active, follow its output and react to exit or pause.
             if process is not None:
-                while True:
+                while True:  # drain queued runner output
                     try:
                         status.consume(messages.get_nowait())
                     except Empty:
                         break
                 code = process.poll()
-                if status.eof and code is not None:
+                if status.eof and code is not None:  # runner exited
                     process = None
+                    # Clean exit or requested stop returns to the menu; else show the failure.
                     if state == "stopping" or code == 0:
                         state = "menu"
                         choices = load_choices(args.models)
                         page, selected = 0, None
-                        if active == "Game":
+                        if active == "Game":  # don't pull the user off the Music tab
                             draw_game()
                     elif state != "error":
                         state = "error"
@@ -281,20 +310,22 @@ def run_picker(connection, args, stopping=None):
                         active = "Game"
                         draw_game()
                     continue
-                if status.paused and state == "running":
+                if status.paused and state == "running":  # gantry paused after a limit trip
                     state = "error"
                     error_title, error_detail = "Motion paused", status.detail()
                     active = "Game"
                     draw_game()
                     continue
 
+            # Only TJC touch-press frames (0x67 ... 1) count.
             if frame is None or len(frame) != 6 or frame[0] != 0x67 or frame[5] != 1:
                 continue
             x = int.from_bytes(frame[1:3], "big")
             y = int.from_bytes(frame[3:5], "big")
-            if x >= screen.WIDTH or y >= screen.HEIGHT:
+            if x >= screen.WIDTH or y >= screen.HEIGHT:  # off-screen coordinates
                 continue
 
+            # Tab bar: switch to Game, or open Music and refresh its folder and volume.
             if y < 40:
                 if x < 136:
                     active = "Game"
@@ -305,32 +336,34 @@ def run_picker(connection, args, stopping=None):
                     music.commands.put(("mixer", None))
                     screen.music(music)
                 continue
-            if active == "Music":
-                if music.tap(x, y):
+            if active == "Music":  # Music tab handles its own taps
+                if music.tap(x, y):  # redraw only when the screen changed
                     screen.music(music)
                 continue
 
-            if state == "error" and process is None:
+            if state == "error" and process is None:  # acknowledged: back to a fresh menu
                 state = "menu"
                 choices = load_choices(args.models)
                 page, selected = 0, None
                 screen.menu(choices, page, selected)
                 continue
+            # Acknowledging a pause or tapping Cancel stops the runner.
             if state == "error" or (state == "running" and y >= screen.ACTION_TOP):
                 state = "stopping"
                 process.send_signal(signal.SIGINT)
                 screen.status("Stopping", "Waiting for runner cleanup", None)
                 continue
-            if state != "menu":
+            if state != "menu":  # ignore taps while running or stopping
                 continue
 
+            # Menu taps: controller rows, Prev/Next, or Launch.
             if 64 <= y < 389:
                 row, offset = divmod(y - 64, 65)
                 index = page * screen.ROWS + row
-                if offset < 62 and index < len(choices):
+                if offset < 62 and index < len(choices):  # inside a controller button
                     selected = choices[index]
             elif 397 <= y < 434:
-                if x < 135 and page > 0:
+                if x < 135 and page > 0:  # Prev, or Next on the right half
                     page -= 1
                     selected = None
                 elif x >= 137 and (page + 1) * screen.ROWS < len(choices):
@@ -359,17 +392,18 @@ def run_picker(connection, args, stopping=None):
     finally:
         runner_active = process is not None and process.poll() is None
         try:
-            if runner_active and state != "stopping":
+            if runner_active and state != "stopping":  # stop it unless already stopping
                 process.send_signal(signal.SIGINT)
         finally:
             music.close()
-        if runner_active:
+        if runner_active:  # let the runner finish its cleanup
             print("Waiting for runner cleanup", flush=True)
             process.wait()
         send(connection, "sendxy=0")
 
 
 def main():
+    """Parse arguments, pulse scoreboard power, open the touchscreen and run the picker."""
     import serial
 
     repo = Path(__file__).resolve().parent.parent
@@ -390,6 +424,7 @@ def main():
     args.launcher = args.launcher.resolve()
     args.models = args.models.resolve()
     args.music = args.music.resolve()
+    # Validate scoreboard options, launcher, baud rate and font before opening the port.
     if bool(args.scoreboard_port) != bool(args.scoreboard_protocol):
         parser.error("--scoreboard-port and --scoreboard-protocol must be supplied together")
     if not args.demo and not args.launcher.is_file():
@@ -399,7 +434,7 @@ def main():
 
     try:
         with serial.Serial(args.port, args.baud, timeout=0.1, write_timeout=1) as connection:
-            if args.scoreboard_port and not args.demo:
+            if args.scoreboard_port and not args.demo:  # power the scoreboard on at startup
                 pulse_scoreboard(args.scoreboard_port, args.scoreboard_protocol)
             stopping = Event()
             old_handler = signal.signal(signal.SIGTERM, lambda *_: stopping.set())
@@ -415,5 +450,5 @@ def main():
     return 0
 
 
-if __name__ == "__main__":
+if __name__ == "__main__":  # run as a script
     sys.exit(main())

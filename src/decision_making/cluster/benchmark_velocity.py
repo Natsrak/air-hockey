@@ -11,10 +11,12 @@ from .experiments import read, write
 
 
 def run(config_dir, output, cpus, steps=20480, episodes=10):
+    """Time a short PPO run of each stage at a given CPU count."""
     output = Path(output)
     output.mkdir(parents=True, exist_ok=False)
     campaign = read(Path(config_dir)/'campaign.json')
     results = []
+    # Benchmark each campaign stage in turn
     for kind in ('interception', 'return', 'match'):
         cfg = copy.deepcopy(campaign[kind]['config'])
         cfg['execution'] = dict(rollout_workers=1 if cpus == 1 else cpus//2,
@@ -38,18 +40,23 @@ def run(config_dir, output, cpus, steps=20480, episodes=10):
 
 
 def select(config_dir, reports, output):
+    """Pick the fewest CPUs within 10% of the fastest run and freeze them into the campaign."""
     rows = [read(p) for p in reports]
+    # Reports are only comparable at the same training budget
     if len({(r['steps'],r['episodes']) for r in rows}) != 1:
         raise ValueError('Benchmark budgets must match')
     fastest = min(r['wall_seconds'] for r in rows)
     chosen = min((r for r in rows if r['wall_seconds'] <= fastest*1.1), key=lambda r:r['cpus'])
     c = read(Path(config_dir)/'campaign.json')
     cpus = chosen['cpus']
+    # Apply the chosen worker counts to every stage
     for kind in ('interception','return','match'):
         c[kind]['config']['execution'] = dict(rollout_workers=max(1,cpus//2), evaluation_workers=cpus)
     c['slurm']['cpus'] = max(2, cpus)
+    # Parallel trials leave the Slurm array uncapped
     if c.get('parallel_trials', False):
         c['slurm']['concurrency'] = 0
+    # Never overwrite a frozen campaign config
     if Path(output).exists():
         raise FileExistsError(output)
     write(output, c)
@@ -57,6 +64,7 @@ def select(config_dir, reports, output):
 
 
 def main():
+    """Parse the CLI and either benchmark or select a CPU count."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--config-dir', type=Path, required=True)
     parser.add_argument('--output', type=Path, required=True)
@@ -65,6 +73,7 @@ def main():
     parser.add_argument('--episodes', type=int, default=10)
     parser.add_argument('--select', type=Path, nargs='+')
     a = parser.parse_args()
+    # Select mode compares finished benchmarks; otherwise run one
     if a.select:
         print(select(a.config_dir, a.select, a.output))
     elif a.cpus:
@@ -72,5 +81,6 @@ def main():
     else:
         parser.error('Specify --cpus or --select')
 
+# Run as a script
 if __name__ == '__main__':
     main()

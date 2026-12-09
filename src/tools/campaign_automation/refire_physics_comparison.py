@@ -31,11 +31,13 @@ METRICS = {
 
 
 def require(condition, message):
-    if not condition:
+    """Raise ValueError(message) unless condition holds."""
+    if not condition:  # check failed
         raise ValueError(message)
 
 
 def frozen_tasks(root, stage):
+    """Load a campaign and one stage's task list, checking the manifest matches it."""
     campaign = read(root / 'campaign.json')
     manifest = read(root / stage / 'tasks.json')
     require(manifest['stage'] == stage and manifest['campaign_sha256'] == digest(campaign),
@@ -44,15 +46,18 @@ def frozen_tasks(root, stage):
 
 
 def training_key(task):
+    """Identify a training run by (parent checkpoint hash, arm, seed)."""
     return task['initialization']['source_sha256'], task['condition'], task['config']['seed']
 
 
 def development_context(task):
+    """Return the in-training evaluation context a task would use."""
     config = dict(task['evaluation_config'], training=task['config']['training'])
     return evaluation_context(config)
 
 
 def verify_manifests(old_root, new_root):
+    """Check both campaigns train identical recipes and differ only in physics and code."""
     old, old_tasks = frozen_tasks(old_root, 'return-confirm')
     new, new_tasks = frozen_tasks(new_root, 'return-confirm')
     old_keyed = {training_key(task): task for task in old_tasks}
@@ -66,14 +71,16 @@ def verify_manifests(old_root, new_root):
     require({k: v for k, v in old.items() if k not in ('parents', 'code_fingerprint')}
             == {k: v for k, v in new.items() if k not in ('parents', 'code_fingerprint')},
             'Campaign settings changed')
+    # Every evaluation suite must use its fixed seed range and size
     for suite, (start, size) in SUITES.items():
         require(new['evaluation'][suite] == dict(seed_start=start, episodes=size),
                 f'Unexpected {suite} budget')
     checked = set()
+    # Each corrected task must match its original apart from the parent's path
     for key, task in new_keyed.items():
         previous = old_keyed[key]
         path, old_path = task['initialization']['source'], previous['initialization']['source']
-        if key[0] not in checked:
+        if key[0] not in checked:  # hash each parent checkpoint once
             require(checksum(path) == checksum(old_path) == key[0], f'Parent checksum mismatch for {key}')
             checked.add(key[0])
         normalized = dict(task, initialization=dict(task['initialization'], source=old_path))
@@ -105,28 +112,35 @@ def verify_manifests(old_root, new_root):
 
 
 def metrics(row):
+    """Convert raw evaluation rates to the reported per-100 or percent metrics."""
     return {key: row[field] * scale for key, (field, scale) in METRICS.items()}
 
 
 def extract(row):
+    """Return reported metrics overall and per opening shot type."""
     return {'overall': metrics(row), **{shot: metrics(values) for shot, values in row['by_shot'].items()}}
 
 
 def difference(a, b):
+    """Subtract metrics b from a, per shot type."""
     require(a.keys() == b.keys(), 'Opening shot types differ')
     return {shot: {key: a[shot][key] - b[shot][key] for key in METRICS} for shot in a}
 
 
 def average(rows):
+    """Average metrics across actors, weighting each actor equally."""
     return {shot: {key: mean(row[shot][key] for row in rows) for key in METRICS} for shot in rows[0]}
 
 
 def delta(original, corrected):
+    """Bundle original and corrected metrics with their change."""
     return dict(original=original, corrected=corrected, change=difference(corrected, original))
 
 
 def verify_completed_training(old_root, new_root):
+    """Check both campaigns finished the same 84 one-million-step transfer runs."""
     def keyed(root):
+        """Map each training run to its inherited step count, checking budgets."""
         candidates = read(root / 'return-confirm/collected.json')['candidates']
         by_key = {(row['initialization']['source_sha256'], row['condition'], row['seed']): row
                   for row in candidates}
@@ -140,15 +154,18 @@ def verify_completed_training(old_root, new_root):
 
 
 def verify_evaluation_manifests(old_root, new_root, stage):
+    """Check both campaigns evaluate the same actors with the same settings."""
     def keyed(root):
+        """Map (drill, parent, arm, seed) to its evaluation task, minus the actor."""
         campaign, tasks = frozen_tasks(root, stage)
         parents = {p['label']: p['initialization']['source_sha256'] for p in campaign['parents']}
         by_key = {}
+        # One evaluated actor per task, each key once
         for task in tasks:
             actor, = task['candidates']
             key = actor['drill'], parents[actor['pair_id']], actor['condition'], actor.get('seed')
             require(key not in by_key, f'Duplicate {stage} evaluation task for {key}')
-            if actor['condition'] == 'original':
+            if actor['condition'] == 'original':  # frozen parent must be evaluated as-is
                 require(actor['checkpoint_sha256'] == key[1], f'Frozen checkpoint differs for {key}')
             by_key[key] = {k: v for k, v in task.items() if k != 'candidates'}
         return by_key
@@ -156,12 +173,14 @@ def verify_evaluation_manifests(old_root, new_root, stage):
 
 
 def results(root, stage):
+    """Load and cross-check one stage's evaluation results, keyed per drill."""
     campaign, tasks = frozen_tasks(root, stage)
     parent_sha = {p['label']: p['initialization']['source_sha256'] for p in campaign['parents']}
     collected = read(root / stage / 'collected.json')
     by_drill = {drill: {} for drill in DRILLS}
     schedules = {}
     refire_collected = {row['id']: row['validation'] for row in collected['candidates']}
+    # Read each completed task's result and verify its identity and seeds
     for index, task in enumerate(tasks):
         status = task_status(root, stage, index)
         require(status['state'] == 'complete', f'Incomplete {stage} task {index} in {root}')
@@ -186,6 +205,7 @@ def results(root, stage):
         require(task['suite'] == dict(seed_start=start, episodes=size)
                 and [opening['seed'] for opening in schedule] == list(range(start, start + size)),
                 f'Evaluation seeds differ for {stage} {drill} {key}')
+        # Result must agree with the stage's collected summary
         if drill == 'refire':
             require(row['validation'] == refire_collected[row['id']],
                     f'Collected refire metrics differ for {key}')
@@ -201,55 +221,62 @@ def results(root, stage):
     ranking = read(root/'validation/collected.json')
     require(len(ranking['recipes']) == 28
             and ranking['recipes'] == sorted(ranking['recipes'], key=_rank), 'Invalid refire validation ranking')
-    if stage == 'test':
+    if stage == 'test':  # test must use the frozen validation winners
         require(collected['validation_sha256'] == checksum(root/'validation/collected.json')
                 and collected['winners'] == ranking['winners'], 'Test did not use frozen validation ranking')
     return by_drill, schedules, collected
 
 
 def compare_stage(old_root, new_root, stage):
+    """Pair each actor's original and corrected-physics metrics and average by arm."""
     verify_evaluation_manifests(old_root, new_root, stage)
     old, old_schedules, old_collected = results(old_root, stage)
     new, new_schedules, new_collected = results(new_root, stage)
     require(old_schedules == new_schedules, f'Opening schedule changed for {stage}')
     report = {}
+    # Report the refire and standard drills separately
     for drill in DRILLS:
         pairs = []
+        # Pair the same actor across the two physics versions
         for key, previous in old[drill].items():
             parent, arm, seed = key
             current = new[drill][key]
             require(previous['parent'] == current['parent'], f'Parent label changed for {key}')
-            if arm == 'original':
+            if arm == 'original':  # frozen parents must be byte-identical
                 require(previous['policy_sha256'] == current['policy_sha256'], f'Frozen actor changed for {key}')
             pairs.append(dict(parent_sha256=parent, parent=current['parent'], arm=arm, seed=seed,
                               original_policy_sha256=previous['policy_sha256'],
                               corrected_policy_sha256=current['policy_sha256'],
                               **delta(previous['metrics'], current['metrics'])))
         groups = {}
+        # Average per arm; frozen originals exist only on the test stage
         for arm in (*ARMS, 'original'):
             rows = [row for row in pairs if row['arm'] == arm]
-            if rows:
+            if rows:  # skip arms absent from this stage
                 groups[arm] = delta(*(average([row[version] for row in rows])
                                       for version in ('original', 'corrected')))
         advantage = delta(*(difference(groups['refire'][version], groups['control'][version])
                             for version in ('original', 'corrected')))
+        # Cross-check the refire-minus-control net goals against each collected report
         for version, collected in [('original', old_collected), ('corrected', new_collected)]:
             expected = collected['drill_reports'][drill]['average_refire_minus_control']['metrics']
             require(abs(advantage[version]['overall']['net_goals_per_100']
                         - expected['goal_difference_per_100']) < 1e-10, 'Collected advantage mismatch')
         report[drill] = dict(schedule=old_schedules[drill], pairs=pairs, averages=groups,
                              refire_training_advantage=advantage)
-    if stage == 'validation':
+    if stage == 'validation':  # include both recipe rankings
         report['ranking'] = {version: collected['recipes'] for version, collected in
                              [('original', old_collected), ('corrected', new_collected)]}
     return report
 
 
 def markdown(report):
-    lines = ['# Refire experiment across physics versions', '',
+    """Render the comparison report as Markdown tables."""
+    lines =['# Refire experiment across physics versions', '',
              'Scoring, concessions, net goals and timeouts are per 100 episodes. '
              'Command rejection is the percentage of commands rejected. Changes are corrected minus original. '
              'Each actor receives equal weight within its group.', '']
+    # One table per stage and drill
     for stage in ('test', 'validation'):
         for drill in DRILLS:
             lines.extend([f'## {stage.title()} on the {drill} drill', '',
@@ -257,6 +284,7 @@ def markdown(report):
                           '|---|---|---|---:|---:|---:|---:|---:|'])
             section = report[stage][drill]
             groups = dict(section['averages'], refire_minus_control=section['refire_training_advantage'])
+            # One row per group, shot type and physics version
             for group, values in groups.items():
                 for shot in values['original']:
                     for version, metrics_by_shot in values.items():
@@ -267,6 +295,7 @@ def markdown(report):
 
 
 def main():
+    """Verify manifests, run a stage's preflight check, or write the final report."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('mode', choices=('verify', 'validation', 'test', 'report'))
     parser.add_argument('original_root', type=Path)
@@ -274,6 +303,7 @@ def main():
     args = parser.parse_args()
     old, new = args.original_root.resolve(), args.corrected_root.resolve()
     manifest = verify_manifests(old, new)
+    # verify: manifest parity; validation/test: preflight evidence; report: final comparison
     if args.mode == 'verify':
         output = new.parents[2] / 'verification/manifest-parity.json'
         write(output, manifest)
@@ -283,7 +313,7 @@ def main():
         output = new / args.mode / 'paired-manifest-verification.json'
         evidence = dict(original_manifest_sha256=checksum(old / args.mode / 'tasks.json'),
                         corrected_manifest_sha256=checksum(new / args.mode / 'tasks.json'))
-        if args.mode == 'test':
+        if args.mode == 'test':  # freeze the validation ranking before test runs
             compare_stage(old, new, 'validation')
             evidence['validation_sha256'] = checksum(new / 'validation/collected.json')
         write(output, evidence)
@@ -304,5 +334,5 @@ def main():
     print(output)
 
 
-if __name__ == '__main__':
+if __name__ == '__main__':  # run as a script
     main()

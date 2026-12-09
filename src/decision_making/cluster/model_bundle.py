@@ -16,6 +16,7 @@ from .experiments import checksum, read, write
 
 
 def selections(snapshot):
+    """Pick the fixed list of policies for the 2026-11-17 review bundle."""
     campaigns = {c['name']: c for c in snapshot['campaigns']}
     wanted = [
         ('new_d3w128_interception', 'xy_velocity_v2_d3_w128_corrected_20261117', 'parents', 'interception-confirm:1'),
@@ -27,14 +28,17 @@ def selections(snapshot):
         ('legacy_return_00', 'hardware_campaign', 'pool', 'return-confirm:2'),
         ('legacy_return_01', 'hardware_campaign', 'pool', 'return-confirm:1'),
     ]
+    # Add the scoring-campaign match actors for conditions A-D and all three seeds
     for condition in 'ABCD':
         for i, seed in enumerate((101, 102, 103)):
             wanted.append((f'match_{condition}_seed{seed}', f'scoring_d4w128_corrected_v1_{condition}',
                            'experiment-match', f'experiment-match:{i}'))
     result = []
+    # Look up each wanted policy in the snapshot
     for label, name, stage, policy in wanted:
         campaign = campaigns[name]
         matches = [m for m in campaign['models'] if m['stage'] == stage and m['policy'] == policy]
+        # Each must resolve to exactly one export
         if len(matches) != 1:
             raise ValueError(f'Expected one frozen model: {name}/{stage}/{policy}')
         model = matches[0]
@@ -50,12 +54,15 @@ def selections(snapshot):
 def inventory(snapshot, campaigns=(), stages=(), policies=()):
     """Select any future campaign's existing exports, without reselecting policies."""
     def matches(value, patterns):
+        """True if no patterns are given or any glob matches."""
         return not patterns or any(fnmatch.fnmatchcase(value, pattern) for pattern in patterns)
     result = []
+    # Filter campaigns, then their exported models, by the glob patterns
     for campaign in snapshot['campaigns']:
         if not matches(campaign['name'], campaigns):
             continue
         for model in campaign.get('models', []):
+            # Skip models outside the requested stages or policies
             if not matches(model['stage'], stages) or not matches(model['policy'], policies):
                 continue
             # Include the stable campaign ID: separate roots may share a display name.
@@ -67,12 +74,14 @@ def inventory(snapshot, campaigns=(), stages=(), policies=()):
                 sha256=model['sha256'], recorded_validation=model.get('validation'),
                 recorded_test=model.get('test'), campaign_config=campaign.get('config'),
                 hardware_candidate=model['stage'] in ('parents', 'pool'), visual_priority=True))
+    # Nothing matched the filters
     if not result:
         raise ValueError('No exported models match. Use list to inspect campaigns/stages/policies.')
     return result
 
 
 def local_checkpoint(output, model):
+    """Resolve a model's checkpoint path, refusing paths outside the bundle."""
     path = Path(model['checkpoint'])
     resolved = (Path(output)/path).resolve()
     # Download manifests are data, not permission to overwrite arbitrary files.
@@ -82,11 +91,14 @@ def local_checkpoint(output, model):
 
 
 def create(snapshot_path, output, *, preset=None, campaigns=(), stages=(), policies=()):
+    """Write a bundle manifest for the selected models and copy the snapshot."""
     output = Path(output).resolve()
+    # Never overwrite an existing bundle
     if output.exists():
         raise FileExistsError(output)
     snapshot = read(snapshot_path)
     models = selections(snapshot) if preset == 'review-20261117' else inventory(snapshot, campaigns, stages, policies)
+    # Give each model a local checkpoint path
     for m in models:
         m['checkpoint'] = 'checkpoints/' + m['label'] + '.pt'
     write(output / 'manifest.json', dict(format_version=1, snapshot_collected_at=snapshot['collected_at'],
@@ -99,8 +111,10 @@ def download(output, host):
     """SSH reads only; partial downloads are never presented as verified models."""
     output = Path(output).resolve()
     manifest = read(output/'manifest.json')
+    # Fetch each checkpoint over SSH into a .partial file, then verify
     for m in manifest['models']:
         target = local_checkpoint(output, m)
+        # Already downloaded: just verify it
         if target.exists():
             if checksum(target) != m['sha256']:
                 raise ValueError(f'Existing checkpoint hash mismatch: {target}')
@@ -112,6 +126,7 @@ def download(output, host):
                 subprocess.run(['ssh', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=15', host,
                                 'cat -- ' + shlex.quote(m['remote_checkpoint'])],
                                stdout=stream, check=True, timeout=180)
+            # Keep only a download whose hash matches
             if checksum(temporary) != m['sha256']:
                 raise ValueError(f'Download hash mismatch: {m["label"]}')
             temporary.replace(target)
@@ -121,6 +136,7 @@ def download(output, host):
 
 
 def prepare(output, hardware_root=None):
+    """Export supported policies to .npz for the Jetson and write the bundle and staging READMEs."""
     import numpy as np
     import torch
     from decision_making.hardware.export_policy import export
@@ -131,6 +147,7 @@ def prepare(output, hardware_root=None):
     hardware_root = (Path(hardware_root).resolve() if hardware_root else
         Path(__file__).resolve().parents[1]/'hardware'/'testable_models'/output.name)
     identity = hardware_root/'bundle.json'
+    # Don't reuse another bundle's staging folder
     if identity.exists() and read(identity)['bundle'] != str(output):
         raise ValueError('Staging folder belongs to another bundle; choose --hardware-output')
     write(identity, dict(bundle=str(output), manifest=str(output/'manifest.json')))
@@ -139,17 +156,21 @@ def prepare(output, hardware_root=None):
         'Exact checkpoints; playback uses the current local simulator. Historical scores remain historical.',
         'Match actors are for simulation initially. Hardware execution is operator initiated.', '',
         '| Label | Task | Architecture | Interface | Hardware export |', '|---|---|---|---|---|']
+    # Verify, describe and (where supported) export each model
     for m in manifest['models']:
         path = local_checkpoint(output, m)
+        # Checkpoint must still match the downloaded hash
         if checksum(path) != m['sha256']:
             raise ValueError('Checkpoint changed: '+str(path))
         agent, config = load_agent(path)
         state = torch.load(path, map_location='cpu', weights_only=False)
         m.update(resolved_config=config, architecture=config['network']['hidden_sizes'],
                  training_steps=state['environment_steps'], ancestry=state.get('transfer_provenance'))
+        # NumPy export supports v5/v6 policies and v3 interception
         if (config['interface_version'] in (5, 6)
                 or (config['interface_version'] == 3 and config['environment'].startswith('interception'))):
             artifact = hardware_root/(m['label']+'.npz')
+            # Export once; otherwise verify the existing export
             if not artifact.exists():
                 try:
                     report = export(path, artifact)
@@ -165,6 +186,7 @@ def prepare(output, hardware_root=None):
                 write(artifact.with_suffix('.export.json'), report)
             else:
                 report = read(artifact.with_suffix('.export.json'))
+                # The existing export must come from this checkpoint and be unchanged
                 if report['source_sha256'] != m['sha256']:
                     raise ValueError('Existing export source mismatch')
                 if m.get('hardware_sha256') and checksum(artifact)!=m['hardware_sha256']:
@@ -181,6 +203,7 @@ def prepare(output, hardware_root=None):
                      f'{config["interface_version"]} | {m.get("hardware_artifact", "simulation")} |')
         del agent
     legacy = []
+    # Record the existing top-level models/*.npz and whether they are still supported
     for path in sorted((Path(__file__).resolve().parents[3] / 'models').glob('*.npz')):
         with np.load(path, allow_pickle=False) as data:
             metadata = json.loads(str(data['metadata'].item()))
@@ -189,6 +212,7 @@ def prepare(output, hardware_root=None):
     manifest['legacy_artifacts'] = legacy
     write(output/'manifest.json', manifest)
     lines += ['', '## Playback', '', 'Run from the repository root. Use an exact checkpoint:', '', '```sh']
+    # Playback commands for the models worth watching
     for m in manifest['models']:
         if m['visual_priority']:
             lines.append('.venv/bin/mjpython -m decision_making.visualization.view_policy '
@@ -228,6 +252,7 @@ def prepare(output, hardware_root=None):
 
 
 def main():
+    """Parse the CLI and list, create, fetch, download, prepare or verify a bundle."""
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('action', choices=['list', 'create', 'fetch', 'download', 'prepare', 'verify'])
     p.add_argument('--output', type=Path)
@@ -243,45 +268,56 @@ def main():
     a = p.parse_args()
     uses_snapshot = a.action in ('list', 'create', 'fetch')
     downloads = a.action in ('fetch', 'download')
+    # --refresh only makes sense for snapshot actions
     if a.refresh and not uses_snapshot:
         p.error('--refresh applies to list/create/fetch')
     target = None
+    # Resolve the cluster target when SSH or the default cache is needed
     if a.refresh or downloads or (uses_snapshot and a.snapshot is None):
         try:
             target = resolve_target(a.config, host=a.host, refresh=a.refresh)
         except (OSError, ValueError) as error:
             p.error(str(error))
+    # SSH actions need a target
     if (a.refresh or downloads) and target is None:
         p.error(NETID_ERROR)
     snapshot_path = a.snapshot or default_cache(target) / 'snapshot.json'
+    # Refresh the snapshot through the campaign dashboard and wait for it
     if a.refresh:
         if snapshot_path.name != 'snapshot.json':
             p.error('--refresh requires a cache snapshot named snapshot.json')
         from tools.campaign_dashboard.app import Dashboard
         dashboard = Dashboard(target, snapshot_path.resolve().parent)
         dashboard.refresh()
+        # Poll until the refresh finishes
         while dashboard.progress['running']:
             time.sleep(.2)
-        if dashboard.progress.get('error'):
+        if dashboard.progress.get('error'):  # Refresh failed
             raise RuntimeError(dashboard.progress['error'])
+    # list: print matching exports and stop
     if a.action == 'list':
         snapshot = read(snapshot_path)
         print('Snapshot:', snapshot.get('collected_at'))
         for m in inventory(snapshot, a.campaign, a.stage, a.policy):
             print(m['campaign'], m['stage'], m['policy'], m['sha256'])
         return
+    # Every other action writes to --output
     if a.output is None:
         p.error('--output is required for this action')
+    # create/fetch, download, prepare, or verify
     if a.action in ('create', 'fetch'):
+        # Need a preset or campaign filter
         if not a.preset and not a.campaign:
             p.error('Specify --campaign (use "*" for all exports) or --preset')
         create(snapshot_path, a.output, preset=a.preset, campaigns=a.campaign, stages=a.stage, policies=a.policy)
+        # fetch also downloads and prepares
         if a.action == 'fetch':
             download(a.output, target['ssh_host'])
             prepare(a.output,a.hardware_output)
     elif a.action == 'download': download(a.output, target['ssh_host'])
     elif a.action == 'prepare': prepare(a.output,a.hardware_output)
     else:
+        # verify: recheck every checkpoint and hardware export hash
         for m in read(a.output/'manifest.json')['models']:
             path = local_checkpoint(a.output, m)
             if checksum(path) != m['sha256']:
@@ -291,5 +327,6 @@ def main():
             print('Verified', m['label'])
 
 
+# Run as a script
 if __name__ == '__main__':
     main()

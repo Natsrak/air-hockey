@@ -36,14 +36,16 @@ STAGES = ('prepare', 'catalog', 'pace', 'feeds', 'freeze', 'baseline', 'screen',
 
 
 def tasks(spec, *, screening, parents=PARENTS):
+    """List (parent, recipe, replicate) tasks; confirmation leaves the recipe to selection."""
     recipes = range(len(RECIPES)) if screening else (None,)
     replicates = range(1 if spec['smoke'] else 3)
-    if spec['smoke'] and screening:
+    if spec['smoke'] and screening:  # smoke screens one recipe only
         recipes = range(1)
     return tuple(product(parents, recipes, replicates))
 
 
 def prepare(root, inputs, smoke):
+    """Write the frozen experiment spec after checking every parent checkpoint."""
     original = inputs / 'previous_human_manifest.json'
     spec = dict(version=1, smoke=smoke, opponent='aggressive_human', seeds=SEEDS, mixtures=MIXTURES,
                 parents=PARENTS, parent_paths={key: str(inputs / f'{key}.pt') for key in PARENTS},
@@ -54,36 +56,41 @@ def prepare(root, inputs, smoke):
                 banks_per_cell=dict(development=1 if smoke else 25, held_out=1 if smoke else 50),
                 reward=dict(corner_stall_rate=0., terminal_corner_stall=0., corner_position_rate=.50),
                 protocols=PROTOCOLS, bank_goal_rate=.70, bank_median_arrival=3.5, pace_gain=.25)
+    # Verify each parent checkpoint's hash before freezing the spec.
     for parent in PARENTS:
         checked_parent(spec, parent)
     path = root / 'spec.json'
-    if path.exists() and digest(read(path)) != digest(spec):
+    if path.exists() and digest(read(path)) != digest(spec):  # refuse to mix experiments
         raise ValueError('Run directory already has different inputs or source code')
     write(path, spec)
 
 
 @contextmanager
 def environment(spec, mode, parent=None, *, meter=False):
+    """Open a scripted rally environment against the given opponent mode, then close it."""
     path = checked_parent(spec, parent or next(iter(PARENTS)))
     agent, config = load_agent(path)
     env = ScriptedRallyEnv(agent, config, opponent=mode)
     observer = None
     try:
+        # Optionally meter the opponent's attack pace.
         if meter:
             observer = AttackObserver(env.tables[0].physics.model_path)
             env.attack_observer = observer
         yield agent, env
     finally:
-        if observer is not None:
+        if observer is not None:  # release the meter's physics table
             observer.close()
         env.close()
 
 
 def prepare_catalog(root, spec, task):
+    """Build one (phase, shot) cell's opening catalogs, bank-checking the hardest phase."""
     phase, shot = CELLS[task]
     size = 2 if spec['smoke'] else 16
     with environment(spec, spec['opponent']) as (_, env):
         gate = None
+        # Hardest-phase bank shots must pass the bank verification gate.
         if phase == 3 and shot != 'direct':
             rng = rng_for('calibration', task, SEEDS)
             rows = catalog(env, rng, phase, shot, 2 if spec['smoke'] else 12)
@@ -95,23 +102,27 @@ def prepare_catalog(root, spec, task):
 
 
 def pace(root, spec, task):
+    """Meter attack pace for one parent against the original and aggressive human opponents."""
     previous = Path(spec['previous_manifest'])
-    if checksum(previous) != spec['previous_manifest_sha256']:
+    if checksum(previous) != spec['previous_manifest_sha256']:  # prior catalog must be unchanged
         raise ValueError('The previous human manifest changed')
     original = read(previous)['human_catalog']
     parent = tuple(PARENTS)[task]
     rng = rng_for('pace', task, SEEDS)
     scenarios = []
+    # Draw the same openings from every cell and side for both opponents.
     for phase, shot in CELLS:
-        for far in (False, True):
+        for far in (False, True):  # learner on the near or far side
             rows = original[phase][shot][str(int(far))]
-            for index in rng.choice(len(rows), size=1 if spec['smoke'] else 2, replace=False):
+            for index in rng.choice(len(rows), size=1 if spec['smoke'] else 2, replace=False):  # sampled openings
                 scenarios.append((phase, shot, far, rows[index], int(rng.integers(2**32))))
 
     result = {}
+    # Play the shared scenarios against each opponent mode.
     for mode in ('human', spec['opponent']):
         with environment(spec, mode, parent, meter=True) as (agent, env):
             rallies = []
+            # Record outcome and attack pace for each rally.
             for phase, shot, far, row, seed in scenarios:
                 env.set_phase(phase)
                 rally = run_episode(env, agent, seed, opening_options(row, far, shot))
@@ -124,6 +135,7 @@ def pace(root, spec, task):
 
 
 def prepare_feeds(root, spec, task):
+    """Generate one batch of controlled bank-shot feeds for a split and protocol."""
     split, protocol, far, shot = FEEDS[task]
     rng = rng_for(f'{split}_feeds', task, SEEDS)
     with environment(spec, spec['opponent']) as (_, env):
@@ -133,9 +145,11 @@ def prepare_feeds(root, spec, task):
 
 
 def freeze(root, spec):
+    """Apply the pilot pace and bank gates, then freeze catalogs and feeds into the manifest."""
     cells = [read(report_path(root, 'catalog', task)) for task in range(len(CELLS))]
     pace_rows = [read(report_path(root, 'pace', task)) for task in range(len(PARENTS))]
     rates = {}
+    # Pool every parent's rallies into attempts per minute for each opponent.
     for mode in ('human', spec['opponent']):
         rallies = [rally for parent in pace_rows for rally in parent['modes'][mode]]
         attempts = sum(row['attempts'] for row in rallies)
@@ -151,6 +165,7 @@ def freeze(root, spec):
     passed = pace_passed and all(gate['passed'] for gate in banks.values())
     gate_report = dict(passed=passed, banks=banks, pace_passed=pace_passed, pace=rates, by_parent=pace_rows)
     write(root / 'pilot_report.json', gate_report)
+    # A full run stops here if the pilot gates failed.
     if not passed and not spec['smoke']:
         raise ValueError(f'Pilot did not clear the agreed gates. See {root / "pilot_report.json"}')
     feeds = [read(report_path(root, 'feeds', task)) for task in range(len(FEEDS))]
@@ -164,6 +179,7 @@ def freeze(root, spec):
 
 
 def ranking_metrics(metrics):
+    """Average goal differential, median outgoing speed and rejection rate over evaluations."""
     differential = sum(m['live_outcomes'].get('scored', 0) - m['live_outcomes'].get('conceded', 0)
                        for m in metrics)
     speed_samples = [speed for m in metrics for row in m['live'] for speed in row['learner_outgoing_speeds']]
@@ -175,6 +191,7 @@ def ranking_metrics(metrics):
 
 
 def ranking_key(row):
+    """Sort by goal differential, then faster shots, then fewer rejected commands."""
     speed = row['median_outgoing_speed']
     rejection = row['rejection_rate']
     return (-row['goal_differential'], -speed if speed is not None else float('inf'),
@@ -182,10 +199,13 @@ def ranking_key(row):
 
 
 def select(root, spec):
+    """Pick the best-ranked PPO recipe for each parent from the screening runs."""
     rows = [read(report_path(root, 'screen', i)) for i, _ in enumerate(tasks(spec, screening=True))]
     result = {}
+    # Rank recipes separately for each parent.
     for parent in PARENTS:
         recipes = {}
+        # Group this parent's screening results by recipe.
         for row in rows:
             if row['parent'] == parent:
                 recipes.setdefault(row['recipe'], []).append(row['metrics'])
@@ -196,7 +216,9 @@ def select(root, spec):
 
 
 def evaluation_task(root, spec, manifest, stage, task):
+    """Evaluate a frozen parent or a fine-tuned checkpoint on the development or held-out suite."""
     parents = tuple(PARENTS)
+    # The first tasks are the frozen parents; the rest are confirmation runs.
     if task < len(parents):
         parent = parents[task]
         checkpoint = checked_parent(spec, parent)
@@ -204,13 +226,14 @@ def evaluation_task(root, spec, manifest, stage, task):
     else:
         result = dict(read(report_path(root, 'confirm', task - len(parents))), label='fine_tuned')
         checkpoint = Path(result['checkpoint'])
-        if checksum(checkpoint) != result['sha256']:
+        if checksum(checkpoint) != result['sha256']:  # checkpoint must match its training report
             raise ValueError('Confirmation checkpoint changed before held-out evaluation')
     result['metrics'] = evaluate(checkpoint, manifest, 'development' if stage == 'baseline' else 'held_out')
     write(report_path(root, stage, task), result)
 
 
 def final_report(root, spec):
+    """Rank fine-tuned runs and compare each parent's fine-tunes with the frozen parent."""
     final = [read(report_path(root, 'final', i))
              for i in range(len(PARENTS) + len(tasks(spec, screening=False)))]
     parents = {row['parent']: row for row in final if row['label'] == 'frozen'}
@@ -219,6 +242,7 @@ def final_report(root, spec):
                  sha256=row['sha256'], **ranking_metrics([row['metrics']])) for i, row in enumerate(candidates)]
     rank.sort(key=lambda row: (*ranking_key(row), row['task']))
     comparisons = {}
+    # Per parent: frozen vs. fine-tuned goal difference per rally.
     for parent, frozen in parents.items():
         metrics = [row['metrics'] for row in candidates if row['parent'] == parent]
         comparisons[parent] = dict(frozen=ranking_metrics([frozen['metrics']]),
@@ -231,6 +255,7 @@ def final_report(root, spec):
 
 
 def main():
+    """Run one staged cluster step under a per-task lock."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('stage', choices=STAGES)
     parser.add_argument('--output', type=Path, required=True)
@@ -243,26 +268,30 @@ def main():
     lock.parent.mkdir(parents=True, exist_ok=True)
     with lock.open('a') as stream:
         fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        # Prepare writes the spec every other stage reads.
         if stage == 'prepare':
-            if args.inputs is None:
+            if args.inputs is None:  # needs the parents and prior manifest
                 parser.error('prepare requires --inputs')
             prepare(root, args.inputs.resolve(), args.smoke)
             return
         spec = read(root / 'spec.json')
         torch.set_num_threads(1)
+        # Pilot stages build data; later stages need the frozen manifest.
         if stage in ('catalog', 'pace', 'feeds'):
             {'catalog': prepare_catalog, 'pace': pace, 'feeds': prepare_feeds}[stage](root, spec, task)
         elif stage == 'freeze':
             freeze(root, spec)
         else:
             manifest = read(root / 'manifest.json')
+            # Training and evaluation wait for the pilot gates (except smoke runs).
             if not (manifest['pilot']['passed'] or spec['smoke']):
                 raise ValueError('Human opponent pilot has not passed')
+            # Dispatch evaluation, training, recipe selection or the final report.
             if stage in ('baseline', 'final'):
                 evaluation_task(root, spec, manifest, stage, task)
             elif stage in ('screen', 'confirm'):
                 parent, recipe, replicate = tasks(spec, screening=stage == 'screen')[task]
-                if recipe is None:
+                if recipe is None:  # confirmation uses the selected recipe
                     recipe = read(root / 'selection.json')[parent]['selected']
                 train(root, stage, task, manifest, parent, recipe, replicate)
             elif stage == 'select':
@@ -271,5 +300,6 @@ def main():
                 final_report(root, spec)
 
 
+# Run as a script.
 if __name__ == '__main__':
     main()

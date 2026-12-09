@@ -3,6 +3,7 @@
 # Sourced after changing to the uploaded repository root.
 set -euo pipefail
 PYTHON="${PYTHON:-$PWD/.venv/bin/python}"
+# Stop early if the repo's virtualenv Python is missing
 [[ -x "$PYTHON" ]] || { echo "Missing Python executable: $PYTHON" >&2; exit 2; }
 export PYTHONUNBUFFERED=1
 export OMP_NUM_THREADS=1
