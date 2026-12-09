@@ -1,0 +1,739 @@
+{
+  "frozen": {
+    "label": "frozen",
+    "cap": null,
+    "seed": null,
+    "checkpoint": "/usr/project/xtmp/kdb98/ECE459/task533_speed_cap_sweep_v1/inputs/control_task533_seed522002.pt",
+    "sha256": "b4567c0e65fded831a64073087c029e81c1fd7f164bfc4bce92b52fb9ca4fed0",
+    "goals": 57,
+    "conceded": 70,
+    "goal_differential": -13,
+    "live_rallies": 600,
+    "bank_drills": 400,
+    "fastest_bank_conceded": 1,
+    "fastest_bank_trials": 100,
+    "fastest_right_conceded": 0,
+    "fastest_right_trials": 50,
+    "fastest_by_rail": {
+      "left_bank": {
+        "count": 50,
+        "conceded": 1
+      },
+      "right_bank": {
+        "count": 50,
+        "conceded": 0
+      }
+    },
+    "live_outcomes": {
+      "timeout": 473,
+      "scored": 57,
+      "conceded": 70
+    },
+    "median_forward_release_speed": 0.8047011017225819
+  },
+  "frozen_reference_matches": true,
+  "cap_summary": {
+    "3": {
+      "mean_goals": 42,
+      "mean_fastest_banks_conceded": 0.6666666666666666,
+      "passes": 2,
+      "seeds": 3
+    },
+    "4": {
+      "mean_goals": 46.333333333333336,
+      "mean_fastest_banks_conceded": 1.6666666666666667,
+      "passes": 1,
+      "seeds": 3
+    },
+    "5": {
+      "mean_goals": 40.666666666666664,
+      "mean_fastest_banks_conceded": 3.6666666666666665,
+      "passes": 1,
+      "seeds": 3
+    },
+    "6": {
+      "mean_goals": 42,
+      "mean_fastest_banks_conceded": 7,
+      "passes": 0,
+      "seeds": 3
+    }
+  },
+  "ranking": [
+    {
+      "label": "trained",
+      "cap": 3,
+      "seed": 523002,
+      "checkpoint": "/usr/project/xtmp/kdb98/ECE459/task533_speed_cap_sweep_v1/run/confirm/task-002/policy.pt",
+      "sha256": "c4445662eba460c6e2f23241a64ccf02fdaeba59852b4a0e7ff5ca2345d626b3",
+      "goals": 40,
+      "conceded": 82,
+      "goal_differential": -42,
+      "live_rallies": 600,
+      "bank_drills": 400,
+      "fastest_bank_conceded": 0,
+      "fastest_bank_trials": 100,
+      "fastest_right_conceded": 0,
+      "fastest_right_trials": 50,
+      "fastest_by_rail": {
+        "left_bank": {
+          "count": 50,
+          "conceded": 0
+        },
+        "right_bank": {
+          "count": 50,
+          "conceded": 0
+        }
+      },
+      "live_outcomes": {
+        "timeout": 478,
+        "scored": 40,
+        "conceded": 82
+      },
+      "median_forward_release_speed": 0.7211582163941449,
+      "passes_defense_gate": true,
+      "improves_offense": false,
+      "vs_matched_control": {
+        "goals": 0,
+        "conceded": 0,
+        "goal_differential": 0,
+        "fastest_bank_conceded": 0,
+        "fastest_right_conceded": 0,
+        "median_forward_release_speed": 0.0
+      }
+    },
+    {
+      "label": "trained",
+      "cap": 5,
+      "seed": 523000,
+      "checkpoint": "/usr/project/xtmp/kdb98/ECE459/task533_speed_cap_sweep_v1/run/confirm/task-006/policy.pt",
+      "sha256": "b2f3363283cc0f2ad7fe58f35d8f83b2b75e4b0169bf4be07ba997121fd24d6c",
+      "goals": 38,
+      "conceded": 75,
+      "goal_differential": -37,
+      "live_rallies": 600,
+      "bank_drills": 400,
+      "fastest_bank_conceded": 0,
+      "fastest_bank_trials": 100,
+      "fastest_right_conceded": 0,
+      "fastest_right_trials": 50,
+      "fastest_by_rail": {
+        "left_bank": {
+          "count": 50,
+          "conceded": 0
+        },
+        "right_bank": {
+          "count": 50,
+          "conceded": 0
+        }
+      },
+      "live_outcomes": {
+        "timeout": 487,
+        "scored": 38,
+        "conceded": 75
+      },
+      "median_forward_release_speed": 0.7092033471856073,
+      "passes_defense_gate": true,
+      "improves_offense": false,
+      "vs_matched_control": {
+        "goals": -13,
+        "conceded": -17,
+        "goal_differential": 4,
+        "fastest_bank_conceded": -2,
+        "fastest_right_conceded": -2,
+        "median_forward_release_speed": 0.006273080508269802
+      }
+    },
+    {
+      "label": "trained",
+      "cap": 3,
+      "seed": 523001,
+      "checkpoint": "/usr/project/xtmp/kdb98/ECE459/task533_speed_cap_sweep_v1/run/confirm/task-001/policy.pt",
+      "sha256": "2562fb1a348f3e7a896ea5ce4507aaa90c5a61689504d211cc8f0dcedb5b3b00",
+      "goals": 35,
+      "conceded": 105,
+      "goal_differential": -70,
+      "live_rallies": 600,
+      "bank_drills": 400,
+      "fastest_bank_conceded": 0,
+      "fastest_bank_trials": 100,
+      "fastest_right_conceded": 0,
+      "fastest_right_trials": 50,
+      "fastest_by_rail": {
+        "left_bank": {
+          "count": 50,
+          "conceded": 0
+        },
+        "right_bank": {
+          "count": 50,
+          "conceded": 0
+        }
+      },
+      "live_outcomes": {
+        "timeout": 460,
+        "scored": 35,
+        "conceded": 105
+      },
+      "median_forward_release_speed": 0.8351821399116672,
+      "passes_defense_gate": true,
+      "improves_offense": false,
+      "vs_matched_control": {
+        "goals": 0,
+        "conceded": 0,
+        "goal_differential": 0,
+        "fastest_bank_conceded": 0,
+        "fastest_right_conceded": 0,
+        "median_forward_release_speed": 0.0
+      }
+    },
+    {
+      "label": "trained",
+      "cap": 4,
+      "seed": 523002,
+      "checkpoint": "/usr/project/xtmp/kdb98/ECE459/task533_speed_cap_sweep_v1/run/confirm/task-005/policy.pt",
+      "sha256": "a4c6f6613dd7f4a18337f42265d5b6f5b02fd1b6d4e6af2d607702dddb8134bd",
+      "goals": 34,
+      "conceded": 101,
+      "goal_differential": -67,
+      "live_rallies": 600,
+      "bank_drills": 400,
+      "fastest_bank_conceded": 0,
+      "fastest_bank_trials": 100,
+      "fastest_right_conceded": 0,
+      "fastest_right_trials": 50,
+      "fastest_by_rail": {
+        "left_bank": {
+          "count": 50,
+          "conceded": 0
+        },
+        "right_bank": {
+          "count": 50,
+          "conceded": 0
+        }
+      },
+      "live_outcomes": {
+        "conceded": 101,
+        "timeout": 465,
+        "scored": 34
+      },
+      "median_forward_release_speed": 0.672778159598356,
+      "passes_defense_gate": true,
+      "improves_offense": false,
+      "vs_matched_control": {
+        "goals": -6,
+        "conceded": 19,
+        "goal_differential": -25,
+        "fastest_bank_conceded": 0,
+        "fastest_right_conceded": 0,
+        "median_forward_release_speed": -0.04838005679578894
+      }
+    }
+  ],
+  "all_runs": [
+    {
+      "label": "trained",
+      "cap": 3,
+      "seed": 523000,
+      "checkpoint": "/usr/project/xtmp/kdb98/ECE459/task533_speed_cap_sweep_v1/run/confirm/task-000/policy.pt",
+      "sha256": "d68cab718e4dae68c235b198c4e00d189f698c2c89ed1233cbf3b5a59d2e5670",
+      "goals": 51,
+      "conceded": 92,
+      "goal_differential": -41,
+      "live_rallies": 600,
+      "bank_drills": 400,
+      "fastest_bank_conceded": 2,
+      "fastest_bank_trials": 100,
+      "fastest_right_conceded": 2,
+      "fastest_right_trials": 50,
+      "fastest_by_rail": {
+        "left_bank": {
+          "count": 50,
+          "conceded": 0
+        },
+        "right_bank": {
+          "count": 50,
+          "conceded": 2
+        }
+      },
+      "live_outcomes": {
+        "timeout": 457,
+        "scored": 51,
+        "conceded": 92
+      },
+      "median_forward_release_speed": 0.7029302666773375,
+      "passes_defense_gate": false,
+      "improves_offense": false,
+      "vs_matched_control": {
+        "goals": 0,
+        "conceded": 0,
+        "goal_differential": 0,
+        "fastest_bank_conceded": 0,
+        "fastest_right_conceded": 0,
+        "median_forward_release_speed": 0.0
+      }
+    },
+    {
+      "label": "trained",
+      "cap": 3,
+      "seed": 523001,
+      "checkpoint": "/usr/project/xtmp/kdb98/ECE459/task533_speed_cap_sweep_v1/run/confirm/task-001/policy.pt",
+      "sha256": "2562fb1a348f3e7a896ea5ce4507aaa90c5a61689504d211cc8f0dcedb5b3b00",
+      "goals": 35,
+      "conceded": 105,
+      "goal_differential": -70,
+      "live_rallies": 600,
+      "bank_drills": 400,
+      "fastest_bank_conceded": 0,
+      "fastest_bank_trials": 100,
+      "fastest_right_conceded": 0,
+      "fastest_right_trials": 50,
+      "fastest_by_rail": {
+        "left_bank": {
+          "count": 50,
+          "conceded": 0
+        },
+        "right_bank": {
+          "count": 50,
+          "conceded": 0
+        }
+      },
+      "live_outcomes": {
+        "timeout": 460,
+        "scored": 35,
+        "conceded": 105
+      },
+      "median_forward_release_speed": 0.8351821399116672,
+      "passes_defense_gate": true,
+      "improves_offense": false,
+      "vs_matched_control": {
+        "goals": 0,
+        "conceded": 0,
+        "goal_differential": 0,
+        "fastest_bank_conceded": 0,
+        "fastest_right_conceded": 0,
+        "median_forward_release_speed": 0.0
+      }
+    },
+    {
+      "label": "trained",
+      "cap": 3,
+      "seed": 523002,
+      "checkpoint": "/usr/project/xtmp/kdb98/ECE459/task533_speed_cap_sweep_v1/run/confirm/task-002/policy.pt",
+      "sha256": "c4445662eba460c6e2f23241a64ccf02fdaeba59852b4a0e7ff5ca2345d626b3",
+      "goals": 40,
+      "conceded": 82,
+      "goal_differential": -42,
+      "live_rallies": 600,
+      "bank_drills": 400,
+      "fastest_bank_conceded": 0,
+      "fastest_bank_trials": 100,
+      "fastest_right_conceded": 0,
+      "fastest_right_trials": 50,
+      "fastest_by_rail": {
+        "left_bank": {
+          "count": 50,
+          "conceded": 0
+        },
+        "right_bank": {
+          "count": 50,
+          "conceded": 0
+        }
+      },
+      "live_outcomes": {
+        "timeout": 478,
+        "scored": 40,
+        "conceded": 82
+      },
+      "median_forward_release_speed": 0.7211582163941449,
+      "passes_defense_gate": true,
+      "improves_offense": false,
+      "vs_matched_control": {
+        "goals": 0,
+        "conceded": 0,
+        "goal_differential": 0,
+        "fastest_bank_conceded": 0,
+        "fastest_right_conceded": 0,
+        "median_forward_release_speed": 0.0
+      }
+    },
+    {
+      "label": "trained",
+      "cap": 4,
+      "seed": 523000,
+      "checkpoint": "/usr/project/xtmp/kdb98/ECE459/task533_speed_cap_sweep_v1/run/confirm/task-003/policy.pt",
+      "sha256": "a20494ef05e0887588c753cac54865878855c3754ec93820e7f407e86da23024",
+      "goals": 45,
+      "conceded": 92,
+      "goal_differential": -47,
+      "live_rallies": 600,
+      "bank_drills": 400,
+      "fastest_bank_conceded": 1,
+      "fastest_bank_trials": 100,
+      "fastest_right_conceded": 1,
+      "fastest_right_trials": 50,
+      "fastest_by_rail": {
+        "left_bank": {
+          "count": 50,
+          "conceded": 0
+        },
+        "right_bank": {
+          "count": 50,
+          "conceded": 1
+        }
+      },
+      "live_outcomes": {
+        "timeout": 463,
+        "scored": 45,
+        "conceded": 92
+      },
+      "median_forward_release_speed": 0.7262340917813082,
+      "passes_defense_gate": false,
+      "improves_offense": false,
+      "vs_matched_control": {
+        "goals": -6,
+        "conceded": 0,
+        "goal_differential": -6,
+        "fastest_bank_conceded": -1,
+        "fastest_right_conceded": -1,
+        "median_forward_release_speed": 0.023303825103970666
+      }
+    },
+    {
+      "label": "trained",
+      "cap": 4,
+      "seed": 523001,
+      "checkpoint": "/usr/project/xtmp/kdb98/ECE459/task533_speed_cap_sweep_v1/run/confirm/task-004/policy.pt",
+      "sha256": "4ce3f3e4e64b842fa1d269f3db08bdfa851b3ec48036322057eeec24116592a2",
+      "goals": 60,
+      "conceded": 61,
+      "goal_differential": -1,
+      "live_rallies": 600,
+      "bank_drills": 400,
+      "fastest_bank_conceded": 4,
+      "fastest_bank_trials": 100,
+      "fastest_right_conceded": 4,
+      "fastest_right_trials": 50,
+      "fastest_by_rail": {
+        "left_bank": {
+          "count": 50,
+          "conceded": 0
+        },
+        "right_bank": {
+          "count": 50,
+          "conceded": 4
+        }
+      },
+      "live_outcomes": {
+        "scored": 60,
+        "timeout": 479,
+        "conceded": 61
+      },
+      "median_forward_release_speed": 0.8420691924136083,
+      "passes_defense_gate": false,
+      "improves_offense": false,
+      "vs_matched_control": {
+        "goals": 25,
+        "conceded": -44,
+        "goal_differential": 69,
+        "fastest_bank_conceded": 4,
+        "fastest_right_conceded": 4,
+        "median_forward_release_speed": 0.006887052501941104
+      }
+    },
+    {
+      "label": "trained",
+      "cap": 4,
+      "seed": 523002,
+      "checkpoint": "/usr/project/xtmp/kdb98/ECE459/task533_speed_cap_sweep_v1/run/confirm/task-005/policy.pt",
+      "sha256": "a4c6f6613dd7f4a18337f42265d5b6f5b02fd1b6d4e6af2d607702dddb8134bd",
+      "goals": 34,
+      "conceded": 101,
+      "goal_differential": -67,
+      "live_rallies": 600,
+      "bank_drills": 400,
+      "fastest_bank_conceded": 0,
+      "fastest_bank_trials": 100,
+      "fastest_right_conceded": 0,
+      "fastest_right_trials": 50,
+      "fastest_by_rail": {
+        "left_bank": {
+          "count": 50,
+          "conceded": 0
+        },
+        "right_bank": {
+          "count": 50,
+          "conceded": 0
+        }
+      },
+      "live_outcomes": {
+        "conceded": 101,
+        "timeout": 465,
+        "scored": 34
+      },
+      "median_forward_release_speed": 0.672778159598356,
+      "passes_defense_gate": true,
+      "improves_offense": false,
+      "vs_matched_control": {
+        "goals": -6,
+        "conceded": 19,
+        "goal_differential": -25,
+        "fastest_bank_conceded": 0,
+        "fastest_right_conceded": 0,
+        "median_forward_release_speed": -0.04838005679578894
+      }
+    },
+    {
+      "label": "trained",
+      "cap": 5,
+      "seed": 523000,
+      "checkpoint": "/usr/project/xtmp/kdb98/ECE459/task533_speed_cap_sweep_v1/run/confirm/task-006/policy.pt",
+      "sha256": "b2f3363283cc0f2ad7fe58f35d8f83b2b75e4b0169bf4be07ba997121fd24d6c",
+      "goals": 38,
+      "conceded": 75,
+      "goal_differential": -37,
+      "live_rallies": 600,
+      "bank_drills": 400,
+      "fastest_bank_conceded": 0,
+      "fastest_bank_trials": 100,
+      "fastest_right_conceded": 0,
+      "fastest_right_trials": 50,
+      "fastest_by_rail": {
+        "left_bank": {
+          "count": 50,
+          "conceded": 0
+        },
+        "right_bank": {
+          "count": 50,
+          "conceded": 0
+        }
+      },
+      "live_outcomes": {
+        "timeout": 487,
+        "scored": 38,
+        "conceded": 75
+      },
+      "median_forward_release_speed": 0.7092033471856073,
+      "passes_defense_gate": true,
+      "improves_offense": false,
+      "vs_matched_control": {
+        "goals": -13,
+        "conceded": -17,
+        "goal_differential": 4,
+        "fastest_bank_conceded": -2,
+        "fastest_right_conceded": -2,
+        "median_forward_release_speed": 0.006273080508269802
+      }
+    },
+    {
+      "label": "trained",
+      "cap": 5,
+      "seed": 523001,
+      "checkpoint": "/usr/project/xtmp/kdb98/ECE459/task533_speed_cap_sweep_v1/run/confirm/task-007/policy.pt",
+      "sha256": "3ca87719d22f5ba5d770b74befa79dc9eb67bd8048a42f327b04c713c54c00c0",
+      "goals": 41,
+      "conceded": 61,
+      "goal_differential": -20,
+      "live_rallies": 600,
+      "bank_drills": 400,
+      "fastest_bank_conceded": 6,
+      "fastest_bank_trials": 100,
+      "fastest_right_conceded": 3,
+      "fastest_right_trials": 50,
+      "fastest_by_rail": {
+        "left_bank": {
+          "count": 50,
+          "conceded": 3
+        },
+        "right_bank": {
+          "count": 50,
+          "conceded": 3
+        }
+      },
+      "live_outcomes": {
+        "timeout": 498,
+        "conceded": 61,
+        "scored": 41
+      },
+      "median_forward_release_speed": 0.32547595385635286,
+      "passes_defense_gate": false,
+      "improves_offense": false,
+      "vs_matched_control": {
+        "goals": 6,
+        "conceded": -44,
+        "goal_differential": 50,
+        "fastest_bank_conceded": 6,
+        "fastest_right_conceded": 3,
+        "median_forward_release_speed": -0.5097061860553144
+      }
+    },
+    {
+      "label": "trained",
+      "cap": 5,
+      "seed": 523002,
+      "checkpoint": "/usr/project/xtmp/kdb98/ECE459/task533_speed_cap_sweep_v1/run/confirm/task-008/policy.pt",
+      "sha256": "037281368063d78f8cbcc758ac42d49718321a672fb552f33974a0a12dde9d1f",
+      "goals": 43,
+      "conceded": 65,
+      "goal_differential": -22,
+      "live_rallies": 600,
+      "bank_drills": 400,
+      "fastest_bank_conceded": 5,
+      "fastest_bank_trials": 100,
+      "fastest_right_conceded": 5,
+      "fastest_right_trials": 50,
+      "fastest_by_rail": {
+        "left_bank": {
+          "count": 50,
+          "conceded": 0
+        },
+        "right_bank": {
+          "count": 50,
+          "conceded": 5
+        }
+      },
+      "live_outcomes": {
+        "timeout": 492,
+        "scored": 43,
+        "conceded": 65
+      },
+      "median_forward_release_speed": 0.8009454934571747,
+      "passes_defense_gate": false,
+      "improves_offense": false,
+      "vs_matched_control": {
+        "goals": 3,
+        "conceded": -17,
+        "goal_differential": 20,
+        "fastest_bank_conceded": 5,
+        "fastest_right_conceded": 5,
+        "median_forward_release_speed": 0.0797872770630298
+      }
+    },
+    {
+      "label": "trained",
+      "cap": 6,
+      "seed": 523000,
+      "checkpoint": "/usr/project/xtmp/kdb98/ECE459/task533_speed_cap_sweep_v1/run/confirm/task-009/policy.pt",
+      "sha256": "13f0c7ba00ab965808e21ef0b5b3cb0809b03b55a0639c2597dfbaa1e5392a69",
+      "goals": 48,
+      "conceded": 43,
+      "goal_differential": 5,
+      "live_rallies": 600,
+      "bank_drills": 400,
+      "fastest_bank_conceded": 3,
+      "fastest_bank_trials": 100,
+      "fastest_right_conceded": 2,
+      "fastest_right_trials": 50,
+      "fastest_by_rail": {
+        "left_bank": {
+          "count": 50,
+          "conceded": 1
+        },
+        "right_bank": {
+          "count": 50,
+          "conceded": 2
+        }
+      },
+      "live_outcomes": {
+        "timeout": 509,
+        "scored": 48,
+        "conceded": 43
+      },
+      "median_forward_release_speed": 0.8062656052013031,
+      "passes_defense_gate": false,
+      "improves_offense": false,
+      "vs_matched_control": {
+        "goals": -3,
+        "conceded": -49,
+        "goal_differential": 46,
+        "fastest_bank_conceded": 1,
+        "fastest_right_conceded": 0,
+        "median_forward_release_speed": 0.10333533852396559
+      }
+    },
+    {
+      "label": "trained",
+      "cap": 6,
+      "seed": 523001,
+      "checkpoint": "/usr/project/xtmp/kdb98/ECE459/task533_speed_cap_sweep_v1/run/confirm/task-010/policy.pt",
+      "sha256": "577aaf5ccfcc1be411084a658642928fd4e73027ced5b4a1e3bf3fd3b10fd5c3",
+      "goals": 40,
+      "conceded": 82,
+      "goal_differential": -42,
+      "live_rallies": 600,
+      "bank_drills": 400,
+      "fastest_bank_conceded": 9,
+      "fastest_bank_trials": 100,
+      "fastest_right_conceded": 9,
+      "fastest_right_trials": 50,
+      "fastest_by_rail": {
+        "left_bank": {
+          "count": 50,
+          "conceded": 0
+        },
+        "right_bank": {
+          "count": 50,
+          "conceded": 9
+        }
+      },
+      "live_outcomes": {
+        "timeout": 478,
+        "conceded": 82,
+        "scored": 40
+      },
+      "median_forward_release_speed": 0.7349715066296763,
+      "passes_defense_gate": false,
+      "improves_offense": false,
+      "vs_matched_control": {
+        "goals": 5,
+        "conceded": -23,
+        "goal_differential": 28,
+        "fastest_bank_conceded": 9,
+        "fastest_right_conceded": 9,
+        "median_forward_release_speed": -0.10021063328199098
+      }
+    },
+    {
+      "label": "trained",
+      "cap": 6,
+      "seed": 523002,
+      "checkpoint": "/usr/project/xtmp/kdb98/ECE459/task533_speed_cap_sweep_v1/run/confirm/task-011/policy.pt",
+      "sha256": "df5ca7771eec16301ca0e7d082b3cd2483a6c4d1a8adc625d9f7892c021a8306",
+      "goals": 38,
+      "conceded": 90,
+      "goal_differential": -52,
+      "live_rallies": 600,
+      "bank_drills": 400,
+      "fastest_bank_conceded": 9,
+      "fastest_bank_trials": 100,
+      "fastest_right_conceded": 7,
+      "fastest_right_trials": 50,
+      "fastest_by_rail": {
+        "left_bank": {
+          "count": 50,
+          "conceded": 2
+        },
+        "right_bank": {
+          "count": 50,
+          "conceded": 7
+        }
+      },
+      "live_outcomes": {
+        "timeout": 472,
+        "scored": 38,
+        "conceded": 90
+      },
+      "median_forward_release_speed": 0.8385996278551912,
+      "passes_defense_gate": false,
+      "improves_offense": false,
+      "vs_matched_control": {
+        "goals": -2,
+        "conceded": 8,
+        "goal_differential": -10,
+        "fastest_bank_conceded": 9,
+        "fastest_right_conceded": 7,
+        "median_forward_release_speed": 0.11744141146104625
+      }
+    }
+  ],
+  "stronger_cap_qualifies": true,
+  "any_offensive_improvement": false
+}

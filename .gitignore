@@ -13,28 +13,31 @@ __pycache__/
 
 # Build output (arduino-cli --export-binaries, PC test binaries)
 build/
-gantry/test/t
+src/refactor/tests/t
 *.exe
 
 # Claude Code per-user settings
 .claude/settings.local.json
 
 # Removing the RL checkpoints from GIT to not bloat the Repo
-decision_making/runs/
-decision_making/hardware/testable_models/
-decision_making/hardware/testable_ready/
+src/decision_making/runs/
+src/decision_making/hardware/testable_models/
+src/decision_making/hardware/testable_ready/
 
 # Generated local campaign outputs. Keep the authored configs beside these folders.
-/training/campaign2/local-smoke/
-/training/campaign2/production/
-/training/campaign2/smoke-check/
-/training/campaign2/verified-smoke/
-/training/**/runs/
-/training/**/task_[0-9][0-9][0-9][0-9]*/
-/training/**/tasks.json
-/training/**/collected.json
-/training/**/.prepare.lock
-/training/**/.collect.lock
+/data/training/campaign2/local-smoke/
+/data/training/campaign2/production/
+/data/training/campaign2/smoke-check/
+/data/training/campaign2/verified-smoke/
+/data/training/**/runs/
+/data/training/**/task_[0-9][0-9][0-9][0-9]*/
+/data/training/**/tasks.json
+/data/training/**/collected.json
+/data/training/**/.prepare.lock
+/data/training/**/.collect.lock
+# Campaign 0's run metrics are tracked: the notebook plots them (about 50 MB of CSV/JSON).
+!/data/training/campaign0/runs/
+!/data/training/campaign0/runs/**
 
 # Slurm logs
 campaign_[0-9]*.out
@@ -47,8 +50,11 @@ slurm-*.err
 # Local campaign dashboard cache, SSH control socket, and exports
 .campaign-dashboard/
 
-benchmarks/trajectory-benchmark-30s-touchscreen.mp4
-benchmarks/trajectory-benchmark-30s-velocity_model.mp4
-benchmarks/trajectory-benchmark-30s-defense_first.mp4
-benchmarks/trajectory-benchmark-30s-limit-switch.mp4
-benchmarks/trajectory-benchmark-stalling.mp4
+videos/hardware_runs/trajectory-benchmark-30s-touchscreen.mp4
+videos/hardware_runs/trajectory-benchmark-30s-velocity_model.mp4
+videos/hardware_runs/trajectory-benchmark-30s-defense_first.mp4
+videos/hardware_runs/trajectory-benchmark-30s-limit-switch.mp4
+videos/hardware_runs/trajectory-benchmark-stalling.mp4
+
+# Local virtual environments
+.venv*/

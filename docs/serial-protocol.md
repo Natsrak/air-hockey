@@ -1,7 +1,7 @@
 # Gantry serial protocol (J1010 ↔ Pico)
 
 The contract between the strategy/vision side (J1010) and the gantry controller
-(Pico, `gantry/gantry.ino`). Firmware owner: Patrick.
+(Pico, `src/refactor/refactor-movement/gantry/gantry.ino`). Firmware owner: Patrick.
 
 ## Transport
 
@@ -11,10 +11,10 @@ The contract between the strategy/vision side (J1010) and the gantry controller
 
 ## Frame and units
 
-- **Table frame**, same as `trajectory_planning/`: origin at the corner of the playing surface on the robot's end, x across the table, y toward the opponent.
+- **Table frame**, same as `trajectory_planning/` (removed; see [ARCHIVE.md](ARCHIVE.md)): origin at the corner of the playing surface on the robot's end, x across the table, y toward the opponent.
 - Positions in **mm**, times in **ms**, speeds in **mm/ms** (numerically equal to m/s), accelerations in **mm/ms²** (1 mm/ms² = 1000 m/s², so 20 m/s² is 0.02). These match `trajectory_planning/units.py`. Every key carries its unit (`_mm`, `_ms`, `_mm_ms`, `_mm_ms2`). Angles in **rad**, measured from +x toward +y (`atan2(vy, vx)`, as in `trajectory_planning/geometry.py`).
 - All positions are the **mallet center**.
-- Soft walls (from `gantry/config.h`, placeholders until measured): x 54.5–600.5, y 54.5–600. Ask with `CONFIG`.
+- Soft walls (from `src/refactor/refactor-movement/gantry/config.h`, placeholders until measured): x 54.5–600.5, y 54.5–600. Ask with `CONFIG`.
 
 ## Commands (J1010 → Pico)
 
@@ -75,7 +75,7 @@ Sent at the STREAM rate (default 100 Hz):
 - `a`, `b`: motor step counts, which are what was actually stepped. x/y come from these (20 steps/mm).
 - `vx_mm_ms`, `vy_mm_ms`: the planned velocity at this instant. There are no encoders yet, so lost steps are invisible.
 - `move_id`: the MOVE in progress. It's absent once that MOVE is DONE.
-- `limits` (only when nonzero): bit i set means limit switch i in `gantry/config.h` (0 `x_min`, 1 `x_max`, 2 `y_min`) is enabled and open (pressed or its wire is broken).
+- `limits` (only when nonzero): bit i set means limit switch i in `src/refactor/refactor-movement/gantry/config.h` (0 `x_min`, 1 `x_max`, 2 `y_min`) is enabled and open (pressed or its wire is broken).
 - `faults` (only when nonzero): count of segments where step generation fell behind or was clamped. A nonzero value is a firmware bug.
 
 State lines have `type` and no `status`, so code that waits for replies can skip them.
@@ -114,6 +114,8 @@ Version 2 firmware holds the winning score until a reset. If the display is alre
 
 ## Uno bench controller (`gantry_uno_test/`)
 
+`gantry_uno_test/` was removed in the December cleanup; see [ARCHIVE.md](ARCHIVE.md).
+
 Until the 74AHCT125 is wired, the Uno runs the gantry with the same JSON lines, so `SerialGantry` works against either board. The differences:
 
 - **MOVE only goes to the point.** It takes `x_mm`/`y_mm` and ignores `angle_rad`, `v_mm_ms` and `t_ms`. The move is a straight line at the Uno's speed (default 0.125 mm/ms per motor, which is AccelStepper's ceiling).
@@ -124,6 +126,8 @@ Until the 74AHCT125 is wired, the Uno runs the gantry with the same JSON lines, 
 - Text commands (`x 20`, `g 300 200`, `h 327.5 100`, `?`) still work for debugging by hand.
 
 ## Notes for `trajectory_planning/serial_controller.py`
+
+`trajectory_planning/` was removed in the December cleanup; see [ARCHIVE.md](ARCHIVE.md).
 
 `SerialGantry` already speaks this protocol: `MOVE` with `x_mm`/`y_mm`/`angle_rad`, waiting on `ACCEPTED` then `DONE`, and `STOP`. To use the rest of it:
 

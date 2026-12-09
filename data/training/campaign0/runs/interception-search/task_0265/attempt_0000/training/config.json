@@ -1,0 +1,97 @@
+{
+  "interface_version": 5,
+  "environment": "interception_2d",
+  "seed": 202,
+  "environment_kwargs": {
+    "frame_skip": 10,
+    "episode_seconds": 3.0,
+    "defense_y": 0.207645,
+    "render_mode": null,
+    "limits": {
+      "x_min": 0.061864,
+      "x_max": 0.6010759999999999,
+      "max_speed": 1.5,
+      "max_acceleration": 11.0,
+      "max_acceleration_x": 11.0,
+      "max_acceleration_y": 7.0
+    },
+    "shot_mixture": {
+      "direct": 0.4,
+      "left_bank": 0.3,
+      "right_bank": 0.3
+    },
+    "shot_speed_range": [
+      0.6,
+      1.4
+    ],
+    "launch_y_range": [
+      0.75,
+      1.15
+    ],
+    "shot_seconds": 3.0,
+    "continuous": false,
+    "recovery_delay": [
+      0.1,
+      0.8
+    ],
+    "randomize_mallet": true,
+    "initial_recovery_seconds": [
+      0.0,
+      0.0
+    ],
+    "workspace": {
+      "bounds_m": [
+        [
+          0.059864,
+          0.603076
+        ],
+        [
+          0.060245,
+          0.634445
+        ]
+      ],
+      "margin_m": 0.002
+    },
+    "scenario_mixture": {
+      "ordinary": 0.5714285714285714,
+      "fast": 0.42857142857142855
+    },
+    "action_mode": "xy_velocity",
+    "possession_stationary_probability": 0.5,
+    "rejection_penalty_per_second": 0.5
+  },
+  "network": {
+    "hidden_sizes": [
+      128,
+      128,
+      128,
+      128
+    ],
+    "initial_std": 0.2
+  },
+  "ppo": {
+    "learning_rate": 0.0003079415163987803,
+    "gamma": 0.99,
+    "gae_lambda": 0.9726754863251036,
+    "clip_epsilon": 0.10911005661743751,
+    "rollout_steps": 4096,
+    "update_epochs": 10,
+    "batch_size": 128,
+    "value_loss_coefficient": 0.5,
+    "max_grad_norm": 0.5
+  },
+  "training": {
+    "total_steps": 1000000,
+    "evaluate_every_updates": 10,
+    "evaluation_seed_start": 90000000,
+    "evaluation_episodes": 100,
+    "checkpoint_every_updates": 10,
+    "diagnostics": true
+  },
+  "early_stopping": {
+    "enabled": false,
+    "target_success_rate": 0.98,
+    "consecutive_evaluations": 5,
+    "minimum_steps": 40000
+  }
+}
